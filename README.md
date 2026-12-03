@@ -57,6 +57,7 @@ This repository automatically tracks official **Alpine Linux** and **Nginx** ups
   - **Signed-in Devices:** see every browser/device that is logged in (device, IP, last activity), sign out any single device or all other devices — the login token is revoked instantly on the server.
   - **Safer Share Links:** custom expiry (hours to 365 days), limit the **number of downloads** (the link dies when the limit is reached) and protect a link with its **own password** (stored as a salted PBKDF2 hash).
   - **Security Audit Log:** Tracks logins, file modifications (`PUT`), deletions (`DELETE`), snapshots, and share-link downloads in real time.
+  - **Read-only API Tokens (Home OS):** create tokens (`odp_…`) in *Security → API Tokens*. A token only works on `GET /__wpro_api/v1/info`, `/v1/storage` (disk use + folder sizes, cached 10 min) and `/v1/list?path=` (folder listing) with `Authorization: Bearer <token>` — never on WebDAV, file changes, the terminal or account settings. Home OS uses it for its Storage widget and *Files* app.
 
 ---
 
