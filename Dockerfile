@@ -2,7 +2,7 @@ ARG ALPINE_VERSION=3.24
 FROM alpine:${ALPINE_VERSION}
 
 ARG NGINX_VERSION=1.30.8-r1
-ARG APP_VERSION=1.0.42
+ARG APP_VERSION=1.0.43
 
 LABEL maintainer="Minh Hua" \
       org.opencontainers.image.title="OmniDrive Pro (Standalone Docker)" \

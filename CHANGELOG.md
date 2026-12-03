@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.43
+_Released: 2026-12-03_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.0.42` ➡️ **`v1.0.43`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.24`
+- **Nginx Engine:** `1.30.8-r1`
+- **Protocol Stack:** `Samba 4.23.8-r0` • `OpenSSH 10.3_p1-r2` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r2`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.0.43` (`sha256:121855c2e0bff5251daa711b4dbbe88adc127ef6f53322ace04f708d1bd771a3`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** Home OS integration: read-only API tokens for the Storage widget / Files app, Home OS proxy prefix hidden from titles and breadcrumbs
+
+---
+
 ## 1.0.41
 _Released: 2026-12-02_
 
@@ -74,22 +93,3 @@ _Released: 2026-11-25_
 ### 🚀 What's Changed
 - **Update:** chore(release): v1.0.35 (Alpine 3.24 / Nginx 1.30.7-r0) [skip ci]
 - **Security:** Rebuilt on the latest Alpine `3.24` security updates (Samba `4.23.8-r0`, OpenSSH `10.3_p1-r2`, vsftpd `3.0.5-r3`, OpenSSL, Python `3.14.10-r2`).
-
----
-
-## 1.0.34
-_Released: 2026-11-22_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.0.33` ➡️ **`v1.0.34`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.24`
-- **Nginx Engine:** `1.30.7-r0`
-- **Protocol Stack:** `Samba 4.23.8-r0` • `OpenSSH 10.3_p1-r2` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.0.34` (`sha256:29ded861badff8196b19709a1cc643d6bbdf28c16cc46abdd6772c147b326149`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** feat: OMNI_PASS is applied only when it changes, optional auto-removal from docker-compose.yml
