@@ -729,7 +729,14 @@
   // Nền tảng server: add-on Home Assistant trả về platform "ha" qua /__wpro_api/protocols, Docker thì không.
   // Mặc định dựa vào Ingress (để dùng được ngay trước khi API trả lời), sau đó API quyết định.
   var isHAEnv = !!ingressPrefix;
-  var p = location.pathname.replace(/^\/api\/hassio_ingress\/[^\/]+/, '') || '/';
+  // Opened inside Home OS (its proxy serves OmniDrive under /proxy/<id>/ and sets window.__homeosShim to that
+  // prefix): the prefix is not part of the folder path, so hide it from the title, breadcrumbs and file paths.
+  // Requests keep working: the Home OS shim adds the prefix to fetch / XHR by itself.
+  var homeosPrefix = (typeof window.__homeosShim === 'string' && /^\/proxy\/[^\/]+$/.test(window.__homeosShim) &&
+    location.pathname.indexOf(window.__homeosShim + '/') === 0) ? window.__homeosShim : '';
+  var p = location.pathname.replace(/^\/api\/hassio_ingress\/[^\/]+/, '');
+  if (homeosPrefix) p = p.slice(homeosPrefix.length);
+  p = p || '/';
   if (!/\/$/.test(p)) p += '/';
   var segs = p.split('/').filter(Boolean).map(function (s) { try { return decodeURIComponent(s); } catch (e) { return s; } });
 
