@@ -1319,6 +1319,113 @@ def zip_job_create(user, raw_paths):
 
 MAX_JSON_BODY = 1024 * 1024
 
+# ---- API tokens (read-only, for Home OS and other dashboards) ----
+# Token "odp_<hex>": only its SHA-256 is stored. A token acts as the admin who created it, but ONLY on
+# the read-only /__wpro_api/v1/* endpoints (storage, info, folder listing): never WebDAV, writes,
+# the terminal or account settings (nginx does not accept tokens anywhere else either).
+TOKENS_FILE = os.path.join(DATA_DIR, "api_tokens.json")
+TOKENS_LOCK = threading.Lock()
+MAX_TOKENS = 20
+
+def _tokens_load():
+    try:
+        with open(TOKENS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+def _tokens_save(items):
+    tmp = TOKENS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f: json.dump(items, f)
+    try: os.chmod(tmp, 0o600)
+    except Exception: pass
+    os.replace(tmp, TOKENS_FILE)
+
+def _token_hash(tok): return hashlib.sha256(tok.encode("utf-8")).hexdigest()
+
+def token_create(owner, name):
+    name = (str(name or "").strip() or "API token")[:60]
+    tok = "odp_" + secrets.token_hex(24)
+    with TOKENS_LOCK:
+        items = _tokens_load()
+        if len(items) >= MAX_TOKENS: raise ValueError("Too many tokens (max %d)" % MAX_TOKENS)
+        item = {"id": secrets.token_hex(6), "name": name, "hash": _token_hash(tok), "user": owner,
+                "created": int(time.time()), "last_used": 0, "last_ip": ""}
+        items.append(item); _tokens_save(items)
+    return tok, item
+
+def token_delete(tid):
+    with TOKENS_LOCK:
+        items = _tokens_load()
+        left = [t for t in items if t.get("id") != tid]
+        if len(left) == len(items): return False
+        _tokens_save(left); return True
+
+def token_public(t):
+    return {k: t.get(k) for k in ("id", "name", "user", "created", "last_used", "last_ip")}
+
+def token_lookup(tok, ip):
+    if not tok.startswith("odp_") or len(tok) > 100: return None
+    h = _token_hash(tok)
+    with TOKENS_LOCK:
+        items = _tokens_load()
+        for t in items:
+            if hmac.compare_digest(t.get("hash", ""), h):
+                owner = t.get("user", "")
+                if not user_exists(owner) or not is_admin(owner): return None
+                now = int(time.time())
+                if now - int(t.get("last_used") or 0) > 60 or t.get("last_ip") != ip:
+                    t["last_used"], t["last_ip"] = now, ip
+                    try: _tokens_save(items)
+                    except Exception: pass
+                return owner
+    return None
+
+STORAGE_CACHE = {}
+STORAGE_TTL = 600
+
+def storage_summary(user, refresh=False):
+    # Disk use + size of each top-level folder (du can take seconds on big media folders: cached 10 min)
+    allowed = tuple(sorted(user_allowed_shares(user)))
+    hit = STORAGE_CACHE.get(allowed)
+    if hit and not refresh and time.time() - hit["at"] < STORAGE_TTL: return hit["data"]
+    disk_ref = "/host_root" if os.path.exists("/host_root") else ROOT_DIR
+    total, used, free = shutil.disk_usage(disk_ref)
+    folders = []
+    for name in sorted(os.listdir(ROOT_DIR)):
+        if name == "host_system" or name not in allowed: continue
+        fpath = os.path.join(ROOT_DIR, name)
+        if os.path.isdir(fpath): folders.append({"name": name, "bytes": dir_size_du(os.path.realpath(fpath))})
+    folders.sort(key=lambda x: -x["bytes"])
+    data = {"total": total, "used": used, "free": free, "folders": folders, "updated": int(time.time())}
+    STORAGE_CACHE[allowed] = {"at": time.time(), "data": data}
+    return data
+
+def show_dotfiles():
+    v = get_config().get("show_dotfiles", True)
+    return v is True or str(v).strip().lower() in ("true", "1", "yes", "on")
+
+def list_folder(user, rel, limit=500):
+    full = verify_user_path(user, rel)
+    if not os.path.isdir(full): raise FileNotFoundError("Not a folder")
+    allowed = set(user_allowed_shares(user)) if full == ROOT_DIR else None
+    dots = show_dotfiles()
+    out = []
+    with os.scandir(full) as it:
+        for e in it:
+            if not dots and e.name.startswith("."): continue
+            if allowed is not None and (e.name not in allowed or e.name == "host_system"): continue
+            try:
+                st = e.stat()
+                is_dir = e.is_dir()
+            except OSError:
+                continue
+            out.append({"name": e.name, "dir": is_dir, "size": 0 if is_dir else st.st_size, "mtime": int(st.st_mtime)})
+    out.sort(key=lambda x: (not x["dir"], x["name"].lower()))
+    rel_clean = "/" + full[len(ROOT_DIR):].lstrip(os.sep)
+    return {"path": rel_clean if rel_clean != "/" else "/", "items": out[:limit], "total": len(out)}
+
 class WProHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args): return
     def client_ip(self): return self.headers.get("X-Real-IP", self.client_address[0])
@@ -1519,10 +1626,46 @@ button:active { transform:scale(.98); }
         data = json.loads(self.rfile.read(length).decode("utf-8"))
         return data if isinstance(data, dict) else {}
 
+    def token_user(self):
+        # Bearer token, only for the read-only /__wpro_api/v1/* routes (see token_lookup)
+        auth_hdr = self.headers.get("Authorization", "")
+        if not auth_hdr.startswith("Bearer "): return None
+        ip = self.client_ip()
+        key = ip + "|token"
+        if login_locked(key): return None
+        owner = token_lookup(auth_hdr[7:].strip(), ip)
+        if owner: login_ok(key); return owner
+        login_failed(key); return None
+
+    def handle_v1(self, route, qs):
+        user = self.token_user() or self.get_auth_user()
+        if not user: self.send_json({"error": "Unauthorized"}, 401); return
+        try:
+            if route == "/__wpro_api/v1/info":
+                self.send_json({"app": "omnidrive-pro", "version": os.environ.get("APP_VERSION", ""), "user": user,
+                                "role": get_user_role(user), "shares": [n for n in sorted(user_allowed_shares(user)) if n != "host_system"]}); return
+            if route == "/__wpro_api/v1/storage":
+                self.send_json(storage_summary(user, refresh=qs.get("refresh", ["0"])[0] == "1")); return
+            if route == "/__wpro_api/v1/list":
+                self.send_json(list_folder(user, qs.get("path", ["/"])[0])); return
+        except PermissionError as e: self.send_json({"error": str(e)}, 403); return
+        except (ValueError, FileNotFoundError) as e: self.send_json({"error": str(e)}, 404); return
+        except Exception as e: self.send_json({"error": str(e)}, 500); return
+        self.send_json({"error": "Unknown endpoint"}, 404)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+
+        if route.startswith("/__wpro_api/v1/"):
+            self.handle_v1(route, qs); return
+
+        if route == "/__wpro_api/tokens":
+            user = self.get_auth_user()
+            if not user or not self.sid: self.send_json({"error": "Unauthorized"}, 401); return
+            if not is_admin(user): self.send_json({"error": "Admins only"}, 403); return
+            self.send_json({"tokens": [token_public(t) for t in _tokens_load()]}); return
 
         if route == "/__wpro_api/auth_check":
             user = self.get_auth_user()
@@ -1752,6 +1895,18 @@ button:active { transform:scale(.98); }
             self.send_json({"ok": False, "error": "Unauthorized"}, 401); return
         ip = self.client_ip()
         adm = is_admin(user)
+
+        if route in ("/__wpro_api/token_create", "/__wpro_api/token_delete"):
+            # Signed-in admins only (a web session, not Basic auth from a file app)
+            if not adm or not self.sid: self.send_json({"ok": False, "error": "Admins only"}, 403); return
+            if route == "/__wpro_api/token_create":
+                try: tok, item = token_create(user, body.get("name", ""))
+                except ValueError as e: self.send_json({"ok": False, "error": str(e)}, 400); return
+                append_audit(user, "TOKEN_CREATE", "/" + item["name"], 200, ip)
+                self.send_json({"ok": True, "token": tok, "item": token_public(item)}); return
+            ok = token_delete(str(body.get("id", "")))
+            if ok: append_audit(user, "TOKEN_DELETE", "/" + str(body.get("id", "")), 200, ip)
+            self.send_json({"ok": ok}, 200 if ok else 404); return
 
         if route == "/__wpro_api/change_password":
             old_pw, new_pw = str(body.get("old", "")), str(body.get("new", ""))
@@ -2049,6 +2204,8 @@ ${REAL_IP_CONF}
             return 401 "Authentication required";
         }
         location ^~ /s/ { client_max_body_size 16k; limit_req zone=share_limit burst=15 nodelay; limit_req_status 429; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; }
+        # Read-only API for dashboards (Home OS): the Python API checks the Bearer token / session itself
+        location ^~ /__wpro_api/v1/ { limit_req zone=dav_auth_limit burst=20 nodelay; limit_req_status 429; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; proxy_set_header Authorization \$http_authorization; access_log off; }
         location ^~ /__wpro_api/ { client_max_body_size 1m; auth_request /__wpro_auth_check; error_page 401 = @login_or_basic; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; proxy_read_timeout 600s; access_log off; }
         ${DOTFILES_RULE}
 

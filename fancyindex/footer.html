@@ -1982,8 +1982,10 @@
     Promise.all([
       fetch(apiUrl('shares')).then(function (r) { return r.json(); }),
       fetch(apiUrl('audit?limit=120')).then(function (r) { return r.json(); }),
-      fetch(apiUrl('sessions')).then(function (r) { return r.json(); }).catch(function () { return { sessions: [] }; })
+      fetch(apiUrl('sessions')).then(function (r) { return r.json(); }).catch(function () { return { sessions: [] }; }),
+      fetch(apiUrl('tokens')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
     ]).then(function (results) {
+      var apiTokens = results[3] && results[3].tokens; // null = not an admin (section hidden)
       var shares = (results[0] && results[0].shares) || [];
       var sessions = (results[2] && results[2].sessions) || [];
       var logs = (results[1] && results[1].logs) || [];
@@ -2035,7 +2037,22 @@
         '</div>';
       }).join('') : '<div class="ios-row"><div class="ios-row-sub" style="padding:4px 0">No tracked web sessions. (Logins from WebDAV / file apps using Basic Auth are not listed here.)</div></div>';
 
+      var tokRows = !apiTokens ? '' : (apiTokens.length ? apiTokens.map(function (t) {
+        return '<div class="ios-row">' +
+          '<div class="ios-row-main">' +
+            '<div class="ios-row-top"><span class="ios-row-title">' + esc(t.name) + '</span></div>' +
+            '<div class="ios-row-sub">' + esc(t.user) + ' \u2022 created ' + esc(agoText(t.created)) + ' \u2022 ' + (t.last_used ? 'used ' + esc(agoText(t.last_used)) + (t.last_ip ? ' from ' + esc(t.last_ip) : '') : 'never used') + '</div>' +
+          '</div>' +
+          '<button class="ios-row-more tok-del-btn" data-id="' + esc(t.id) + '" data-name="' + esc(t.name) + '" type="button" title="Delete token" style="color:var(--red)">' + X_SVG + '</button>' +
+        '</div>';
+      }).join('') : '<div class="ios-row"><div class="ios-row-sub" style="padding:4px 0">No API tokens. Create one to show storage and folders in <b>Home OS</b> (read-only: it can never change files, use WebDAV or the terminal).</div></div>');
+
       suiteBody.innerHTML =
+        (apiTokens ? '<div class="ios-sec-head">' +
+          '<span class="ios-sec-title">API Tokens \u2014 Home OS (' + apiTokens.length + ')</span>' +
+          '<button id="btnNewToken" class="ed-chip" type="button">+ New Token</button>' +
+        '</div>' +
+        '<div class="ios-group-card">' + tokRows + '</div>' : '') +
         '<div class="ios-sec-head">' +
           '<span class="ios-sec-title">Signed-in Devices (' + sessions.length + ')</span>' +
           '<span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' +
@@ -2101,6 +2118,49 @@
             }},
             { label: 'Cancel', role: 'cancel' }
           ]
+        });
+      });
+
+      var newTok = document.getElementById('btnNewToken');
+      if (newTok) newTok.addEventListener('click', function () {
+        showIosDialog({
+          title: 'New API Token',
+          message: 'A read-only token for Home OS (storage, folder list). It acts as <b>you</b> but can never change files, use WebDAV or the terminal.',
+          input: true, defaultValue: 'Home OS', placeholder: 'Token name',
+          buttons: [
+            { label: 'Cancel', role: 'cancel' },
+            { label: 'Create', role: 'primary', onClick: function (name) {
+              fetch(apiUrl('token_create'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name }) })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                  if (!res.ok) throw new Error(res.error || 'Failed');
+                  if (navigator.clipboard) navigator.clipboard.writeText(res.token).catch(function () {});
+                  showIosDialog({
+                    title: 'Copy your token now',
+                    message: 'It is shown only once. Paste it in Home OS \u2192 Settings \u2192 Server \u2192 OmniDrive Pro.<br><code data-new-token style="display:block;margin-top:10px;padding:10px;border-radius:12px;background:rgba(127,127,127,.15);word-break:break-all;user-select:all;font-size:13px">' + esc(res.token) + '</code>',
+                    buttons: [{ label: 'Done', role: 'primary', onClick: function () { openAuditAndSharesModal(); } }]
+                  });
+                }).catch(function (e) { showToast('Failed: ' + e.message); });
+            }}
+          ]
+        });
+      });
+      [].slice.call(suiteBody.querySelectorAll('.tok-del-btn')).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var id = this.getAttribute('data-id'), name = this.getAttribute('data-name');
+          showIosDialog({
+            type: 'danger',
+            title: 'Delete token "' + name + '"?',
+            message: 'Apps using it (such as Home OS) stop seeing your storage and folders right away.',
+            buttons: [
+              { label: 'Delete', role: 'danger', onClick: function () {
+                fetch(apiUrl('token_delete'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) })
+                  .then(function (r) { return r.json(); })
+                  .then(function (res) { showToast(res.ok ? 'Token deleted' : 'Failed'); openAuditAndSharesModal(); });
+              }},
+              { label: 'Cancel', role: 'cancel' }
+            ]
+          });
         });
       });
 
