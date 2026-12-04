@@ -15,6 +15,12 @@
     var base = (m ? m[1] : '') + '/.fancyindex/';
     var head = document.head || document.getElementsByTagName('head')[0];
     if (window.self === window.top && !m) document.documentElement.classList.add('standalone-web');
+    // Opened inside Home OS (its proxy shim runs first and sets window.__homeosShim): the app logo
+    // becomes a round "back to Home OS" button, like AppManager Pro's embed mode.
+    try {
+      if (window.self !== window.top && typeof window.__homeosShim === 'string' && /^\/proxy\/[^\/]+$/.test(window.__homeosShim))
+        document.documentElement.classList.add('in-homeos');
+    } catch (e) {}
     function link(rel, href) { var l = document.createElement('link'); l.rel = rel; l.href = base + href; head.appendChild(l); }
     link('icon', 'icon.png');
     link('apple-touch-icon', 'icon.png');
@@ -92,6 +98,16 @@ body.dragging .drop-zone{display:grid}
   box-shadow:0 8px 22px rgba(10,132,255,.32);display:grid;place-items:center;
 }
 .app-badge svg{width:27px;height:27px}
+.homeos-back{
+  display:none;width:44px;height:44px;border-radius:22px;flex:none;cursor:pointer;padding:0;
+  border:1px solid var(--glass-border);background:var(--card);color:var(--text);
+  -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:0 6px 16px rgba(0,0,0,.3);
+  place-items:center;
+}
+.homeos-back:active{transform:scale(.94);background:var(--card-hover)}
+.homeos-back svg{width:22px;height:22px}
+html.in-homeos .homeos-back{display:grid}
+html.in-homeos .app-badge{display:none}
 .hero-titles{min-width:0;flex:1}
 .title{font-size:23px;font-weight:700;letter-spacing:-.022em;line-height:1.2;margin:0;color:var(--text);word-break:break-word}
 .subtitle{font-size:12.5px;color:var(--muted);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -237,6 +253,9 @@ body.select-mode .sel-chk{display:grid}
 
   <div class="hero">
     <div class="hero-left">
+      <button id="homeosBack" class="homeos-back" type="button" aria-label="Back to Home OS" title="Home OS">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
       <div class="app-badge">
         <svg viewBox="0 0 36 36" fill="none">
           <circle cx="18" cy="18" r="14" stroke="#a855f7" stroke-width="1.6" stroke-dasharray="3 2.5" stroke-opacity="0.75"/>

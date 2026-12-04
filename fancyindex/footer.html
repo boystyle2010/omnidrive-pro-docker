@@ -734,6 +734,14 @@
   // Requests keep working: the Home OS shim adds the prefix to fetch / XHR by itself.
   var homeosPrefix = (typeof window.__homeosShim === 'string' && /^\/proxy\/[^\/]+$/.test(window.__homeosShim) &&
     location.pathname.indexOf(window.__homeosShim + '/') === 0) ? window.__homeosShim : '';
+  // Embed mode for Home OS: tell Home OS our header has its own back button (it then hides its
+  // floating one) and go back with homeos:close. Same origin only (Home OS proxies OmniDrive).
+  if (homeosPrefix && document.documentElement.classList.contains('in-homeos')) {
+    var hosPost = function (type) { try { window.parent.postMessage({ type: type }, location.origin); } catch (e) {} };
+    var hosBack = document.getElementById('homeosBack');
+    if (hosBack) hosBack.addEventListener('click', function () { hosPost('homeos:close'); });
+    hosPost('homeos:ready');
+  }
   var p = location.pathname.replace(/^\/api\/hassio_ingress\/[^\/]+/, '');
   if (homeosPrefix) p = p.slice(homeosPrefix.length);
   p = p || '/';
