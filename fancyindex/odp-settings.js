@@ -427,6 +427,16 @@
     if (page !== 'home') go('home'); else close();
   });
 
+  // Breadcrumbs: fade the left edge while the path is scrolled (footer.html scrolls it to the current folder).
+  var crumbs = document.querySelector('.crumbs');
+  if (crumbs) {
+    var fadeCrumbs = function () { crumbs.classList.toggle('fade-l', crumbs.scrollLeft > 2); };
+    crumbs.addEventListener('scroll', fadeCrumbs, { passive: true });
+    try { new MutationObserver(function () { requestAnimationFrame(fadeCrumbs); }).observe(crumbs, { childList: true }); } catch (e) {}
+    window.addEventListener('resize', fadeCrumbs);
+    requestAnimationFrame(fadeCrumbs); setTimeout(fadeCrumbs, 300);
+  }
+
   // "+" next to search: New File / New Folder / Upload Files (the buttons keep their own handlers in footer.html).
   var addBtn = document.getElementById('btnAdd'), addMenu = document.getElementById('addMenu');
   if (addBtn && addMenu) {

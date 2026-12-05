@@ -564,7 +564,8 @@ html body:not(.grid-mode) #list .more-btn { transform: translateY(calc(-50% + va
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 55%), radial-gradient(140% 90% at 0% 0%, rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 60%);
   --glass-edge: inset 1px 1.5px 0 -.5px rgba(255, 255, 255, .32), inset -1px -1px 0 -.5px rgba(255, 255, 255, .14), inset 0 0 0 1px rgba(255, 255, 255, .06), inset 0 -12px 24px -16px rgba(0, 0, 0, .25);
   --glass-shadow: 0 18px 40px -24px rgba(0, 0, 0, .7), var(--glass-edge);
-  --orb-1: rgba(56, 189, 248, .34); --orb-2: rgba(99, 102, 241, .32); --orb-3: rgba(168, 85, 247, .26);
+  /* calmer than before the glass layer: the white glass tint already brightens the page (owner: "a bit glaring") */
+  --orb-1: rgba(56, 189, 248, .13); --orb-2: rgba(99, 102, 241, .13); --orb-3: rgba(168, 85, 247, .09);
 }
 html[data-theme="light"] {
   --glass-bg: rgba(255, 255, 255, var(--glass-a-light));
@@ -577,7 +578,7 @@ html[data-theme="light"] {
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 45%), linear-gradient(0deg, rgba(148, 163, 184, .12), rgba(148, 163, 184, 0) 40%);
   --glass-edge: inset 0 1.5px 0 0 rgba(255, 255, 255, .95), inset 0 0 0 1px rgba(255, 255, 255, .6), inset 0 -10px 22px -14px rgba(15, 23, 42, .14), 0 0 0 .5px rgba(15, 23, 42, .1);
   --glass-shadow: 0 18px 36px -20px rgba(15, 23, 42, .3), var(--glass-edge);
-  --orb-1: rgba(56, 189, 248, .34); --orb-2: rgba(129, 140, 248, .3); --orb-3: rgba(192, 132, 252, .24);
+  --orb-1: rgba(56, 189, 248, .22); --orb-2: rgba(129, 140, 248, .2); --orb-3: rgba(192, 132, 252, .14);
 }
 
 /* every glass panel: list, tiles, search, chips, button groups, menus, sheets, bars, Settings cards */
@@ -706,3 +707,6 @@ html[data-theme="light"] .odp-ask-card { background: #fff; }
 html[data-theme="light"] .odp-ask-card { background-color: #fff; border-color: rgba(15, 23, 42, .1); box-shadow: 0 24px 50px -16px rgba(15, 23, 42, .3), var(--glass-edge); }
 html[data-theme="light"] .odp-ask-btn:not(.primary):not(.danger) { background: rgba(15, 23, 42, .06); }
 html[data-theme="light"] .odp-ask-btn.danger { color: #e11d48; }
+
+/* breadcrumbs scrolled to the current folder: fade the left edge instead of cutting a chip in half */
+html .crumbs.fade-l { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 28px); mask-image: linear-gradient(to right, transparent 0, #000 28px); }
