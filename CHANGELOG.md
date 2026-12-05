@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.8
+_Released: 2026-12-05_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.7` ➡️ **`v1.1.8`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r3`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.8` (`sha256:1560b8100e669d062ad68e33567e47e2a1f97f16463ce8aa4a6f37403cbe1168`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** About: version chips and image name inside the app card
+
+---
+
 ## 1.1.7
 _Released: 2026-12-05_
 
@@ -73,22 +92,3 @@ _Released: 2026-12-05_
 
 ### 🚀 What's Changed
 - **Update:** UI: item actions sheet in the Settings style (tinted icon tiles on the left, glass, follows corners / accent)
-
----
-
-## 1.1.3
-_Released: 2026-12-05_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.2` ➡️ **`v1.1.3`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r3`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.3` (`sha256:611bd623242333b9ebd7b9d7a75cfeb3680970f8bb4259f0f61d3e591bfa608d`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** Round corners: pill text boxes, selects and text buttons everywhere; login page follows Appearance (corners + accent)
