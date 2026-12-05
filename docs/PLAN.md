@@ -1,0 +1,29 @@
+# OmniDrive Pro — kế hoạch tuần tới (từ 2026-12-07)
+
+Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2, 2026-12-05).
+Đánh dấu `[x]` khi xong.
+
+## Đã có trong v1.1.2
+- Giao diện đồng bộ Home OS / AppManager: nền tối `#090f1d` + quầng sáng, thẻ kính, nút gradient theo màu chủ đạo, thanh trên cùng dính đầu trang, nút `+` gom Tạo file / Tạo thư mục / Tải lên.
+- Màn hình Cài đặt (bánh răng): Công cụ, Bảo mật, Giao diện (màu chủ đạo, cỡ chữ, bo góc, nền, mật độ dòng, kiểu xem, hiện file ẩn), Giới thiệu + bản quyền © boystyle2010.
+- PWA thanh trạng thái đặc (`black`), icon mới cùng phong cách, manifest.
+- Trong Home OS: tiêu đề "File Manager", màu theo Home OS, không đệm thêm vùng trên.
+- Trang đăng nhập cùng bộ màu.
+
+## Cần chủ repo thử trên máy thật
+- [ ] iPhone: xoá icon OmniDrive khỏi màn hình chính rồi **thêm lại** (iOS chỉ đọc kiểu thanh trạng thái lúc thêm) → kiểm tra không còn bị lẹm.
+- [ ] Mở OmniDrive từ Home OS: tiêu đề "File Manager", nút ‹ Home OS, màu theo Home OS.
+- [ ] Home Assistant Ingress: icon mini + tải trang không lỗi.
+- [ ] Image thật (nginx + fancyindex) sau khi CI build: đăng nhập, tải lên, tạo thư mục, Cài đặt → Giới thiệu hiện đúng phiên bản.
+
+## Việc tuần tới (theo thứ tự)
+1. **Tailwind v4 (rủi ro thấp)** — thêm stage `css` trong Dockerfile giống AppManager (`tailwind.input.css` → `tailwind.css`, không commit file build). Chuyển dần `odp-ui.css` + khối `<style>` lớn trong `header.html` / `footer.html` sang class tiện ích; giữ `@layer components` cho phần kính dùng chung.
+2. **Tách `footer.html`** (rất dài) thành các file JS trong `fancyindex/js/` (danh sách / chọn nhiều / xem trước / trình soạn / tải lên / sheet) — nạp qua `ODP_BASE`. Smoke test (`.github/scripts/vendor_smoke_test.py`) phải vẫn qua.
+3. **Đồng bộ token giao diện** với Home OS: đọc thêm `--radius-*`, sáng / tối từ Home OS khi nhúng (hiện chỉ lấy màu chủ đạo); thêm chế độ sáng.
+4. **Đăng nhập một lần Home OS → OmniDrive** (vé ký HMAC như AppManager 0.29: mã liên kết, vé ≤ 120 s, nonce 1 lần) — làm cùng phía Home OS.
+5. **Go (rủi ro cao, làm sau cùng / thử nghiệm riêng nhánh)** — thay API Python + nginx bằng 1 binary Go: `net/http` + `golang.org/x/net/webdav` cho WebDAV (phần rủi ro chính: khoá, quyền, tương thích Windows / macOS Finder / rclone), giữ Samba / SFTP / FTP như cũ. Chỉ chuyển khi có bộ test WebDAV tự động (litmus) chạy trên CI.
+
+## Ghi chú kỹ thuật
+- CSS giao diện mới: `fancyindex/odp-ui.css` (nạp sau `<style>` của header, selector có tiền tố `html`).
+- Cài đặt: `fancyindex/odp-settings.js`, dùng `window.ODP` do `footer.html` cung cấp; lưu ở localStorage `odp_ui` (chỉ giá trị khác mặc định).
+- Push lên `main` = CI tự tăng bản vá + phát hành (`docker-publish.yml`).
