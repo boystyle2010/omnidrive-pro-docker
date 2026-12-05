@@ -515,7 +515,7 @@ html[data-radius="crisp"] .batch-bar { border-radius: 12px; }
 html[data-radius="crisp"] .batch-actions .batch-act { border-radius: 8px; }
 html[data-radius="crisp"] .batch-link { border-radius: 6px; }
 /* the last rows stay reachable above the bar */
-html body.select-mode { padding-bottom: calc(150px + var(--sab)) !important; }
+html body.select-mode, html.standalone-web body.select-mode, html.pwa.standalone-web body.select-mode { padding-bottom: calc(150px + var(--sab)) !important; }
 /* header "Done" in selection mode: compact accent pill, not a big gradient block */
 html .top-group > .select-toggle.active { background: transparent !important; color: var(--acc-l) !important; font-weight: 800; }
 
