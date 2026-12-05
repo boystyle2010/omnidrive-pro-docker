@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.3
+_Released: 2026-12-05_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.2` ➡️ **`v1.1.3`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r3`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.3` (`sha256:611bd623242333b9ebd7b9d7a75cfeb3680970f8bb4259f0f61d3e591bfa608d`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** Round corners: pill text boxes, selects and text buttons everywhere; login page follows Appearance (corners + accent)
+
+---
+
 ## 1.1.2
 _Released: 2026-12-05_
 
@@ -73,22 +92,3 @@ _Released: 2026-12-02_
 
 ### 🚀 What's Changed
 - **Upstream Base & Engines:** Refreshed Alpine (`3.24`), Nginx (`1.30.8-r1`), Samba (`4.23.8-r0`), OpenSSH (`10.3_p1-r2`), and vsftpd (`3.0.5-r3`) with latest security patches.
-
----
-
-## 1.0.39
-_Released: 2026-11-27_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.0.38` ➡️ **`v1.0.39`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.24`
-- **Nginx Engine:** `1.30.8-r0`
-- **Protocol Stack:** `Samba 4.23.8-r0` • `OpenSSH 10.3_p1-r2` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r2`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.0.39` (`sha256:fc020d831d131ae0f29153c95c008b6f370bfe07e28953bb7be60b99284f0275`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** fix: FTP never started - remove ssl_tlsv1_1 / ssl_tlsv1_2 (unknown to vsftpd 3.0.5)
