@@ -20,7 +20,7 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 - [ ] Image thật (nginx + fancyindex) sau khi CI build: đăng nhập, tải lên, tạo thư mục, Cài đặt → Giới thiệu hiện đúng phiên bản.
 
 ## Việc tuần tới (theo thứ tự)
-1. **Tailwind v4 (rủi ro thấp)** — thêm stage `css` trong Dockerfile giống AppManager (`tailwind.input.css` → `tailwind.css`, không commit file build). Chuyển dần `odp-ui.css` + khối `<style>` lớn trong `header.html` / `footer.html` sang class tiện ích; giữ `@layer components` cho phần kính dùng chung.
+1. **Tailwind v4 (rủi ro thấp)** — ⏭️ chủ repo dời sang TUẦN SAU (2026-12-05), làm cùng bước 2 + T1–T10 — thêm stage `css` trong Dockerfile giống AppManager (`tailwind.input.css` → `tailwind.css`, không commit file build). Chuyển dần `odp-ui.css` + khối `<style>` lớn trong `header.html` / `footer.html` sang class tiện ích; giữ `@layer components` cho phần kính dùng chung.
    **Làm luôn trong đợt này: toàn bộ mục "Tốc độ mở thư mục" bên dưới** (chủ repo yêu cầu 2026-12-05: nhanh nhất có thể nhưng phải luôn đúng). Đã xong: [x] nền là lớp cố định `body::before` giống `.ambient-bg` của AppManager, bỏ `background-attachment: fixed` (v1.1.12).
 2. **Tách `footer.html`** (rất dài) thành các file JS trong `fancyindex/js/` (danh sách / chọn nhiều / xem trước / trình soạn / tải lên / sheet) — nạp qua `ODP_BASE`. Smoke test (`.github/scripts/vendor_smoke_test.py`) phải vẫn qua. **Đây cũng là bước T2 của "Tốc độ mở thư mục" → làm cùng bước 1.**
 3. [x] **Đồng bộ token giao diện** với Home OS: màu (1.1.2), sáng / tối (1.1.7), kính (1.1.11), bo góc (2026-12-05: `window.ODP_RADIUS()` đọc `--radius-card` của Home OS: ≥ 24 px = Tròn, ≤ 8 px = Sắc, còn lại = Mềm; `data-radius-src="homeos"`).
