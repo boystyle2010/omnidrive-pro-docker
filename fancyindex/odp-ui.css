@@ -331,3 +331,33 @@ body.odp-set-open { overflow: hidden; }
 
 /* Focused text boxes follow the accent colour. */
 html .ios-dlg-input:focus, html #q:focus { border-color: var(--acc-l) !important; box-shadow: 0 0 0 3px rgba(var(--acc-rgb), .16); outline: none; }
+
+/* ── Item actions sheet (⋯): Settings-style rows, tinted icon tile on the left ── */
+html .sheet { padding-left: 10px; padding-right: 10px; }
+html .sheet-group { background: var(--glass-bg-elevated); border-color: var(--glass-border); padding: 6px; }
+html .sheet-head {
+  margin: 2px 4px 6px; padding: 10px 12px 12px; border-bottom: 1px solid var(--sep);
+  font-size: 15px; font-weight: 700; color: var(--text-primary); text-transform: none; letter-spacing: -.01em;
+}
+html .sheet-btn {
+  --tc: var(--acc-rgb);
+  justify-content: flex-start; gap: 14px; padding: 8px 10px; min-height: 54px; border: 0; border-radius: 16px;
+  font-size: 16px; font-weight: 600; color: var(--text-primary); transition: background .15s;
+}
+html .sheet-btn:active, html .sheet-btn:hover { background: rgba(255,255,255,.06); }
+html .sheet-btn svg {
+  order: -1; overflow: visible; box-sizing: border-box; width: 38px; height: 38px; padding: 9px; border-radius: 12px;
+  color: rgb(var(--tc)); background: rgba(var(--tc), .13); border: 1px solid rgba(var(--tc), .32);
+}
+html #actEdit { --tc: 129,140,248; } html #actHex { --tc: 148,163,184; } html #actShareLink { --tc: 56,189,248; }
+html #actCopy { --tc: 45,212,191; } html #actCut { --tc: 251,191,36; } html #actDup { --tc: 167,139,250; }
+html #actRename { --tc: 251,146,60; } html #actPerm { --tc: 52,211,153; } html #actCopyPath { --tc: 96,165,250; }
+html #actDownload { --tc: 56,189,248; }
+html .sheet-btn.danger, html #actDelete { --tc: 251,113,133; color: #fb7185; }
+html .sheet-btn.danger svg { color: rgb(var(--tc)); }
+html .sheet-group:last-child { padding: 0; }
+html .sheet-btn.cancel { justify-content: center; min-height: 54px; border-radius: inherit; color: var(--text-primary); font-weight: 700; }
+html[data-radius="round"] .sheet-btn:not(.cancel) { border-radius: 9999px; }
+html[data-radius="round"] .sheet-btn svg { border-radius: 9999px; }
+html[data-radius="crisp"] .sheet-btn:not(.cancel) { border-radius: 6px; }
+html[data-radius="crisp"] .sheet-btn svg { border-radius: 7px; }
