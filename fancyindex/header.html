@@ -46,6 +46,36 @@
         } catch (e) {}
       }
       de.setAttribute('data-accent', accent);
+      // Dark / Light (Settings -> Appearance -> Mode): "dark" (default), "light" or "auto" (follow the device).
+      // Inside Home OS it follows Home OS (Home OS sets color-scheme on its root), like the accent.
+      window.ODP_THEME = function () {
+        var mode = ui.theme || 'dark', light = false, src = '';
+        if (inHomeOS) {
+          try {
+            var cs = (window.parent.document.documentElement.style.colorScheme || '').trim();
+            if (cs === 'light' || cs === 'dark') { light = cs === 'light'; src = 'homeos'; }
+          } catch (e) {}
+        }
+        if (!src) light = mode === 'light' || (mode === 'auto' && !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches));
+        if (light) de.setAttribute('data-theme', 'light'); else de.removeAttribute('data-theme');
+        if (src) de.setAttribute('data-theme-src', src); else de.removeAttribute('data-theme-src');
+        var tc = document.querySelector('meta[name="theme-color"]');
+        if (tc) tc.setAttribute('content', light ? '#eef2f7' : '#090f1d');
+        var cm = document.querySelector('meta[name="color-scheme"]');
+        if (cm) cm.setAttribute('content', light ? 'light' : 'dark');
+        return light;
+      };
+      window.ODP_SET_THEME = function (mode) { ui.theme = mode; return window.ODP_THEME(); };
+      window.ODP_THEME();
+      try {
+        window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', function () { window.ODP_THEME(); });
+      } catch (e) {}
+      if (inHomeOS) {
+        try {
+          new window.parent.MutationObserver(function () { window.ODP_THEME(); })
+            .observe(window.parent.document.documentElement, { attributes: true, attributeFilter: ['style'] });
+        } catch (e) {}
+      }
       if (ui.text) de.setAttribute('data-text', ui.text);
       if (ui.radius) de.setAttribute('data-radius', ui.radius);
       if (ui.bg) de.setAttribute('data-bg', ui.bg);

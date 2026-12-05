@@ -2,8 +2,10 @@
    Loaded by footer.html after the page is ready; talks to the page through window.ODP (footer.html, section 11).
    Pages: home (Tools, Security, Display, About, Sign Out), appearance, about.
    Tools reuse the existing buttons of the (hidden) tools bar, so every tool keeps its own code in footer.html.
-   Appearance is per device: localStorage "odp_ui" = {accent, text, radius, bg, density, tools}; header.html
-   applies it before the first paint (html[data-accent|data-text|data-radius|data-bg|data-density|data-tools]). */
+   Appearance is per device: localStorage "odp_ui" = {theme, accent, text, radius, bg, density, tools}; header.html
+   applies it before the first paint (html[data-theme|data-accent|data-text|data-radius|data-bg|data-density|data-tools];
+   window.ODP_THEME resolves dark / light / auto and follows Home OS when embedded).
+   About checks for a newer release on GitHub (cached 6 h in localStorage "odp_update"). */
 (function () {
   'use strict';
   var ODP = window.ODP;
@@ -14,6 +16,7 @@
 
   // ---- Appearance store -----------------------------------------------------------------------------------
   var OPTIONS = {
+    theme: [{ id: 'dark', name: 'Dark' }, { id: 'light', name: 'Light' }, { id: 'auto', name: 'Auto' }],
     accent: [
       { id: 'sky', name: 'Sky', c: '#38bdf8' }, { id: 'violet', name: 'Violet', c: '#8b5cf6' },
       { id: 'pink', name: 'Pink', c: '#ec4899' }, { id: 'emerald', name: 'Emerald', c: '#10b981' },
@@ -28,7 +31,7 @@
     ],
     density: [{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]
   };
-  var DEFAULTS = { accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false };
+  var DEFAULTS = { theme: 'dark', accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false };
   function loadUi() {
     var u = {};
     try { u = JSON.parse(localStorage.getItem('odp_ui') || '{}') || {}; } catch (e) {}
@@ -44,7 +47,9 @@
       if (ui[p[0]] && ui[p[0]] !== p[1]) de.setAttribute('data-' + p[0], ui[p[0]]); else de.removeAttribute('data-' + p[0]);
     });
     if (ui.tools) de.setAttribute('data-tools', 'on'); else de.removeAttribute('data-tools');
+    if (window.ODP_SET_THEME) window.ODP_SET_THEME(ui.theme || 'dark');
   }
+  function themeFollowsHomeOS() { return de.getAttribute('data-theme-src') === 'homeos'; }
   function setUi(k, v) {
     ui[k] = v;
     var save = {};
@@ -72,6 +77,9 @@
     box: svg('<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12"/>'),
     bug: svg('<path d="M8 2l1.88 1.88M14.12 3.88L16 2M9 7.13v-1a3 3 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/>'),
     note: svg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>'),
+    moon: svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'),
+    sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>'),
+    refresh: svg('<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>'),
     reset: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'),
     heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-10-9.3C.4 8.5 2.2 4.5 6 4.5c2.1 0 3.4 1.2 4 2.2.6-1 1.9-2.2 4-2.2 3.8 0 5.6 4 4 7.2C19.5 16.4 12 21 12 21z"/></svg>',
     close: svg('<path d="M18 6L6 18M6 6l12 12"/>', ' stroke-width="2.4"'),
@@ -115,6 +123,38 @@
     fetch(ODP.apiUrl('protocols'), { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (d) { info.terminal = !!d.terminal; if (!info.role) info.role = d.role || ''; render(); } }).catch(function () {});
   }
+  // ---- Update check (GitHub Releases of this repo) --------------------------------------------------------
+  var upd = { state: '', latest: '', url: '', checked: 0 }; // state: '' | checking | ok | new | error
+  try { var cu = JSON.parse(localStorage.getItem('odp_update') || 'null'); if (cu && cu.latest) { upd.latest = cu.latest; upd.url = cu.url; upd.checked = cu.checked || 0; } } catch (e) {}
+  function verCmp(a, b) {
+    var x = String(a).replace(/^v/, '').split(/[.-]/), y = String(b).replace(/^v/, '').split(/[.-]/);
+    for (var i = 0; i < 3; i++) { var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0); if (d) return d > 0 ? 1 : -1; }
+    return 0;
+  }
+  function updState() {
+    if (upd.state === 'checking' || upd.state === 'error') return upd.state;
+    if (!upd.latest || !info.version) return '';
+    return verCmp(upd.latest, info.version) > 0 ? 'new' : 'ok';
+  }
+  function checkUpdate(force) {
+    if (!force && upd.latest && Date.now() - upd.checked < 6 * 3600e3) { render(); return; }
+    upd.state = 'checking'; render();
+    fetch('https://api.github.com/repos/boystyle2010/omnidrive-pro-docker/releases/latest', { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        if (!d || !d.tag_name) throw new Error('no release');
+        upd.latest = String(d.tag_name).replace(/^v/, ''); upd.url = d.html_url || (REPO + '/releases'); upd.checked = Date.now(); upd.state = '';
+        try { localStorage.setItem('odp_update', JSON.stringify({ latest: upd.latest, url: upd.url, checked: upd.checked })); } catch (e) {}
+        render();
+        if (force) ODP.toast(updState() === 'new' ? 'Update available: v' + upd.latest : 'OmniDrive is up to date');
+      })
+      .catch(function () { upd.state = 'error'; render(); if (force) ODP.toast('Could not reach GitHub'); });
+  }
+  function agoText(t) {
+    if (!t) return '';
+    var m = Math.round((Date.now() - t) / 60000);
+    return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago';
+  }
   function platform() { return ODP.ingress ? 'Home Assistant add-on' : (ODP.inHomeOS ? 'Docker · inside Home OS' : 'Docker'); }
 
   // ---- Pages ----------------------------------------------------------------------------------------------
@@ -133,7 +173,7 @@
     h += group('Security', row({ act: 'tool:btnSysAudit', icon: IC.shield, tone: 't-green', title: 'Security &amp; Sharing', sub: 'Devices, share links, API Tokens, log' }));
     h += group('Display',
       row({ act: 'page:appearance', icon: IC.brush, tone: 't-acc', title: 'Appearance',
-        val: esc((followsHomeOS ? 'Home OS' : optName('accent', ui.accent)) + ' · ' + optName('text', ui.text)) }) +
+        val: esc((themeFollowsHomeOS() ? 'Home OS' : optName('theme', ui.theme)) + ' · ' + (followsHomeOS ? 'Home OS' : optName('accent', ui.accent))) }) +
       toggle({ key: 'hidden', icon: IC.eye, tone: 't-indigo', title: 'Show hidden files', sub: 'Names that start with a dot', on: ODP.getHidden() }));
     h += group('', row({ act: 'page:about', icon: IC.info, tone: 't-gray', title: 'About', val: info.version ? 'v' + esc(info.version) : '' }));
     var lo = document.getElementById('btnLogout');
@@ -151,15 +191,24 @@
       return '<button type="button" class="odp-card' + (r.id === ui.radius ? ' on' : '') + '" data-set="radius" data-v="' + r.id + '">' +
         '<i style="border-radius:' + r.px + 'px;width:72%;margin:0 auto;background:var(--acc-l)"></i>' + r.name + '</button>';
     }).join('') + '</div>';
+    var isLight = de.getAttribute('data-theme') === 'light';
+    var LIGHT_BG = { aurora: 'radial-gradient(circle at 20% 30%,rgba(56,189,248,.35),transparent 60%),radial-gradient(circle at 85% 70%,rgba(129,140,248,.35),transparent 60%),#eef2f7', midnight: '#eef2f7', black: '#fff' };
     var bgs = '<div class="odp-cards">' + OPTIONS.bg.map(function (b) {
       return '<button type="button" class="odp-card' + (b.id === ui.bg ? ' on' : '') + '" data-set="bg" data-v="' + b.id + '">' +
-        '<i style="background:' + b.css + ';border:1px solid rgba(255,255,255,.12);border-radius:10px"></i>' + b.name + '</button>';
+        '<i class="bg-prev bg-' + b.id + '" style="background:' + (isLight ? LIGHT_BG[b.id] : b.css) + '"></i>' + (isLight && b.id === 'black' ? 'White' : b.name) + '</button>';
+    }).join('') + '</div>';
+    var modes = '<div class="odp-cards odp-modes">' + OPTIONS.theme.map(function (m) {
+      var prev = m.id === 'dark' ? '<i class="mode-prev dark"><em></em><em></em></i>'
+        : m.id === 'light' ? '<i class="mode-prev light"><em></em><em></em></i>'
+        : '<i class="mode-prev auto"><em></em><em></em></i>';
+      return '<button type="button" class="odp-card' + (m.id === ui.theme ? ' on' : '') + '" data-set="theme" data-v="' + m.id + '">' + prev + m.name + '</button>';
     }).join('') + '</div>';
     h += '<div class="odp-label">Look</div><div class="odp-group">' +
+      '<div class="odp-block"><b>Mode</b><small>' + (themeFollowsHomeOS() ? 'Inside Home OS, dark or light follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'Auto follows the light / dark setting of this device.') + '</small>' + modes + '</div>' +
       '<div class="odp-block"><b>Accent color</b><small>' + (followsHomeOS ? 'Inside Home OS the color follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'The same five colors as Home OS and AppManager Pro.') + '</small>' + dots + '</div>' +
       '<div class="odp-block"><b>Text size</b><small>Makes the whole page bigger or smaller.</small>' + seg('text', OPTIONS.text, ui.text) + '</div>' +
       '<div class="odp-block"><b>Corners</b><small>Soft is the original design.</small>' + radius + '</div>' +
-      '<div class="odp-block"><b>Background</b><small>Black saves battery on OLED screens.</small>' + bgs + '</div></div>';
+      '<div class="odp-block"><b>Background</b><small>' + (isLight ? 'Glow adds soft color behind the page.' : 'Black saves battery on OLED screens.') + '</small>' + bgs + '</div></div>';
     h += '<div class="odp-label">File list</div><div class="odp-group">' +
       '<div class="odp-block"><b>View</b><small>Also with the button next to Sort.</small>' + seg('view', [{ id: 'list', name: 'List' }, { id: 'grid', name: 'Grid' }], ODP.getView()) + '</div>' +
       '<div class="odp-block"><b>Row spacing</b><small>Compact shows more files on a phone.</small>' + seg('density', OPTIONS.density, ui.density) + '</div>' +
@@ -176,6 +225,21 @@
     var h = '<div class="odp-hero" style="flex-direction:column;text-align:center;padding:22px 16px">' + BADGE +
       '<div><b style="font-size:21px">OmniDrive Pro</b><span>Multi-protocol storage hub and file manager' +
       (ODP.inHomeOS ? '<br>Shown as <b style="display:inline;font-size:inherit">File Manager</b> inside Home OS' : '') + '</span></div></div>';
+    var st = updState();
+    var chip = st === 'new' ? '<span class="odp-chip warn">Update available</span>'
+      : st === 'ok' ? '<span class="odp-chip ok">Up to date</span>'
+      : st === 'checking' ? '<span class="odp-chip">Checking…</span>'
+      : st === 'error' ? '<span class="odp-chip err">Check failed</span>' : '';
+    h += '<div class="odp-verline"><span class="odp-chip ver">' + (info.version ? 'v' + esc(info.version) : '…') + '</span>' + chip + '</div>' +
+      '<div class="odp-imgline">ghcr.io/boystyle2010/omnidrive-pro-docker:latest</div>';
+    var updSub = st === 'new' ? 'v' + esc(upd.latest) + ' is out · update the container (AppManager Pro or docker compose pull)'
+      : st === 'ok' ? 'Latest release v' + esc(upd.latest) + ' · checked ' + agoText(upd.checked)
+      : st === 'error' ? 'GitHub could not be reached from this browser'
+      : 'Compares with the latest release on GitHub';
+    h += group('Updates',
+      row({ act: 'update-check', icon: IC.refresh, tone: st === 'new' ? 't-orange' : 't-green', title: 'Check for updates', sub: updSub, noChev: true,
+        right: st === 'checking' ? '<span class="odp-spin"></span>' : '' }) +
+      (st === 'new' ? row({ href: upd.url || (REPO + '/releases'), icon: IC.note, tone: 't-orange', title: 'What’s new in v' + esc(upd.latest), sub: 'Release notes on GitHub' }) : ''));
     h += group('Version',
       row({ icon: IC.box, tone: 't-blue', title: 'Version', val: info.version ? 'v' + esc(info.version) : '…' }) +
       row({ icon: IC.grid, tone: 't-purple', title: 'Platform', val: esc(platform()) }) +
@@ -215,6 +279,7 @@
     if (page === 'home') homeScroll = scroller.scrollTop;
     page = p; render();
     scroller.scrollTop = p === 'home' ? homeScroll : 0;
+    if (p === 'about') checkUpdate(false);
   }
   function open() {
     page = 'home'; el.classList.add('show'); document.body.classList.add('odp-set-open');
@@ -235,9 +300,10 @@
     else if (act === 'back') go('home');
     else if (act.indexOf('page:') === 0) go(act.slice(5));
     else if (act.indexOf('tool:') === 0) { var t = document.getElementById(act.slice(5)); if (t) t.click(); }
+    else if (act === 'update-check') checkUpdate(true);
     else if (act === 'logout') { var lo = document.getElementById('btnLogout'); if (lo) lo.click(); }
     else if (act === 'reset') {
-      ODP.dialog({ type: 'warn', title: 'Reset appearance?', message: 'Accent, text size, corners, background, row spacing and the tools bar go back to the original look on this device.',
+      ODP.dialog({ type: 'warn', title: 'Reset appearance?', message: 'Mode, accent, text size, corners, background, row spacing and the tools bar go back to the original look on this device.',
         buttons: [{ label: 'Reset', role: 'primary', onClick: function () {
           try { localStorage.removeItem('odp_ui'); } catch (e) {}
           ui = loadUi(); applyUi(); render(); ODP.toast('Appearance reset');

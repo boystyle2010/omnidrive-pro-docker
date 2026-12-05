@@ -17,6 +17,16 @@
     var u = JSON.parse(localStorage.getItem('odp_ui') || '{}') || {}, h = document.documentElement;
     if (/^(round|crisp)$/.test(u.radius)) h.setAttribute('data-radius', u.radius);
     if (/^(violet|pink|emerald|amber)$/.test(u.accent)) h.setAttribute('data-accent', u.accent);
+    var light = u.theme === 'light' || (u.theme === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+    try {
+      var cs = window.self !== window.top && window.parent.document.documentElement.style.colorScheme;
+      if (cs === 'light' || cs === 'dark') light = cs === 'light'; // inside Home OS: follow Home OS
+    } catch (e) {}
+    if (light) {
+      h.setAttribute('data-theme', 'light');
+      document.querySelector('meta[name="theme-color"]').setAttribute('content', '#eef2f7');
+      document.querySelector('meta[name="color-scheme"]').setAttribute('content', 'light');
+    }
   } catch (e) {}
 })();
 </script>
@@ -91,6 +101,19 @@ h1{margin:0;font-size:23px;font-weight:700;letter-spacing:-.02em}
 .rem-row{display:flex;align-items:center;justify-content:space-between;margin:6px 2px 18px;font-size:13.5px;color:var(--muted)}
 .rem-row label{display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:#e5e5ea}
 .rem-row input{width:17px;height:17px;accent-color:rgb(var(--acc-rgb))}
+html[data-theme="light"]{--bg:#eef2f7;--card:rgba(255,255,255,.78);--input:rgba(255,255,255,.92);--sep:rgba(15,23,42,.1);--text:#0f172a;--muted:#475569;color-scheme:light}
+html[data-theme="light"],html[data-theme="light"] body{background-color:#eef2f7!important}
+html[data-theme="light"] .ambient-bg{background:
+    radial-gradient(ellipse 75% 45% at 12% 30%,rgba(56,189,248,.22) 0%,transparent 72%),
+    radial-gradient(ellipse 70% 45% at 88% 40%,rgba(129,140,248,.2) 0%,transparent 72%),
+    radial-gradient(ellipse 65% 40% at 50% 80%,rgba(192,132,252,.14) 0%,transparent 74%),#eef2f7}
+html[data-theme="light"] .login-card{border-color:rgba(15,23,42,.1);box-shadow:0 18px 42px -18px rgba(15,23,42,.28),inset 0 1px 0 rgba(255,255,255,.9)}
+html[data-theme="light"] .inp{border-color:rgba(15,23,42,.12)}
+html[data-theme="light"] .rem-row label{color:#0f172a}
+html[data-theme="light"] .host-pill{color:#0369a1;background:rgba(14,165,233,.1)}
+html[data-theme="light"] .proto-badge{background:rgba(15,23,42,.06)}
+html[data-theme="light"] .copy-foot a{color:#334155}
+html[data-theme="light"] .err-box{color:#be123c}
 html[data-radius="round"]{--r-card:32px;--r-ctl:9999px}
 html[data-radius="round"] .eye-btn{border-radius:9999px}
 html[data-radius="round"] .err-box{border-radius:18px}
