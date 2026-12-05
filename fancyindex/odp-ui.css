@@ -728,3 +728,8 @@ html .crumbs.fade-l { -webkit-mask-image: linear-gradient(to right, transparent 
 html .odp-set { background-image: none; }
 html .odp-set .odp-group, html .odp-set .odp-hero, html .odp-set .odp-legal { background-color: rgba(255, 255, 255, .05); }
 html[data-theme="light"] .odp-set .odp-group, html[data-theme="light"] .odp-set .odp-hero, html[data-theme="light"] .odp-set .odp-legal { background-color: #fff; }
+
+/* Inside Home OS (embedded frame): no scrollbars — iOS draws the framed page's scrollbar fixed at the right edge.
+   Home OS hides its own scrollbars too (no-scrollbar). Opened on its own, scrollbars stay as before. */
+html.in-homeos, html.in-homeos * { scrollbar-width: none; }
+html.in-homeos ::-webkit-scrollbar { display: none; width: 0; height: 0; }
