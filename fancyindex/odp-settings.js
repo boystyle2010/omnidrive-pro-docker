@@ -20,10 +20,10 @@
       { id: 'amber', name: 'Amber', c: '#f59e0b' }
     ],
     text: [{ id: 's', name: 'Small' }, { id: 'm', name: 'Default' }, { id: 'l', name: 'Large' }, { id: 'xl', name: 'Larger' }],
-    radius: [{ id: 'round', name: 'Round', px: 19 }, { id: 'soft', name: 'Soft', px: 10 }, { id: 'crisp', name: 'Crisp', px: 3 }],
+    radius: [{ id: 'round', name: 'Rounded', px: 17 }, { id: 'soft', name: 'Soft', px: 9 }, { id: 'crisp', name: 'Crisp', px: 2 }],
     bg: [
-      { id: 'aurora', name: 'Aurora', css: 'radial-gradient(circle at 20% 25%,rgba(14,165,233,.55),transparent 55%),radial-gradient(circle at 85% 80%,rgba(139,92,246,.55),transparent 55%),#0b162c' },
-      { id: 'midnight', name: 'Midnight', css: 'linear-gradient(180deg,#0b162c,#13254a)' },
+      { id: 'aurora', name: 'Glow', css: 'radial-gradient(circle at 20% 30%,rgba(56,189,248,.45),transparent 60%),radial-gradient(circle at 85% 70%,rgba(99,102,241,.45),transparent 60%),#090f1d' },
+      { id: 'midnight', name: 'Plain', css: '#090f1d' },
       { id: 'black', name: 'Black', css: '#000' }
     ],
     density: [{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]
@@ -79,7 +79,7 @@
   };
   var CHEV = '<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg>';
   var EXT = '<svg class="chev" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg>';
-  var BADGE = (function () { var b = document.querySelector('.hero .app-badge'); return b ? b.outerHTML : ''; })();
+  var BADGE = (function () { var b = document.querySelector('.topbar .app-badge'); return b ? b.outerHTML : ''; })();
 
   // ---- Row helpers ----------------------------------------------------------------------------------------
   function row(o) {
@@ -126,11 +126,11 @@
       (ODP.appTitle !== 'OmniDrive Pro' ? 'OmniDrive Pro · ' : '') + 'Files, WebDAV, SMB, SFTP &amp; FTP' +
       (info.version ? ' · v' + esc(info.version) : '') + '</span></div></div>';
     var tools = row({ act: 'tool:btnSysDisk', icon: IC.disk, tone: 't-purple', title: 'Storage', sub: 'Disk use and the biggest folders' }) +
-      row({ act: 'tool:btnSysConnect', icon: IC.globe, tone: 't-blue', title: 'Connect', sub: 'Addresses for WebDAV, SMB, SFTP and FTP' }) +
+      row({ act: 'tool:btnSysConnect', icon: IC.globe, tone: 't-blue', title: 'Connect', sub: 'WebDAV, SMB, SFTP and FTP addresses' }) +
       row({ act: 'tool:btnSysSnap', icon: IC.zip, tone: 't-orange', title: 'Quick Zip', sub: 'Back up this folder to /backup' });
     if (document.getElementById('btnSysTerm')) tools += row({ act: 'tool:btnSysTerm', icon: IC.term, tone: 't-gray', title: 'Terminal', sub: 'Run commands on the server (admin)' });
     h += group('Tools', tools);
-    h += group('Security', row({ act: 'tool:btnSysAudit', icon: IC.shield, tone: 't-green', title: 'Security &amp; Sharing', sub: 'Devices, share links, audit log, API Tokens, password' }));
+    h += group('Security', row({ act: 'tool:btnSysAudit', icon: IC.shield, tone: 't-green', title: 'Security &amp; Sharing', sub: 'Devices, share links, API Tokens, log' }));
     h += group('Display',
       row({ act: 'page:appearance', icon: IC.brush, tone: 't-acc', title: 'Appearance',
         val: esc((followsHomeOS ? 'Home OS' : optName('accent', ui.accent)) + ' · ' + optName('text', ui.text)) }) +
@@ -144,15 +144,16 @@
   function pageAppearance() {
     var h = '';
     var dots = '<div class="odp-dots">' + OPTIONS.accent.map(function (a) {
-      return '<button type="button" class="odp-dot' + (a.id === ui.accent ? ' on' : '') + '" data-set="accent" data-v="' + a.id + '" style="background:' + a.c + '" aria-label="' + a.name + '" title="' + a.name + '"></button>';
+      return '<button type="button" class="odp-dot' + (a.id === ui.accent ? ' on' : '') + '" data-set="accent" data-v="' + a.id + '" style="background:' + a.c + ';color:' + a.c + '" aria-label="' + a.name + '" title="' + a.name + '">' +
+        (a.id === ui.accent ? '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : '') + '</button>';
     }).join('') + '</div>';
     var radius = '<div class="odp-cards">' + OPTIONS.radius.map(function (r) {
       return '<button type="button" class="odp-card' + (r.id === ui.radius ? ' on' : '') + '" data-set="radius" data-v="' + r.id + '">' +
-        '<i style="border-radius:' + r.px + 'px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16)"></i>' + r.name + '</button>';
+        '<i style="border-radius:' + r.px + 'px;width:72%;margin:0 auto;background:var(--acc-l)"></i>' + r.name + '</button>';
     }).join('') + '</div>';
     var bgs = '<div class="odp-cards">' + OPTIONS.bg.map(function (b) {
       return '<button type="button" class="odp-card' + (b.id === ui.bg ? ' on' : '') + '" data-set="bg" data-v="' + b.id + '">' +
-        '<i style="background:' + b.css + ';border:1px solid rgba(255,255,255,.12)"></i>' + b.name + '</button>';
+        '<i style="background:' + b.css + ';border:1px solid rgba(255,255,255,.12);border-radius:10px"></i>' + b.name + '</button>';
     }).join('') + '</div>';
     h += '<div class="odp-label">Look</div><div class="odp-group">' +
       '<div class="odp-block"><b>Accent color</b><small>' + (followsHomeOS ? 'Inside Home OS the color follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'The same five colors as Home OS and AppManager Pro.') + '</small>' + dots + '</div>' +
@@ -163,7 +164,7 @@
       '<div class="odp-block"><b>View</b><small>Also with the button next to Sort.</small>' + seg('view', [{ id: 'list', name: 'List' }, { id: 'grid', name: 'Grid' }], ODP.getView()) + '</div>' +
       '<div class="odp-block"><b>Row spacing</b><small>Compact shows more files on a phone.</small>' + seg('density', OPTIONS.density, ui.density) + '</div>' +
       toggle({ key: 'hidden', icon: IC.eye, tone: 't-indigo', title: 'Show hidden files', sub: 'Names that start with a dot', on: ODP.getHidden() }) +
-      toggle({ key: 'tools', icon: IC.tools, tone: 't-orange', title: 'Tools on the file screen', sub: 'Terminal, Storage, Quick Zip, Connect and Security buttons above the list. They are always in Settings.', on: !!ui.tools }) +
+      toggle({ key: 'tools', icon: IC.tools, tone: 't-orange', title: 'Tools on the file screen', sub: 'A row of tool buttons above the list', on: !!ui.tools }) +
       '</div>';
     h += group('', row({ act: 'reset', icon: IC.reset, tone: 't-gray', title: 'Reset appearance', sub: 'Back to the original look on this device', noChev: true }),
       'Appearance is saved on this device only (each phone or computer keeps its own).');
@@ -203,10 +204,12 @@
   function render() {
     if (!el.classList.contains('show')) return;
     var closeBtn = '<button type="button" class="odp-round" data-act="close" aria-label="Close">' + IC.close + '</button>';
+    bar.className = 'odp-set-bar' + (page === 'home' ? '' : ' sub');
     bar.innerHTML = page === 'home'
       ? '<h1>Settings</h1>' + closeBtn
       : '<button type="button" class="odp-round" data-act="back" aria-label="Back">' + IC.back + '</button><h2>' + TITLES[page] + '</h2>' + closeBtn;
-    inner.innerHTML = page === 'appearance' ? pageAppearance() : (page === 'about' ? pageAbout() : pageHome());
+    inner.innerHTML = (page === 'home' ? '<p class="odp-sub">Make ' + esc(ODP.appTitle === 'File Manager' ? 'File Manager' : 'OmniDrive') + ' work your way</p>' : '') +
+      (page === 'appearance' ? pageAppearance() : (page === 'about' ? pageAbout() : pageHome()));
   }
   function go(p) {
     if (page === 'home') homeScroll = scroller.scrollTop;
@@ -253,6 +256,16 @@
     if (over) return;
     if (page !== 'home') go('home'); else close();
   });
+
+  // "+" next to search: New File / New Folder / Upload Files (the buttons keep their own handlers in footer.html).
+  var addBtn = document.getElementById('btnAdd'), addMenu = document.getElementById('addMenu');
+  if (addBtn && addMenu) {
+    var setAdd = function (open) { addMenu.classList.toggle('show', open); addBtn.classList.toggle('open', open); addBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+    addBtn.addEventListener('click', function (e) { e.stopPropagation(); setAdd(!addMenu.classList.contains('show')); });
+    addMenu.addEventListener('click', function () { setAdd(false); });
+    document.addEventListener('click', function (e) { if (!addMenu.contains(e.target) && e.target !== addBtn) setAdd(false); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setAdd(false); });
+  }
 
   var btn = document.getElementById('btnSettings');
   if (btn) btn.addEventListener('click', open);

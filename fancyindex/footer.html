@@ -828,7 +828,8 @@
   // 3. Tiêu đề, Back & Breadcrumbs
   // Inside Home OS this is the "File Manager" (Home OS has its own name for the app; OmniDrive Pro elsewhere).
   var appTitle = homeosPrefix ? 'File Manager' : 'OmniDrive Pro';
-  document.getElementById('title').textContent = segs.length ? segs[segs.length - 1] : appTitle;
+  // The header is the app bar (like AppManager Pro / Home OS): the app name stays, the folder is in the breadcrumbs.
+  document.getElementById('title').textContent = homeosPrefix ? 'File Manager' : 'OmniDrive';
   document.title = segs.length ? segs[segs.length - 1] + ' \u2022 ' + appTitle : appTitle;
   var nav = document.getElementById('nav'), back = document.getElementById('back');
   if (segs.length) {
@@ -866,7 +867,9 @@
     selectMode = !selectMode;
     document.body.classList.toggle('select-mode', selectMode);
     btnSelectMode.classList.toggle('active', selectMode);
-    btnSelectMode.textContent = selectMode ? 'Done' : 'Select';
+    if (!btnSelectMode._icon) btnSelectMode._icon = btnSelectMode.innerHTML;
+    btnSelectMode.innerHTML = selectMode ? '<span>Done</span>' : btnSelectMode._icon;
+    btnSelectMode.title = selectMode ? 'Done' : 'Select';
     if (!selectMode) { selectedSet = []; rows.forEach(function (r) { r.classList.remove('selected'); }); }
     updateBatchUI();
   });

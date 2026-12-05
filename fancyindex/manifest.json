@@ -6,8 +6,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0b162c",
-  "theme_color": "#0b162c",
+  "background_color": "#090f1d",
+  "theme_color": "#090f1d",
   "icons": [
     { "src": "/.fancyindex/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ]
