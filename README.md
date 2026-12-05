@@ -58,6 +58,8 @@ This repository automatically tracks official **Alpine Linux** and **Nginx** ups
   - **Safer Share Links:** custom expiry (hours to 365 days), limit the **number of downloads** (the link dies when the limit is reached) and protect a link with its **own password** (stored as a salted PBKDF2 hash).
   - **Security Audit Log:** Tracks logins, file modifications (`PUT`), deletions (`DELETE`), snapshots, and share-link downloads in real time.
   - **Read-only API Tokens (Home OS):** create tokens (`odp_…`) in *Security → API Tokens*. A token only works on `GET /__wpro_api/v1/info`, `/v1/storage` (disk use + folder sizes, cached 10 min) and `/v1/list?path=` (folder listing) with `Authorization: Bearer <token>` — never on WebDAV, file changes, the terminal or account settings. Home OS (0.8.0+) uses it for its Storage widget and *Files* app; inside the Home OS window the `/proxy/<id>` prefix is hidden from the title and breadcrumbs.
+- **Settings screen (gear icon, iOS style, same structure as Home OS and AppManager Pro):** Tools (Storage, Connect, Quick Zip, Terminal), Security & Sharing, **Appearance** per device (the same five accent colors as Home OS / AppManager Pro, text size, corners, background incl. true black, list / grid, row spacing, hidden files, optional tools bar on the file screen) and **About** (version, links, copyright). Inside Home OS the accent follows Home OS and the app is titled **File Manager**.
+- **Home Screen app (PWA):** solid status bar (nothing drawn under the clock / battery) and safe-area aware layout; re-add the icon after updating.
 
 ---
 
@@ -409,10 +411,18 @@ OmniDrive Pro is powerful by design, so please harden it before exposing it beyo
 
 ## 🔌 Client Connection Guide
 
-Tap the **Connect** button in the OmniDrive Pro Web UI at any time to copy ready-to-use connection URLs:
+Open **Settings (gear icon) → Connect** in the OmniDrive Pro Web UI at any time to copy ready-to-use connection URLs:
 
 * **Web UI / WebDAV / Cloudflare Tunnel:** `http://<SERVER_IP>:8090/`
 * **macOS Finder / iOS Files / Infuse (SMB):** `smb://<SERVER_IP>/OmniDrive`
 * **Windows Explorer (UNC Path):** `\\<SERVER_IP>\OmniDrive`
 * **SFTP (FileZilla / Cyberduck / Termius):** `sftp://admin@<SERVER_IP>:2222/`
 * **FTP (Standard FTP Clients):** `ftp://admin@<SERVER_IP>:2121/`
+
+---
+
+## 📜 Copyright
+
+Copyright © 2026 [boystyle2010](https://github.com/boystyle2010) (Minh Hua). All rights reserved.
+
+The OmniDrive Pro name, logo, interface design and source code are the work of the author; copying or redistributing them, in full or in part, needs the author's permission. Bundled open-source components (Nginx, Alpine Linux, Samba, OpenSSH, vsftpd, Python, Ace, marked, DOMPurify, js-yaml, JSZip, PDF.js, xterm.js) keep their own licenses.

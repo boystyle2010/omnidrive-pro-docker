@@ -6,10 +6,16 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b1933">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<!-- Solid status bar (same as the file screen, AppManager Pro and Home OS). "black-translucent" drew the page
+     under the clock / battery on iPhone. iOS reads it only when the icon is added to the Home Screen. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="OmniDrive">
+<meta name="copyright" content="© 2026 boystyle2010 (Minh Hua)">
 <title>Sign In • OmniDrive Pro</title>
 <link rel="icon" type="image/png" href="/.fancyindex/icon.png">
 <link rel="apple-touch-icon" href="/.fancyindex/apple-touch-icon.png">
+<link rel="manifest" href="/.fancyindex/manifest.json">
 <style>
 :root {
   --bg:#0b1933; --card:rgba(24,28,38,.74); --input:rgba(38,44,58,.82);
@@ -92,6 +98,8 @@ h1{margin:0;font-size:23px;font-weight:700;letter-spacing:-.02em}
   margin-top:20px;padding-top:15px;border-top:.5px solid var(--sep);
   display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;
 }
+.copy-foot{margin-top:14px;font-size:11.5px;color:#64748b;line-height:1.5}
+.copy-foot a{color:#94a3b8;text-decoration:none;font-weight:600}
 .proto-badge{font-size:11px;font-weight:600;color:var(--muted);background:rgba(255,255,255,.06);padding:3px 8px;border-radius:6px}
 </style>
 </head>
@@ -157,11 +165,19 @@ h1{margin:0;font-size:23px;font-weight:700;letter-spacing:-.02em}
       <span class="proto-badge">SFTP</span>
       <span class="proto-badge">FTP</span>
     </div>
+    <div class="copy-foot">© 2026 <a href="https://github.com/boystyle2010" target="_blank" rel="noopener">boystyle2010</a> · OmniDrive Pro</div>
   </div>
 
 <script>
 (function () {
   document.getElementById('hostLabel').textContent = location.host || 'Protected Gateway';
+  // Inside Home OS (its proxy shim sets window.__homeosShim) the app is called "File Manager".
+  try {
+    if (window.self !== window.top && typeof window.__homeosShim === 'string' && /^\/proxy\/[^\/]+$/.test(window.__homeosShim)) {
+      document.querySelector('h1').textContent = 'File Manager';
+      document.title = 'Sign In \u2022 File Manager';
+    }
+  } catch (e) {}
   var inpPass = document.getElementById('inpPass');
   document.getElementById('btnEye').addEventListener('click', function () {
     inpPass.type = inpPass.type === 'password' ? 'text' : 'password';

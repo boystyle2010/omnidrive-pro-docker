@@ -1,0 +1,201 @@
+/* OmniDrive Pro — UI layer (loaded after header.html's own <style>):
+   1. PWA safe areas (solid status bar)   2. what the file screen shows
+   3. Appearance (Settings -> Appearance: accent, text size, corners, background, density)
+   4. Settings screen (full screen, iOS Settings style)
+   Kept in its own file so header.html / footer.html stay readable. */
+
+/* ---------- 1. Safe areas ------------------------------------------------------------------------------
+   viewport-fit=cover + status bar "black": iOS normally reports a top inset of 0 (the bar is solid) but some
+   versions still draw the page under it and report the real inset, so pad by the inset either way.
+   Inside Home OS the Home OS window already pads its top: never pad twice. */
+:root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px); }
+html.in-homeos { --sat: 0px; }
+body { padding-top: calc(12px + var(--sat)) !important; padding-left: calc(16px + var(--sal)) !important; padding-right: calc(16px + var(--sar)) !important; }
+html.standalone-web body { padding-top: calc(12px + var(--sat)) !important; }
+html.pwa.standalone-web body { padding-bottom: calc(40px + var(--sab)) !important; }
+.nav { margin-top: calc(-12px - var(--sat)) !important; padding-top: var(--sat); height: calc(42px + var(--sat)) !important; }
+
+/* ---------- 2. File screen: only what is used every day --------------------------------------------------
+   Terminal / Storage / Quick Zip / Connect / Security and Sign Out live in Settings.
+   Settings -> Appearance -> "Tools on the file screen" brings the tools bar back. */
+html:not([data-tools="on"]) .sys-bar { display: none !important; }
+.logout-btn, .logout-btn.show { display: none !important; }
+.settings-btn {
+  width: 34px; height: 34px; border-radius: 17px; border: 1px solid var(--glass-border);
+  background: var(--card); color: var(--acc-l, #5ac8fa); display: grid; place-items: center; cursor: pointer; flex: none; padding: 0;
+  box-shadow: 0 4px 12px rgba(0,0,0,.22); transition: transform .12s, background .15s;
+}
+.settings-btn:active { transform: scale(.92); background: var(--card-hover); }
+.settings-btn svg { width: 18px; height: 18px; }
+.hero { margin-top: 2px; }
+.title { letter-spacing: -.026em; }
+.action-bar { margin-bottom: 13px; }
+.subtitle { flex-wrap: nowrap; min-width: 0; }
+#subStat { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@media (max-width: 420px) {
+  .act-btn { padding: 0 6px; gap: 5px; font-size: 13px; }
+  .act-btn svg { width: 15px; height: 15px; }
+}
+
+/* ---------- 3. Appearance ------------------------------------------------------------------------------- */
+/* Accent: the SAME five accents as Home OS and AppManager Pro (sky = default). Inside Home OS the accent
+   follows Home OS (read from its --accent, see header.html) without changing this device's choice. */
+:root, html[data-accent="sky"] { --acc: #0ea5e9; --acc-l: #38bdf8; --acc-rgb: 14,165,233; }
+html[data-accent="violet"]  { --acc: #8b5cf6; --acc-l: #a78bfa; --acc-rgb: 139,92,246; }
+html[data-accent="pink"]    { --acc: #ec4899; --acc-l: #f472b6; --acc-rgb: 236,72,153; }
+html[data-accent="emerald"] { --acc: #10b981; --acc-l: #34d399; --acc-rgb: 16,185,129; }
+html[data-accent="amber"]   { --acc: #f59e0b; --acc-l: #fbbf24; --acc-rgb: 245,158,11; }
+
+html[data-accent] { --blue: var(--acc); --blue-bg: rgba(var(--acc-rgb), .22); }
+html[data-accent] .select-toggle, html[data-accent] .view-btn, html[data-accent] .sort, html[data-accent] .crumbs a,
+html[data-accent] .bga-pill, html[data-accent] .sheet-btn, html[data-accent] .ios-row-more, html[data-accent] .clip-info b,
+html[data-accent] .sort-menu button.cur, html[data-accent] .back, html[data-accent] .bga-sub { color: var(--acc-l); }
+html[data-accent] #dotBtn.on, html[data-accent] #sortBtn.on { color: var(--acc); }
+html[data-accent] .act-btn svg, html[data-accent] .sheet-btn svg, html[data-accent] .suite-head h3 svg, html[data-accent] .act-btn.primary svg { color: var(--acc-l); }
+html[data-accent] .act-btn:hover { border-color: rgba(var(--acc-rgb), .4); }
+html[data-accent] .act-btn.primary { background: linear-gradient(145deg, rgba(var(--acc-rgb), .38), rgba(var(--acc-rgb), .18)); border-color: rgba(var(--acc-rgb), .5); box-shadow: 0 6px 16px rgba(var(--acc-rgb), .25); }
+html[data-accent] .crumbs b { background: rgba(var(--acc-rgb), .22); border-color: rgba(var(--acc-rgb), .42); }
+html[data-accent] .select-toggle.active, html[data-accent] .ios-dlg-btn.primary, html[data-accent] .ed-btn.save:not(.unsaved):not(.saved-ok),
+html[data-accent] .clip-btn.paste, html[data-accent] .bga-ic-btn:not(.stop) { background: var(--acc); border-color: var(--acc); box-shadow: 0 4px 14px rgba(var(--acc-rgb), .35); }
+html[data-accent] #list tr.selected { background: rgba(var(--acc-rgb), .22) !important; }
+html[data-accent] .search:focus { border-color: var(--acc); }
+html[data-accent] .ic.folder svg path:first-child { fill: var(--acc); }
+html[data-accent] .ic.folder svg path:last-child { fill: var(--acc-l); }
+html[data-accent] .ic.folder svg { filter: drop-shadow(0 3px 6px rgba(var(--acc-rgb), .28)); }
+html[data-accent] .app-badge { border-color: rgba(var(--acc-rgb), .5); box-shadow: 0 8px 22px rgba(var(--acc-rgb), .32); }
+html[data-accent] .prog-bar { background: var(--acc); }
+html[data-accent] .pm input[type=checkbox] { accent-color: var(--acc); }
+
+/* Text size: the whole page scales (like AppManager Pro's "Text size"). */
+html[data-text="s"] body  { zoom: .9; }
+html[data-text="l"] body  { zoom: 1.1; }
+html[data-text="xl"] body { zoom: 1.2; }
+
+/* Corners: soft = original design (default), round = pills, crisp = small corners. */
+html[data-radius="round"] .act-btn, html[data-radius="round"] .search { border-radius: 21px; }
+html[data-radius="round"] #list tbody { border-radius: 28px; }
+html[data-radius="round"] body.grid-mode #list tr { border-radius: 26px; }
+html[data-radius="round"] .suite-box, html[data-radius="round"] .ios-dialog { border-radius: 30px; }
+html[data-radius="round"] .sheet-group, html[data-radius="round"] .clip-bar, html[data-radius="round"] .batch-bar, html[data-radius="round"] .bg-audio-bar { border-radius: 26px; }
+html[data-radius="round"] .crumbs a, html[data-radius="round"] .crumbs b { border-radius: 16px; }
+html[data-radius="round"] .ios-dlg-btn { border-radius: 21px; }
+html[data-radius="crisp"] .act-btn, html[data-radius="crisp"] .search { border-radius: 7px; }
+html[data-radius="crisp"] #list tbody, html[data-radius="crisp"] body.grid-mode #list tr { border-radius: 9px; }
+html[data-radius="crisp"] .suite-box, html[data-radius="crisp"] .ios-dialog, html[data-radius="crisp"] .sheet-group,
+html[data-radius="crisp"] .clip-bar, html[data-radius="crisp"] .batch-bar, html[data-radius="crisp"] .bg-audio-bar { border-radius: 11px; }
+html[data-radius="crisp"] .crumbs a, html[data-radius="crisp"] .crumbs b, html[data-radius="crisp"] .ios-dlg-btn { border-radius: 7px; }
+html[data-radius="crisp"] .ic { border-radius: 7px; }
+html[data-radius="crisp"] .app-badge { border-radius: 9px; }
+
+/* Background: aurora = original (default), midnight = calm gradient, black = true black (OLED). */
+html[data-bg="midnight"] body { background-image: linear-gradient(180deg, #0b162c 0%, #0e1d3a 55%, #0b162c 100%) !important; }
+html[data-bg="black"], html[data-bg="black"] body { background-color: #000 !important; }
+html[data-bg="black"] body { background-image: none !important; }
+html[data-bg="black"] { --card: rgba(28,28,30,.92); --card-elevated: rgba(44,44,46,.95); --card-hover: rgba(58,58,60,.85); }
+
+/* Density: compact rows show more files on a phone. */
+html[data-density="compact"] #list tr { padding-top: 8px; padding-bottom: 8px; row-gap: 1px; }
+html[data-density="compact"] #list td.link a { min-height: 24px; gap: 12px; font-size: 15.5px; }
+html[data-density="compact"] .ic { width: 30px; height: 30px; border-radius: 8px; }
+html[data-density="compact"] .ic svg { width: 17px; height: 17px; }
+html[data-density="compact"] .ic.folder svg { width: 30px; height: 25px; }
+html[data-density="compact"] #list td.size { padding-left: 42px; }
+html[data-density="compact"] #list tr.dir td.date { padding-left: 42px; }
+html[data-density="compact"] #list tr:not(:last-child)::before { left: 58px; }
+
+/* Liquid glass (same look as Home OS cards and AppManager Pro): rim light on top-left, soft edge shading. */
+.act-btn, .search, #list tbody, body.grid-mode #list tr, .crumbs a, .crumbs b, .select-toggle, .settings-btn, .view-btn,
+.suite-box, .ios-dialog, .sheet-group, .clip-bar, .batch-bar, .bg-audio-bar, .odp-group, .odp-hero, .odp-round, .odp-legal {
+  background-image: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 55%);
+  box-shadow: inset 1px 1.5px 0 -.5px rgba(255,255,255,.26), inset -1px -1px 0 -.5px rgba(255,255,255,.1), 0 14px 34px -18px rgba(0,0,0,.75);
+}
+.act-btn.primary { background-image: linear-gradient(145deg, rgba(var(--acc-rgb), .42), rgba(var(--acc-rgb), .16)) !important; border-color: rgba(var(--acc-rgb), .5) !important; }
+.select-toggle.active { background-image: none; }
+.search { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M20 20l-4.8-4.8'/%3E%3C/svg%3E"); }
+
+/* ---------- 4. Settings screen -------------------------------------------------------------------------- */
+.odp-set {
+  position: fixed; inset: 0; z-index: 110; display: none; flex-direction: column;
+  background-color: #0b162c;
+  background-image: radial-gradient(circle at 15% 0%, rgba(var(--acc-rgb), .16), transparent 55%),
+                    radial-gradient(circle at 100% 100%, rgba(139,92,246,.14), transparent 55%);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  padding-top: var(--sat);
+}
+html[data-bg="black"] .odp-set { background-color: #000; background-image: none; }
+.odp-set.show { display: flex; animation: odpIn .22s cubic-bezier(.2,.9,.3,1); }
+@keyframes odpIn { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+.odp-set-scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 16px calc(28px + var(--sab)); padding-left: calc(16px + var(--sal)); padding-right: calc(16px + var(--sar)); }
+.odp-set-inner { max-width: 620px; margin: 0 auto; }
+.odp-set-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px 8px; max-width: 652px; width: 100%; margin: 0 auto; min-height: 56px; }
+.odp-set-bar h1 { margin: 0; font-size: 30px; font-weight: 800; letter-spacing: -.03em; }
+.odp-set-bar h2 { margin: 0; font-size: 17px; font-weight: 700; flex: 1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.odp-round {
+  width: 36px; height: 36px; border-radius: 18px; border: 1px solid var(--glass-border); background: var(--card);
+  color: var(--text); display: grid; place-items: center; cursor: pointer; padding: 0; flex: none;
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+}
+.odp-round:active { transform: scale(.92); background: var(--card-hover); }
+.odp-round svg { width: 18px; height: 18px; }
+.odp-hero {
+  display: flex; align-items: center; gap: 14px; padding: 16px; margin: 4px 0 20px; border-radius: 20px;
+  background: var(--card); border: 1px solid var(--glass-border); box-shadow: 0 14px 36px rgba(0,0,0,.35);
+}
+.odp-hero .app-badge { width: 56px; height: 56px; border-radius: 15px; display: grid !important; }
+.odp-hero .app-badge svg { width: 33px; height: 33px; }
+.odp-hero b { display: block; font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
+.odp-hero span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+.odp-label { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 6px 7px; }
+.odp-group { background: var(--card); border: 1px solid var(--glass-border); border-radius: 16px; overflow: hidden; margin-bottom: 22px; }
+html[data-radius="round"] .odp-group, html[data-radius="round"] .odp-hero { border-radius: 24px; }
+html[data-radius="crisp"] .odp-group, html[data-radius="crisp"] .odp-hero { border-radius: 9px; }
+.odp-row {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 11px 14px; min-height: 52px; border: 0; background: none;
+  color: var(--text); text-align: left; font: inherit; cursor: pointer; position: relative; text-decoration: none;
+}
+.odp-row:not(:last-child)::after { content: ""; position: absolute; left: 56px; right: 0; bottom: 0; height: .5px; background: var(--sep); }
+.odp-row.static { cursor: default; }
+.odp-row:not(.static):active { background: rgba(255,255,255,.06); }
+.odp-row .tile { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; color: #fff; box-shadow: inset 0 0 0 .5px rgba(255,255,255,.2); }
+.odp-row .tile svg { width: 17px; height: 17px; }
+.odp-row .txt { min-width: 0; flex: 1; }
+.odp-row .txt b { display: block; font-size: 15.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.odp-row .txt small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.35; }
+.odp-row .val { font-size: 14px; color: var(--muted); white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.odp-row .chev { width: 8px; height: 14px; color: #64748b; flex: none; }
+.odp-row.danger .txt b { color: var(--red); }
+.t-blue { background: linear-gradient(180deg, #4da3ff, #0a6cff); } .t-green { background: linear-gradient(180deg, #4cd964, #22b14c); }
+.t-orange { background: linear-gradient(180deg, #ffb340, #ff8a00); } .t-red { background: linear-gradient(180deg, #ff6961, #ff3b30); }
+.t-purple { background: linear-gradient(180deg, #c58af9, #9b51e0); } .t-gray { background: linear-gradient(180deg, #8e8e93, #636366); }
+.t-teal { background: linear-gradient(180deg, #5ad8e6, #1fa4b8); } .t-indigo { background: linear-gradient(180deg, #8583ff, #5856d6); }
+.t-pink { background: linear-gradient(180deg, #ff7aa2, #ff2d55); } .t-acc { background: var(--acc); }
+.odp-switch { position: relative; width: 51px; height: 31px; flex: none; }
+.odp-switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
+.odp-switch span { position: absolute; inset: 0; border-radius: 16px; background: rgba(120,120,128,.36); transition: background .2s; }
+.odp-switch span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.3); transition: transform .2s cubic-bezier(.2,.9,.3,1); }
+.odp-switch input:checked + span { background: var(--green); }
+.odp-switch input:checked + span::after { transform: translateX(20px); }
+.odp-block { padding: 13px 14px 14px; }
+.odp-block:not(:last-child) { border-bottom: .5px solid var(--sep); }
+.odp-block > b { display: block; font-size: 15.5px; font-weight: 500; }
+.odp-block > small { display: block; font-size: 12px; color: var(--muted); margin: 2px 0 10px; line-height: 1.4; }
+.odp-seg { display: flex; gap: 4px; padding: 3px; border-radius: 11px; background: rgba(120,120,128,.2); }
+.odp-seg button { flex: 1; min-width: 0; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; }
+.odp-seg button.on { background: rgba(255,255,255,.16); box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.odp-dots { display: flex; flex-wrap: wrap; gap: 12px; }
+.odp-dot { width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer; padding: 0; position: relative; box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+.odp-dot.on::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2.5px solid #fff; }
+.odp-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.odp-card { border: 1px solid var(--glass-border); border-radius: 12px; background: rgba(255,255,255,.04); color: var(--text); padding: 8px 6px 7px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.odp-card.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; }
+.odp-card i { display: block; width: 100%; height: 38px; border-radius: 8px; }
+.odp-note { font-size: 12px; color: var(--muted); line-height: 1.45; margin: -14px 6px 22px; }
+.odp-legal { background: var(--card); border: 1px solid var(--glass-border); border-radius: 16px; padding: 15px; font-size: 12.5px; line-height: 1.55; color: var(--muted); margin-bottom: 18px; }
+.odp-legal b { color: var(--text); font-size: 13.5px; }
+.odp-legal p { margin: 0 0 6px; }
+.odp-legal p:last-child { margin: 0; }
+.odp-legal a { color: var(--acc-l); font-weight: 600; text-decoration: none; }
+.odp-credit { text-align: center; font-size: 11.5px; color: #64748b; line-height: 1.5; margin: 0 10px 10px; }
+.odp-credit svg { width: 12px; height: 12px; vertical-align: -1px; color: var(--red); }
+body.odp-set-open { overflow: hidden; }

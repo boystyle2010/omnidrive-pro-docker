@@ -676,6 +676,9 @@
   function injectTopBarIconClean() {
     try {
       if (!window.parent || window.parent === window) return;
+      // Home Assistant Ingress only: inside Home OS (same origin through its proxy) this must never touch
+      // the Home OS page (it renamed Home OS titles that mention "OmniDrive").
+      if (!/^\/api\/hassio_ingress\//.test(location.pathname)) return;
       var doc = window.parent.document;
       // Xóa sạch mọi thuộc tính background-color từng bị gán nhầm lên cửa sổ cha của HASS
       if (doc.documentElement) doc.documentElement.style.removeProperty('background-color');
@@ -823,7 +826,10 @@
   }
 
   // 3. Tiêu đề, Back & Breadcrumbs
-  document.getElementById('title').textContent = segs.length ? segs[segs.length - 1] : 'OmniDrive Pro';
+  // Inside Home OS this is the "File Manager" (Home OS has its own name for the app; OmniDrive Pro elsewhere).
+  var appTitle = homeosPrefix ? 'File Manager' : 'OmniDrive Pro';
+  document.getElementById('title').textContent = segs.length ? segs[segs.length - 1] : appTitle;
+  document.title = segs.length ? segs[segs.length - 1] + ' \u2022 ' + appTitle : appTitle;
   var nav = document.getElementById('nav'), back = document.getElementById('back');
   if (segs.length) {
     back.querySelector('span').textContent = segs.length > 1 ? segs[segs.length - 2] : 'Home';
@@ -910,7 +916,7 @@
     });
     var t = plural(vd, 'folder') + ' • ' + plural(vf, 'file') + (hid ? ' • ' + hid + ' hidden' : '');
     document.getElementById('stat').textContent = t;
-    document.getElementById('subStat').textContent = (segs.length ? '/' + segs.join('/') : 'Root Storage') + ' • ' + t;
+    document.getElementById('subStat').textContent = t;   // the path is in the breadcrumbs below
   }
   document.body.classList.toggle('show-hidden', showHidden);
   updateSummary();
@@ -3010,6 +3016,19 @@
   window.addEventListener('orientationchange', function () { setTimeout(scrollCrumbs, 250); });
   try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(scrollCrumbs); } catch (e) {}
   viewBtn.addEventListener('click', function () { savedView = document.body.classList.contains('grid-mode') ? 'list' : 'grid'; lsSet('wpro_view', savedView); applyView(savedView); });
+
+  // 11. Settings screen (separate file odp-settings.js): a small bridge to the page.
+  window.ODP = {
+    appTitle: appTitle, inHomeOS: !!homeosPrefix, ingress: !!ingressPrefix,
+    apiUrl: apiUrl, toast: showToast, dialog: showIosDialog, esc: esc,
+    getView: function () { return savedView; },
+    setView: function (v) { savedView = v === 'grid' ? 'grid' : 'list'; lsSet('wpro_view', savedView); applyView(savedView); },
+    getHidden: function () { return showHidden; },
+    setHidden: function (on) { showHidden = !!on; lsSet('wpro_hidden', showHidden ? '1' : '0'); applyHidden(false); }
+  };
+  var setSc = document.createElement('script');
+  setSc.src = (window.ODP_BASE || (ingressPrefix + '/.fancyindex/')) + 'odp-settings.js';
+  document.body.appendChild(setSc);
 })();
 </script>
 </body>

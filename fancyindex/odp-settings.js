@@ -1,0 +1,261 @@
+/* OmniDrive Pro — Settings screen (full screen, iOS Settings style, same structure as Home OS / AppManager Pro).
+   Loaded by footer.html after the page is ready; talks to the page through window.ODP (footer.html, section 11).
+   Pages: home (Tools, Security, Display, About, Sign Out), appearance, about.
+   Tools reuse the existing buttons of the (hidden) tools bar, so every tool keeps its own code in footer.html.
+   Appearance is per device: localStorage "odp_ui" = {accent, text, radius, bg, density, tools}; header.html
+   applies it before the first paint (html[data-accent|data-text|data-radius|data-bg|data-density|data-tools]). */
+(function () {
+  'use strict';
+  var ODP = window.ODP;
+  if (!ODP || document.getElementById('odpSettings')) return;
+  var de = document.documentElement;
+  var esc = ODP.esc;
+  var REPO = 'https://github.com/boystyle2010/omnidrive-pro-docker';
+
+  // ---- Appearance store -----------------------------------------------------------------------------------
+  var OPTIONS = {
+    accent: [
+      { id: 'sky', name: 'Sky', c: '#38bdf8' }, { id: 'violet', name: 'Violet', c: '#8b5cf6' },
+      { id: 'pink', name: 'Pink', c: '#ec4899' }, { id: 'emerald', name: 'Emerald', c: '#10b981' },
+      { id: 'amber', name: 'Amber', c: '#f59e0b' }
+    ],
+    text: [{ id: 's', name: 'Small' }, { id: 'm', name: 'Default' }, { id: 'l', name: 'Large' }, { id: 'xl', name: 'Larger' }],
+    radius: [{ id: 'round', name: 'Round', px: 19 }, { id: 'soft', name: 'Soft', px: 10 }, { id: 'crisp', name: 'Crisp', px: 3 }],
+    bg: [
+      { id: 'aurora', name: 'Aurora', css: 'radial-gradient(circle at 20% 25%,rgba(14,165,233,.55),transparent 55%),radial-gradient(circle at 85% 80%,rgba(139,92,246,.55),transparent 55%),#0b162c' },
+      { id: 'midnight', name: 'Midnight', css: 'linear-gradient(180deg,#0b162c,#13254a)' },
+      { id: 'black', name: 'Black', css: '#000' }
+    ],
+    density: [{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]
+  };
+  var DEFAULTS = { accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false };
+  function loadUi() {
+    var u = {};
+    try { u = JSON.parse(localStorage.getItem('odp_ui') || '{}') || {}; } catch (e) {}
+    var out = {};
+    Object.keys(DEFAULTS).forEach(function (k) { out[k] = u[k] === undefined ? DEFAULTS[k] : u[k]; });
+    return out;
+  }
+  var ui = loadUi();
+  var followsHomeOS = de.getAttribute('data-accent-src') === 'homeos';
+  function applyUi() {
+    if (!followsHomeOS) de.setAttribute('data-accent', ui.accent || 'sky');
+    [['text', 'm'], ['radius', 'soft'], ['bg', 'aurora'], ['density', 'comfortable']].forEach(function (p) {
+      if (ui[p[0]] && ui[p[0]] !== p[1]) de.setAttribute('data-' + p[0], ui[p[0]]); else de.removeAttribute('data-' + p[0]);
+    });
+    if (ui.tools) de.setAttribute('data-tools', 'on'); else de.removeAttribute('data-tools');
+  }
+  function setUi(k, v) {
+    ui[k] = v;
+    var save = {};
+    Object.keys(ui).forEach(function (key) { if (ui[key] !== DEFAULTS[key]) save[key] = ui[key]; });
+    try { localStorage.setItem('odp_ui', JSON.stringify(save)); } catch (e) {}
+    applyUi(); render();
+  }
+  function optName(k, id) { var o = OPTIONS[k].filter(function (x) { return x.id === id; })[0]; return o ? o.name : id; }
+
+  // ---- Icons (vector only) --------------------------------------------------------------------------------
+  function svg(d, extra) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"' + (extra || '') + '>' + d + '</svg>'; }
+  var IC = {
+    disk: svg('<path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>'),
+    globe: svg('<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>'),
+    zip: svg('<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>'),
+    term: svg('<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M7 9l3 3-3 3M12 15h5"/>'),
+    shield: svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>'),
+    brush: svg('<path d="M9.06 11.9l8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/>'),
+    eye: svg('<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>'),
+    info: svg('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>'),
+    out: svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>'),
+    grid: svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+    tools: svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>'),
+    code: svg('<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>'),
+    box: svg('<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12"/>'),
+    bug: svg('<path d="M8 2l1.88 1.88M14.12 3.88L16 2M9 7.13v-1a3 3 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/>'),
+    note: svg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>'),
+    reset: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'),
+    heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-10-9.3C.4 8.5 2.2 4.5 6 4.5c2.1 0 3.4 1.2 4 2.2.6-1 1.9-2.2 4-2.2 3.8 0 5.6 4 4 7.2C19.5 16.4 12 21 12 21z"/></svg>',
+    close: svg('<path d="M18 6L6 18M6 6l12 12"/>', ' stroke-width="2.4"'),
+    back: svg('<path d="M15 5l-7 7 7 7"/>', ' stroke-width="2.4"')
+  };
+  var CHEV = '<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg>';
+  var EXT = '<svg class="chev" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg>';
+  var BADGE = (function () { var b = document.querySelector('.hero .app-badge'); return b ? b.outerHTML : ''; })();
+
+  // ---- Row helpers ----------------------------------------------------------------------------------------
+  function row(o) {
+    var tag = o.href ? 'a' : (o.act ? 'button' : 'div');
+    var attrs = o.href ? ' href="' + esc(o.href) + '" target="_blank" rel="noopener"' : (o.act ? ' type="button" data-act="' + o.act + '"' : '');
+    return '<' + tag + ' class="odp-row' + (o.act || o.href ? '' : ' static') + (o.danger ? ' danger' : '') + '"' + attrs + '>' +
+      (o.icon ? '<span class="tile ' + (o.tone || 't-blue') + '">' + o.icon + '</span>' : '') +
+      '<span class="txt"><b>' + o.title + '</b>' + (o.sub ? '<small>' + o.sub + '</small>' : '') + '</span>' +
+      (o.val ? '<span class="val">' + o.val + '</span>' : '') +
+      (o.right || (o.href ? EXT : (o.act && !o.noChev ? CHEV : ''))) + '</' + tag + '>';
+  }
+  function toggle(o) {
+    return '<label class="odp-row">' +
+      (o.icon ? '<span class="tile ' + (o.tone || 't-blue') + '">' + o.icon + '</span>' : '') +
+      '<span class="txt"><b>' + o.title + '</b>' + (o.sub ? '<small>' + o.sub + '</small>' : '') + '</span>' +
+      '<span class="odp-switch"><input type="checkbox" data-toggle="' + o.key + '"' + (o.on ? ' checked' : '') + '><span></span></span></label>';
+  }
+  function group(label, rowsHtml, note) {
+    return (label ? '<div class="odp-label">' + label + '</div>' : '') + '<div class="odp-group">' + rowsHtml + '</div>' +
+      (note ? '<div class="odp-note">' + note + '</div>' : '');
+  }
+  function seg(key, opts, cur) {
+    return '<div class="odp-seg">' + opts.map(function (o) {
+      return '<button type="button" data-set="' + key + '" data-v="' + o.id + '" class="' + (o.id === cur ? 'on' : '') + '">' + o.name + '</button>';
+    }).join('') + '</div>';
+  }
+
+  // ---- Server info (version, role, terminal) --------------------------------------------------------------
+  var info = { version: '', role: '', terminal: null };
+  function loadInfo() {
+    fetch(ODP.apiUrl('v1/info'), { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) { info.version = d.version || ''; info.role = d.role || ''; render(); } }).catch(function () {});
+    fetch(ODP.apiUrl('protocols'), { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) { info.terminal = !!d.terminal; if (!info.role) info.role = d.role || ''; render(); } }).catch(function () {});
+  }
+  function platform() { return ODP.ingress ? 'Home Assistant add-on' : (ODP.inHomeOS ? 'Docker · inside Home OS' : 'Docker'); }
+
+  // ---- Pages ----------------------------------------------------------------------------------------------
+  var page = 'home', homeScroll = 0;
+  var TITLES = { home: 'Settings', appearance: 'Appearance', about: 'About' };
+
+  function pageHome() {
+    var h = '<div class="odp-hero">' + BADGE + '<div style="min-width:0"><b>' + esc(ODP.appTitle) + '</b><span>' +
+      (ODP.appTitle !== 'OmniDrive Pro' ? 'OmniDrive Pro · ' : '') + 'Files, WebDAV, SMB, SFTP &amp; FTP' +
+      (info.version ? ' · v' + esc(info.version) : '') + '</span></div></div>';
+    var tools = row({ act: 'tool:btnSysDisk', icon: IC.disk, tone: 't-purple', title: 'Storage', sub: 'Disk use and the biggest folders' }) +
+      row({ act: 'tool:btnSysConnect', icon: IC.globe, tone: 't-blue', title: 'Connect', sub: 'Addresses for WebDAV, SMB, SFTP and FTP' }) +
+      row({ act: 'tool:btnSysSnap', icon: IC.zip, tone: 't-orange', title: 'Quick Zip', sub: 'Back up this folder to /backup' });
+    if (document.getElementById('btnSysTerm')) tools += row({ act: 'tool:btnSysTerm', icon: IC.term, tone: 't-gray', title: 'Terminal', sub: 'Run commands on the server (admin)' });
+    h += group('Tools', tools);
+    h += group('Security', row({ act: 'tool:btnSysAudit', icon: IC.shield, tone: 't-green', title: 'Security &amp; Sharing', sub: 'Devices, share links, audit log, API Tokens, password' }));
+    h += group('Display',
+      row({ act: 'page:appearance', icon: IC.brush, tone: 't-acc', title: 'Appearance',
+        val: esc((followsHomeOS ? 'Home OS' : optName('accent', ui.accent)) + ' · ' + optName('text', ui.text)) }) +
+      toggle({ key: 'hidden', icon: IC.eye, tone: 't-indigo', title: 'Show hidden files', sub: 'Names that start with a dot', on: ODP.getHidden() }));
+    h += group('', row({ act: 'page:about', icon: IC.info, tone: 't-gray', title: 'About', val: info.version ? 'v' + esc(info.version) : '' }));
+    var lo = document.getElementById('btnLogout');
+    if (lo && lo.classList.contains('show')) h += group('', row({ act: 'logout', icon: IC.out, tone: 't-red', title: 'Sign Out', danger: true, noChev: true }));
+    return h;
+  }
+
+  function pageAppearance() {
+    var h = '';
+    var dots = '<div class="odp-dots">' + OPTIONS.accent.map(function (a) {
+      return '<button type="button" class="odp-dot' + (a.id === ui.accent ? ' on' : '') + '" data-set="accent" data-v="' + a.id + '" style="background:' + a.c + '" aria-label="' + a.name + '" title="' + a.name + '"></button>';
+    }).join('') + '</div>';
+    var radius = '<div class="odp-cards">' + OPTIONS.radius.map(function (r) {
+      return '<button type="button" class="odp-card' + (r.id === ui.radius ? ' on' : '') + '" data-set="radius" data-v="' + r.id + '">' +
+        '<i style="border-radius:' + r.px + 'px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16)"></i>' + r.name + '</button>';
+    }).join('') + '</div>';
+    var bgs = '<div class="odp-cards">' + OPTIONS.bg.map(function (b) {
+      return '<button type="button" class="odp-card' + (b.id === ui.bg ? ' on' : '') + '" data-set="bg" data-v="' + b.id + '">' +
+        '<i style="background:' + b.css + ';border:1px solid rgba(255,255,255,.12)"></i>' + b.name + '</button>';
+    }).join('') + '</div>';
+    h += '<div class="odp-label">Look</div><div class="odp-group">' +
+      '<div class="odp-block"><b>Accent color</b><small>' + (followsHomeOS ? 'Inside Home OS the color follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'The same five colors as Home OS and AppManager Pro.') + '</small>' + dots + '</div>' +
+      '<div class="odp-block"><b>Text size</b><small>Makes the whole page bigger or smaller.</small>' + seg('text', OPTIONS.text, ui.text) + '</div>' +
+      '<div class="odp-block"><b>Corners</b><small>Soft is the original design.</small>' + radius + '</div>' +
+      '<div class="odp-block"><b>Background</b><small>Black saves battery on OLED screens.</small>' + bgs + '</div></div>';
+    h += '<div class="odp-label">File list</div><div class="odp-group">' +
+      '<div class="odp-block"><b>View</b><small>Also with the button next to Sort.</small>' + seg('view', [{ id: 'list', name: 'List' }, { id: 'grid', name: 'Grid' }], ODP.getView()) + '</div>' +
+      '<div class="odp-block"><b>Row spacing</b><small>Compact shows more files on a phone.</small>' + seg('density', OPTIONS.density, ui.density) + '</div>' +
+      toggle({ key: 'hidden', icon: IC.eye, tone: 't-indigo', title: 'Show hidden files', sub: 'Names that start with a dot', on: ODP.getHidden() }) +
+      toggle({ key: 'tools', icon: IC.tools, tone: 't-orange', title: 'Tools on the file screen', sub: 'Terminal, Storage, Quick Zip, Connect and Security buttons above the list. They are always in Settings.', on: !!ui.tools }) +
+      '</div>';
+    h += group('', row({ act: 'reset', icon: IC.reset, tone: 't-gray', title: 'Reset appearance', sub: 'Back to the original look on this device', noChev: true }),
+      'Appearance is saved on this device only (each phone or computer keeps its own).');
+    return h;
+  }
+
+  function pageAbout() {
+    var year = Math.max(2026, new Date().getFullYear());
+    var h = '<div class="odp-hero" style="flex-direction:column;text-align:center;padding:22px 16px">' + BADGE +
+      '<div><b style="font-size:21px">OmniDrive Pro</b><span>Multi-protocol storage hub and file manager' +
+      (ODP.inHomeOS ? '<br>Shown as <b style="display:inline;font-size:inherit">File Manager</b> inside Home OS' : '') + '</span></div></div>';
+    h += group('Version',
+      row({ icon: IC.box, tone: 't-blue', title: 'Version', val: info.version ? 'v' + esc(info.version) : '…' }) +
+      row({ icon: IC.grid, tone: 't-purple', title: 'Platform', val: esc(platform()) }) +
+      (info.role ? row({ icon: IC.shield, tone: 't-green', title: 'Your role', val: info.role === 'admin' ? 'Admin' : 'User' }) : ''));
+    h += group('Project',
+      row({ href: REPO, icon: IC.code, tone: 't-gray', title: 'Source code', sub: 'github.com/boystyle2010/omnidrive-pro-docker' }) +
+      row({ href: REPO + '/blob/main/CHANGELOG.md', icon: IC.note, tone: 't-orange', title: 'What’s new', sub: 'Changelog of every release' }) +
+      row({ href: REPO + '/pkgs/container/omnidrive-pro-docker', icon: IC.box, tone: 't-indigo', title: 'Container image', sub: 'ghcr.io/boystyle2010/omnidrive-pro-docker' }) +
+      row({ href: REPO + '/issues', icon: IC.bug, tone: 't-red', title: 'Report a problem', sub: 'GitHub issues' }));
+    h += '<div class="odp-legal"><p><b>Copyright</b></p>' +
+      '<p>Copyright © ' + year + ' <a href="https://github.com/boystyle2010" target="_blank" rel="noopener">boystyle2010</a> (Minh Hua). All rights reserved.</p>' +
+      '<p>The OmniDrive Pro name, logo, interface design and source code are the work of the author. ' +
+      'Copying or redistributing them, in full or in part, needs the author’s permission.</p>' +
+      '<p>Open-source parts keep their own licenses: Nginx, Alpine Linux, Samba, OpenSSH, vsftpd, Python, Ace, marked, DOMPurify, js-yaml, JSZip, PDF.js and xterm.js.</p></div>';
+    h += '<div class="odp-credit">Made with ' + IC.heart + ' by boystyle2010 · Part of the Home OS family with AppManager Pro</div>';
+    return h;
+  }
+
+  // ---- Screen ---------------------------------------------------------------------------------------------
+  var el = document.createElement('div');
+  el.id = 'odpSettings'; el.className = 'odp-set'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+  el.innerHTML = '<div class="odp-set-bar" id="odpBar"></div><div class="odp-set-scroll" id="odpScroll"><div class="odp-set-inner" id="odpInner"></div></div>';
+  document.body.appendChild(el);
+  var bar = el.querySelector('#odpBar'), scroller = el.querySelector('#odpScroll'), inner = el.querySelector('#odpInner');
+
+  function render() {
+    if (!el.classList.contains('show')) return;
+    var closeBtn = '<button type="button" class="odp-round" data-act="close" aria-label="Close">' + IC.close + '</button>';
+    bar.innerHTML = page === 'home'
+      ? '<h1>Settings</h1>' + closeBtn
+      : '<button type="button" class="odp-round" data-act="back" aria-label="Back">' + IC.back + '</button><h2>' + TITLES[page] + '</h2>' + closeBtn;
+    inner.innerHTML = page === 'appearance' ? pageAppearance() : (page === 'about' ? pageAbout() : pageHome());
+  }
+  function go(p) {
+    if (page === 'home') homeScroll = scroller.scrollTop;
+    page = p; render();
+    scroller.scrollTop = p === 'home' ? homeScroll : 0;
+  }
+  function open() {
+    page = 'home'; el.classList.add('show'); document.body.classList.add('odp-set-open');
+    render(); scroller.scrollTop = 0; loadInfo();
+  }
+  function close() { el.classList.remove('show'); document.body.classList.remove('odp-set-open'); }
+
+  el.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act],[data-set]');
+    if (!b || !el.contains(b)) return;
+    var act = b.getAttribute('data-act');
+    if (b.hasAttribute('data-set')) {
+      var k = b.getAttribute('data-set'), v = b.getAttribute('data-v');
+      if (k === 'view') { ODP.setView(v); render(); } else setUi(k, v);
+      return;
+    }
+    if (act === 'close') close();
+    else if (act === 'back') go('home');
+    else if (act.indexOf('page:') === 0) go(act.slice(5));
+    else if (act.indexOf('tool:') === 0) { var t = document.getElementById(act.slice(5)); if (t) t.click(); }
+    else if (act === 'logout') { var lo = document.getElementById('btnLogout'); if (lo) lo.click(); }
+    else if (act === 'reset') {
+      ODP.dialog({ type: 'warn', title: 'Reset appearance?', message: 'Accent, text size, corners, background, row spacing and the tools bar go back to the original look on this device.',
+        buttons: [{ label: 'Reset', role: 'primary', onClick: function () {
+          try { localStorage.removeItem('odp_ui'); } catch (e) {}
+          ui = loadUi(); applyUi(); render(); ODP.toast('Appearance reset');
+        } }, { label: 'Cancel', role: 'cancel' }] });
+    }
+  });
+  el.addEventListener('change', function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute('data-toggle');
+    if (k === 'hidden') { ODP.setHidden(e.target.checked); }
+    else if (k === 'tools') { setUi('tools', !!e.target.checked); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !el.classList.contains('show')) return;
+    // A tool window or dialog above Settings closes first (its own handlers).
+    var over = document.querySelector('.suite-modal.show, .ios-dialog-mask.show, .editor-modal.show');
+    if (over) return;
+    if (page !== 'home') go('home'); else close();
+  });
+
+  var btn = document.getElementById('btnSettings');
+  if (btn) btn.addEventListener('click', open);
+  applyUi();
+  ODP.openSettings = open;
+})();
