@@ -524,3 +524,11 @@ html .topbar .app-badge { cursor: pointer; transition: transform .15s; }
 html .topbar .app-badge:active { transform: scale(.94); }
 html .odp-hero.tap { cursor: pointer; }
 html .odp-hero.tap:active { transform: scale(.985); }
+
+/* selection mode: the check circle (22px + gap) pushes the name right — keep the size/date line and the divider aligned with it */
+html body.select-mode:not(.grid-mode) #list td.size,
+html body.select-mode:not(.grid-mode) #list tr.dir td.date { padding-left: 86px; }
+html[data-density="compact"] body.select-mode:not(.grid-mode) #list td.size,
+html[data-density="compact"] body.select-mode:not(.grid-mode) #list tr.dir td.date { padding-left: 76px; }
+html body.select-mode:not(.grid-mode) #list tr:not(:last-child)::before { left: 102px; }
+html[data-density="compact"] body.select-mode:not(.grid-mode) #list tr:not(:last-child)::before { left: 92px; }
