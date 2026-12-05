@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.6
+_Released: 2026-12-05_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.5` ➡️ **`v1.1.6`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r3`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.6` (`sha256:2cc76672969925f43ce2cd7167487cb74fe7f255bc83a1b3ea1a916feb2a899b`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** UI: vector lock icon for password-protected share links
+
+---
+
 ## 1.1.5
 _Released: 2026-12-05_
 
@@ -73,22 +92,3 @@ _Released: 2026-12-05_
 
 ### 🚀 What's Changed
 - **Update:** UI: match Home OS / AppManager design (glass tokens, top bar, add menu, login page)
-
----
-
-## 1.1.1
-_Released: 2026-12-04_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.0` ➡️ **`v1.1.1`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r3`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.1` (`sha256:f70a050fe0af6ffc4886e65a0323f213ada4037c9b65ba25030336c930deb172`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** Home OS embed mode: round back button in the header
