@@ -2005,9 +2005,11 @@
       fetch(apiUrl('shares')).then(function (r) { return r.json(); }),
       fetch(apiUrl('audit?limit=120')).then(function (r) { return r.json(); }),
       fetch(apiUrl('sessions')).then(function (r) { return r.json(); }).catch(function () { return { sessions: [] }; }),
-      fetch(apiUrl('tokens')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+      fetch(apiUrl('tokens')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+      fetch(apiUrl('homeos_link')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
     ]).then(function (results) {
       var apiTokens = results[3] && results[3].tokens; // null = not an admin (section hidden)
+      var hosLink = results[4]; // null = not an admin or an older server (section hidden)
       var shares = (results[0] && results[0].shares) || [];
       var sessions = (results[2] && results[2].sessions) || [];
       var logs = (results[1] && results[1].logs) || [];
@@ -2051,6 +2053,7 @@
             '<div class="ios-row-top">' +
               (x.current ? '<span class="badge-m badge-SHARE_CREATE">This device</span>' : '') +
               (x.new ? '<span class="badge-m" style="background:rgba(255,159,10,.18);color:#ff9f0a;border:1px solid rgba(255,159,10,.35)">NEW DEVICE</span>' : '') +
+              (x.via === 'homeos' ? '<span class="badge-m badge-SHARE_CREATE">VIA HOME OS</span>' : '') +
               '<span class="ios-row-title">' + esc(deviceLabel(x.ua)) + '</span>' +
             '</div>' +
             '<div class="ios-row-sub">' + esc(x.user) + ' \u2022 ' + where + ' \u2022 active ' + esc(agoText(x.last_seen)) + '</div>' +
@@ -2075,6 +2078,18 @@
           '<button id="btnNewToken" class="ed-chip" type="button">+ New Token</button>' +
         '</div>' +
         '<div class="ios-group-card">' + tokRows + '</div>' : '') +
+        (hosLink ? '<div class="ios-sec-head">' +
+          '<span class="ios-sec-title">Sign-in from Home OS</span>' +
+          '<button id="btnHosLink" class="ed-chip" type="button">' + (hosLink.enabled ? 'New code' : '+ Create code') + '</button>' +
+        '</div>' +
+        '<div class="ios-group-card" data-hos-link><div class="ios-row"><div class="ios-row-main">' +
+          (hosLink.enabled
+            ? '<div class="ios-row-top"><span class="badge-m badge-SHARE_CREATE">On</span><span class="ios-row-title">Signs in as ' + esc(hosLink.account) + '</span></div>' +
+              '<div class="ios-row-sub">Files opens inside Home OS without asking for the password \u2022 code created ' + esc(agoText(hosLink.created)) + '</div>'
+            : '<div class="ios-row-sub" style="padding:4px 0">Off. Create a sign-in code and paste it in <b>Home OS \u2192 Settings \u2192 Server \u2192 OmniDrive Pro</b>: the Files app then opens already signed in as you. Home OS signs a one-time ticket (valid for at most 2 minutes); nothing else is trusted.</div>') +
+        '</div>' +
+        (hosLink.enabled ? '<button class="ios-row-more" id="btnHosLinkOff" type="button" title="Turn off" style="color:var(--red)">' + X_SVG + '</button>' : '') +
+        '</div></div>' : '') +
         '<div class="ios-sec-head">' +
           '<span class="ios-sec-title">Signed-in Devices (' + sessions.length + ')</span>' +
         '</div>' +
@@ -2137,6 +2152,47 @@
               fetch(apiUrl('session_revoke'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ all_others: true }) })
                 .then(function (r) { return r.json(); })
                 .then(function (res) { showToast('Signed out ' + (res.revoked || 0) + ' device(s)'); openAuditAndSharesModal(); });
+            }},
+            { label: 'Cancel', role: 'cancel' }
+          ]
+        });
+      });
+
+      var hosBtn = document.getElementById('btnHosLink');
+      if (hosBtn) hosBtn.addEventListener('click', function () {
+        showIosDialog({
+          title: hosLink.enabled ? 'New sign-in code?' : 'Sign-in from Home OS',
+          message: (hosLink.enabled ? 'The old code stops working: paste the new one in Home OS. ' : '') +
+            'Home OS will open Files signed in as <b>your account</b> (an admin), without the password.',
+          buttons: [
+            { label: 'Cancel', role: 'cancel' },
+            { label: 'Create', role: 'primary', onClick: function () {
+              fetch(apiUrl('homeos_link_create'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                  if (!res.ok) throw new Error(res.error || 'Failed');
+                  if (navigator.clipboard) navigator.clipboard.writeText(res.code).catch(function () {});
+                  showIosDialog({
+                    title: 'Copy the sign-in code now',
+                    message: 'It is shown only once. Paste it in Home OS \u2192 Settings \u2192 Server \u2192 OmniDrive Pro \u2192 Sign-in code.<br><code data-new-token style="display:block;margin-top:10px;padding:10px;border-radius:12px;background:rgba(127,127,127,.15);word-break:break-all;user-select:all;font-size:13px">' + esc(res.code) + '</code>',
+                    buttons: [{ label: 'Done', role: 'primary', onClick: function () { openAuditAndSharesModal(); } }]
+                  });
+                }).catch(function (e) { showToast('Failed: ' + e.message); });
+            }}
+          ]
+        });
+      });
+      var hosOff = document.getElementById('btnHosLinkOff');
+      if (hosOff) hosOff.addEventListener('click', function () {
+        showIosDialog({
+          type: 'danger',
+          title: 'Turn off sign-in from Home OS?',
+          message: 'The code stops working at once. Files inside Home OS asks for the password again (devices already signed in stay signed in).',
+          buttons: [
+            { label: 'Turn off', role: 'danger', onClick: function () {
+              fetch(apiUrl('homeos_link_off'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+                .then(function (r) { return r.json(); })
+                .then(function (res) { showToast(res.ok ? 'Sign-in from Home OS is off' : 'Failed'); openAuditAndSharesModal(); });
             }},
             { label: 'Cancel', role: 'cancel' }
           ]

@@ -94,12 +94,26 @@
       } catch (e) {}
       if (inHomeOS) {
         try {
-          new window.parent.MutationObserver(function () { window.ODP_THEME(); window.ODP_GLASS(); })
+          new window.parent.MutationObserver(function () { window.ODP_THEME(); window.ODP_GLASS(); if (window.ODP_RADIUS) window.ODP_RADIUS(); })
             .observe(window.parent.document.documentElement, { attributes: true, attributeFilter: ['style'] });
         } catch (e) {}
       }
       if (ui.text) de.setAttribute('data-text', ui.text);
-      if (ui.radius) de.setAttribute('data-radius', ui.radius);
+      // Corners: inside Home OS they follow the Home OS UI style (it sets --radius-card on its root:
+      // Rounded 32 px / Soft 14 px / Crisp 4 px), like the accent; this device's own choice is not changed.
+      window.ODP_RADIUS = function (r) {
+        if (r != null) ui.radius = r;
+        var v = ui.radius || 'soft', src = '';
+        if (inHomeOS) {
+          try {
+            var hr = parseFloat(window.parent.document.documentElement.style.getPropertyValue('--radius-card'));
+            if (!isNaN(hr)) { v = hr >= 24 ? 'round' : hr <= 8 ? 'crisp' : 'soft'; src = 'homeos'; }
+          } catch (e) {}
+        }
+        if (v !== 'soft') de.setAttribute('data-radius', v); else de.removeAttribute('data-radius');
+        if (src) de.setAttribute('data-radius-src', src); else de.removeAttribute('data-radius-src');
+      };
+      window.ODP_RADIUS();
       if (ui.bg) de.setAttribute('data-bg', ui.bg);
       if (ui.density) de.setAttribute('data-density', ui.density);
       if (ui.tools) de.setAttribute('data-tools', 'on');

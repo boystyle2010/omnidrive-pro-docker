@@ -770,7 +770,7 @@ git config --system --add safe.directory '*' || true
 # 9. Python Backend API (RBAC Hardened + Share-Boundary Isolation)
 cat << 'PYEOF' > /usr/local/bin/wpro_api.py
 #!/usr/bin/env python3
-import os, sys, json, time, hmac, hashlib, base64, shutil, secrets, tempfile, subprocess, threading, html, urllib.parse, posixpath
+import os, sys, json, time, hmac, hashlib, base64, shutil, secrets, tempfile, subprocess, threading, html, urllib.parse, posixpath, re
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 from datetime import datetime
@@ -1026,13 +1026,16 @@ def _is_new_device(user, ua):
         except Exception: pass
     return new
 
-def create_session(username, ttl, ip, ua):
+def create_session(username, ttl, ip, ua, via=""):
     now = int(time.time())
     sid = secrets.token_urlsafe(12)
     with SESS_LOCK:
         for k in [k for k, v in SESSIONS.items() if v.get("exp", 0) <= now]: SESSIONS.pop(k, None)
         SESSIONS[sid] = {"user": username, "created": now, "last_seen": now, "exp": now + ttl,
-                         "ip": ip, "last_ip": ip, "ua": (ua or "")[:200], "new": _is_new_device(username, ua)}
+                         "ip": ip, "last_ip": ip, "ua": (ua or "")[:200],
+                         # Sign-in from Home OS: Home OS already checked the person, so no "new device" warning
+                         "new": False if via else _is_new_device(username, ua)}
+        if via: SESSIONS[sid]["via"] = via
         _sess_save()
     return sid + "." + _sess_sign(sid)
 
@@ -1095,7 +1098,7 @@ def list_sessions(current_sid, only_user=None):
                           "ua": v.get("ua", ""), "created": v.get("created"), "last_seen": v.get("last_seen"),
                           "exp": v.get("exp"), "current": sid == current_sid,
                           "new": bool(v.get("new")) and (now - v.get("created", 0) < 604800),
-                          "ack": bool(v.get("ack"))})
+                          "ack": bool(v.get("ack")), "via": v.get("via", "")})
     items.sort(key=lambda x: (not x["current"], -(x["last_seen"] or 0)))
     return items
 
@@ -1382,6 +1385,128 @@ def token_lookup(tok, ip):
                 return owner
     return None
 
+# ---- Sign-in from Home OS (single sign-on, like AppManager Pro 0.29 homeos_link.py) ----
+# An admin creates a link code "hos_..." (shown once) and pastes it in Home OS. Home OS then opens the Files app at
+# /__wpro_api/homeos_sso?ticket=...&next=... with a ticket v1.<b64url JSON {iss, user, iat, exp, nonce}>.<b64url
+# HMAC-SHA256(code, "v1." + JSON part)>: valid <= 120 s, 30 s clock skew, each nonce once. A good ticket signs in as the
+# admin who created the code; nothing else is trusted (no unsigned header from the proxy).
+HOMEOS_LINK_FILE = os.path.join(DATA_DIR, "homeos_link.json")
+HOMEOS_LINK_LOCK = threading.Lock()
+HOMEOS_NONCES = {}
+
+def homeos_link_load():
+    try:
+        with open(HOMEOS_LINK_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+def homeos_link_save(d):
+    tmp = HOMEOS_LINK_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f: json.dump(d, f)
+    try: os.chmod(tmp, 0o600)
+    except Exception: pass
+    os.replace(tmp, HOMEOS_LINK_FILE)
+
+def homeos_link_public():
+    d = homeos_link_load()
+    return {"enabled": bool(d.get("secret")), "account": d.get("account", ""), "created": d.get("created", 0)}
+
+def homeos_link_create(account):
+    code = "hos_" + secrets.token_urlsafe(32)
+    with HOMEOS_LINK_LOCK:
+        homeos_link_save({"secret": code, "account": account, "created": int(time.time())})
+    return code
+
+def homeos_link_off():
+    with HOMEOS_LINK_LOCK:
+        try: os.remove(HOMEOS_LINK_FILE)
+        except FileNotFoundError: pass
+
+def _b64url_dec(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+def homeos_ticket_check(ticket, now=None):
+    """Returns (account, None) for a good ticket, else (None, reason); reason "sig" = wrong signature."""
+    d = homeos_link_load()
+    code, account = d.get("secret", ""), d.get("account", "")
+    if not code or not account: return None, "off"
+    if not isinstance(ticket, str) or len(ticket) > 2048: return None, "format"
+    parts = ticket.split(".")
+    if len(parts) != 3 or parts[0] != "v1": return None, "format"
+    want = hmac.new(code.encode("utf-8"), ("v1." + parts[1]).encode("ascii", "replace"), hashlib.sha256).digest()
+    try: got = _b64url_dec(parts[2])
+    except Exception: return None, "format"
+    if not hmac.compare_digest(want, got): return None, "sig"
+    try: p = json.loads(_b64url_dec(parts[1]).decode("utf-8"))
+    except Exception: return None, "format"
+    if not isinstance(p, dict) or p.get("iss") != "homeos": return None, "format"
+    now = int(time.time()) if now is None else now
+    try: iat, exp = int(p.get("iat")), int(p.get("exp"))
+    except Exception: return None, "format"
+    nonce = p.get("nonce")
+    if exp - iat > 120 or exp < iat or iat > now + 30 or exp < now - 30: return None, "expired"
+    if not isinstance(nonce, str) or not 8 <= len(nonce) <= 128: return None, "format"
+    with HOMEOS_LINK_LOCK:
+        for k in [k for k, v in HOMEOS_NONCES.items() if v < now]: HOMEOS_NONCES.pop(k, None)
+        if nonce in HOMEOS_NONCES: return None, "replay"
+        HOMEOS_NONCES[nonce] = exp + 60
+    if not user_exists(account) or not is_admin(account): return None, "account"
+    return account, None
+
+def homeos_safe_next(nxt):
+    nxt = nxt if isinstance(nxt, str) else ""
+    if (not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt or len(nxt) > 2048
+            or any(c in nxt for c in "\r\n\t") or nxt.startswith("/__wpro_api")):
+        return "/"
+    return urllib.parse.quote(nxt, safe="/%?=&:@!$'()*+,;~-._#")
+
+IMAGE_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif", "avif": "image/avif"}
+IMAGE_MAX = 15 * 1024 * 1024
+
+def image_file(user, rel):
+    # One picture for Home OS (wallpaper / icon picker). Read-only, pictures only (no SVG: it can carry script).
+    full = verify_user_path(user, rel)
+    ext = full.rsplit(".", 1)[-1].lower() if "." in os.path.basename(full) else ""
+    if ext not in IMAGE_TYPES: raise ValueError("Not a picture")
+    if not os.path.isfile(full): raise FileNotFoundError("Not a file")
+    if not user_can_read(full): raise PermissionError("No access to this file")
+    if os.path.getsize(full) > IMAGE_MAX: raise ValueError("Picture is larger than 15 MB")
+    return full, IMAGE_TYPES[ext]
+
+HOMEOS_BACKUP_KEEP = 10
+HOMEOS_BACKUP_MAX = 20 * 1024 * 1024
+HOMEOS_BACKUP_RE = re.compile(r"^home-os-backup-\d{8}-\d{6}\.json$")
+
+def user_can_write(path):
+    if RUN_AS_ROOT: return True
+    try: return subprocess.run(["test", "-w", path], timeout=5, **run_as_kwargs()).returncode == 0
+    except Exception: return False
+
+def homeos_backup_save(user, folder, data):
+    # Home OS settings backup into an OmniDrive folder: home-os-backup-YYYYMMDD-HHMMSS.json, the newest 10 are kept
+    # (only files with exactly that name pattern are ever removed).
+    full = verify_user_path(user, folder, write=True)
+    if not os.path.isdir(full): raise FileNotFoundError("Backup folder not found")
+    if not user_can_write(full): raise PermissionError("OmniDrive cannot write to this folder")
+    name = "home-os-backup-" + time.strftime("%Y%m%d-%H%M%S") + ".json"
+    target = os.path.join(full, name)
+    tmp = os.path.join(full, "." + name + ".tmp")
+    with open(tmp, "wb") as f: f.write(data)
+    try:
+        if not RUN_AS_ROOT: os.chown(tmp, RUN_UID, RUN_GID)
+        os.chmod(tmp, 0o640)
+    except OSError: pass
+    os.replace(tmp, target)
+    olds = sorted(n for n in os.listdir(full) if HOMEOS_BACKUP_RE.match(n))
+    removed = 0
+    for n in olds[:-HOMEOS_BACKUP_KEEP]:
+        try: os.remove(os.path.join(full, n)); removed += 1
+        except OSError: pass
+    rel_clean = "/" + full[len(ROOT_DIR):].lstrip(os.sep)
+    return {"file": rel_clean.rstrip("/") + "/" + name, "kept": min(len(olds), HOMEOS_BACKUP_KEEP), "removed": removed}
+
 STORAGE_CACHE = {}
 STORAGE_TTL = 600
 
@@ -1637,6 +1762,34 @@ button:active { transform:scale(.98); }
         if owner: login_ok(key); return owner
         login_failed(key); return None
 
+    def handle_homeos_backup(self, qs):
+        # Signed like the Home OS sign-in (one-time ticket made with the "Sign-in from Home OS" code, header
+        # X-HomeOS-Ticket): the read-only API token can never write files.
+        ip = self.client_ip()
+        key = ip + "|homeos"
+        account, why = (None, "locked") if login_locked(key) else homeos_ticket_check(self.headers.get("X-HomeOS-Ticket", ""))
+        if not account:
+            if why == "sig": login_failed(key)
+            self.send_json({"ok": False, "error": "Home OS sign-in code is wrong or off (OmniDrive -> Security -> Sign-in from Home OS)" if why in ("sig", "off") else "Ticket refused: " + str(why)}, 401); return
+        login_ok(key)
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length <= 0 or length > HOMEOS_BACKUP_MAX:
+            self.close_connection = True
+            self.send_json({"ok": False, "error": "Backup is empty or larger than 20 MB"}, 413); return
+        data = self.rfile.read(length)
+        try:
+            if not isinstance(json.loads(data.decode("utf-8")), dict): raise ValueError()
+        except Exception:
+            self.send_json({"ok": False, "error": "Not a Home OS backup (JSON object expected)"}, 400); return
+        try:
+            out = homeos_backup_save(account, qs.get("folder", [""])[0] or "/", data)
+        except PermissionError as e: self.send_json({"ok": False, "error": str(e)}, 403); return
+        except (ValueError, FileNotFoundError) as e: self.send_json({"ok": False, "error": str(e)}, 404); return
+        except Exception as e: self.send_json({"ok": False, "error": str(e)}, 500); return
+        append_audit(account, "HOMEOS_BACKUP", out["file"], 200, ip)
+        out["ok"] = True
+        self.send_json(out)
+
     def handle_v1(self, route, qs):
         user = self.token_user() or self.get_auth_user()
         if not user: self.send_json({"error": "Unauthorized"}, 401); return
@@ -1648,6 +1801,15 @@ button:active { transform:scale(.98); }
                 self.send_json(storage_summary(user, refresh=qs.get("refresh", ["0"])[0] == "1")); return
             if route == "/__wpro_api/v1/list":
                 self.send_json(list_folder(user, qs.get("path", ["/"])[0])); return
+            if route == "/__wpro_api/v1/image":
+                full, ctype = image_file(user, qs.get("path", [""])[0])
+                with open(full, "rb") as f: data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "private, max-age=300")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers(); self.wfile.write(data); return
         except PermissionError as e: self.send_json({"error": str(e)}, 403); return
         except (ValueError, FileNotFoundError) as e: self.send_json({"error": str(e)}, 404); return
         except Exception as e: self.send_json({"error": str(e)}, 500); return
@@ -1666,6 +1828,40 @@ button:active { transform:scale(.98); }
             if not user or not self.sid: self.send_json({"error": "Unauthorized"}, 401); return
             if not is_admin(user): self.send_json({"error": "Admins only"}, 403); return
             self.send_json({"tokens": [token_public(t) for t in _tokens_load()]}); return
+
+        if route == "/__wpro_api/homeos_sso":
+            # Public (nginx sends it here without auth_request): checks the signed ticket itself
+            ip = self.client_ip()
+            nxt = homeos_safe_next(qs.get("next", ["/"])[0])
+            key = ip + "|homeos"
+            account, why = (None, "locked") if login_locked(key) else homeos_ticket_check(qs.get("ticket", [""])[0])
+            hdrs = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+            if not account:
+                if why == "sig": login_failed(key)
+                append_audit("homeos", "HOMEOS_LOGIN_FAIL", why or "?", 401, ip)
+                self.send_response(302)
+                self.send_header("Location", "/.fancyindex/login.html?rd=" + urllib.parse.quote(nxt, safe=""))
+                for k, v in hdrs.items(): self.send_header(k, v)
+                self.end_headers(); return
+            login_ok(key)
+            if self.get_auth_user() != account:
+                ttl = 2592000
+                tok = create_session(account, ttl, ip, self.headers.get("User-Agent", ""), via="homeos")
+                is_https = (self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                            or "https" in self.headers.get("CF-Visitor", "").lower()
+                            or bool(get_config().get("ssl")))
+                hdrs["Set-Cookie"] = f"wpro_sess={tok}; Path=/; Max-Age={ttl}; HttpOnly; SameSite=Lax" + ("; Secure" if is_https else "")
+                append_audit(account, "HOMEOS_LOGIN", "/", 200, ip)
+            self.send_response(302)
+            self.send_header("Location", nxt)
+            for k, v in hdrs.items(): self.send_header(k, v)
+            self.end_headers(); return
+
+        if route == "/__wpro_api/homeos_link":
+            user = self.get_auth_user()
+            if not user or not self.sid: self.send_json({"error": "Unauthorized"}, 401); return
+            if not is_admin(user): self.send_json({"error": "Admins only"}, 403); return
+            self.send_json(homeos_link_public()); return
 
         if route == "/__wpro_api/auth_check":
             user = self.get_auth_user()
@@ -1850,6 +2046,8 @@ button:active { transform:scale(.98); }
         route = parsed.path
         if route.startswith("/s/"): self.handle_share_post(route); return
         if self.headers.get("X-WPro-CSRF") != "1": self.send_json({"ok": False, "error": "Missing CSRF header"}, 403); return
+        if route == "/__wpro_api/v1/homeos_backup":
+            self.handle_homeos_backup(urllib.parse.parse_qs(parsed.query)); return
         try:
             body = self.read_json_body()
         except Exception:
@@ -1907,6 +2105,17 @@ button:active { transform:scale(.98); }
             ok = token_delete(str(body.get("id", "")))
             if ok: append_audit(user, "TOKEN_DELETE", "/" + str(body.get("id", "")), 200, ip)
             self.send_json({"ok": ok}, 200 if ok else 404); return
+
+        if route in ("/__wpro_api/homeos_link_create", "/__wpro_api/homeos_link_off"):
+            # Signed-in admins only (a web session, not Basic auth from a file app)
+            if not adm or not self.sid: self.send_json({"ok": False, "error": "Admins only"}, 403); return
+            if route == "/__wpro_api/homeos_link_create":
+                code = homeos_link_create(user)
+                append_audit(user, "HOMEOS_LINK_CREATE", "/", 200, ip)
+                self.send_json({"ok": True, "code": code, "link": homeos_link_public()}); return
+            homeos_link_off()
+            append_audit(user, "HOMEOS_LINK_OFF", "/", 200, ip)
+            self.send_json({"ok": True, "link": homeos_link_public()}); return
 
         if route == "/__wpro_api/change_password":
             old_pw, new_pw = str(body.get("old", "")), str(body.get("new", ""))
@@ -2204,8 +2413,10 @@ ${REAL_IP_CONF}
             return 401 "Authentication required";
         }
         location ^~ /s/ { client_max_body_size 16k; limit_req zone=share_limit burst=15 nodelay; limit_req_status 429; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; }
+        # Sign-in from Home OS: the Python API checks the signed one-time ticket itself
+        location = /__wpro_api/homeos_sso { client_max_body_size 16k; limit_req zone=dav_auth_limit burst=15 nodelay; limit_req_status 429; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; proxy_set_header Cookie \$http_cookie; access_log off; }
         # Read-only API for dashboards (Home OS): the Python API checks the Bearer token / session itself
-        location ^~ /__wpro_api/v1/ { limit_req zone=dav_auth_limit burst=20 nodelay; limit_req_status 429; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; proxy_set_header Authorization \$http_authorization; access_log off; }
+        location ^~ /__wpro_api/v1/ { client_max_body_size 21m; limit_req zone=dav_auth_limit burst=20 nodelay; limit_req_status 429; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; proxy_set_header Authorization \$http_authorization; access_log off; }
         location ^~ /__wpro_api/ { client_max_body_size 1m; auth_request /__wpro_auth_check; error_page 401 = @login_or_basic; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; proxy_read_timeout 600s; access_log off; }
         ${DOTFILES_RULE}
 

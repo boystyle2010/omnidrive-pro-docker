@@ -46,7 +46,8 @@
   var followsHomeOS = de.getAttribute('data-accent-src') === 'homeos';
   function applyUi() {
     if (!followsHomeOS) de.setAttribute('data-accent', ui.accent || 'sky');
-    [['text', 'm'], ['radius', 'soft'], ['bg', 'aurora'], ['density', 'comfortable']].forEach(function (p) {
+    if (window.ODP_RADIUS) window.ODP_RADIUS(ui.radius || 'soft');
+    [['text', 'm'], ['bg', 'aurora'], ['density', 'comfortable']].forEach(function (p) {
       if (ui[p[0]] && ui[p[0]] !== p[1]) de.setAttribute('data-' + p[0], ui[p[0]]); else de.removeAttribute('data-' + p[0]);
     });
     if (ui.tools) de.setAttribute('data-tools', 'on'); else de.removeAttribute('data-tools');
@@ -228,7 +229,7 @@
       '<div class="odp-block"><b>Mode</b><small>' + (themeFollowsHomeOS() ? 'Inside Home OS, dark or light follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'Auto follows the light / dark setting of this device.') + '</small>' + modes + '</div>' +
       '<div class="odp-block"><b>Accent color</b><small>' + (followsHomeOS ? 'Inside Home OS the color follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'The same five colors as Home OS and AppManager Pro.') + '</small>' + dots + '</div>' +
       '<div class="odp-block"><b>Text size</b><small>Makes the whole page bigger or smaller.</small>' + seg('text', OPTIONS.text, ui.text) + '</div>' +
-      '<div class="odp-block"><b>Corners</b><small>Soft is the original design.</small>' + radius + '</div>' +
+      '<div class="odp-block"><b>Corners</b><small>' + (de.getAttribute('data-radius-src') === 'homeos' ? 'Inside Home OS the corners follow the Home OS style. Your choice is used when OmniDrive is opened on its own.' : 'Soft is the original design.') + '</small>' + radius + '</div>' +
       '<div class="odp-block"><b>Background</b><small>' + (isLight ? 'Glow adds soft color behind the page.' : 'Black saves battery on OLED screens.') + '</small>' + bgs + '</div></div>';
     var glassFollows = de.getAttribute('data-glass-src') === 'homeos';
     h += '<div class="odp-label">Glass material</div><div class="odp-group"><div class="odp-block">' +
