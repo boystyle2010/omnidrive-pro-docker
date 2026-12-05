@@ -208,6 +208,16 @@ html[data-radius="round"] .top-group, html[data-radius="round"] .controls { bord
 html[data-radius="round"] .sheet-group { border-radius: 28px; }
 html[data-radius="round"] .suite-box, html[data-radius="round"] .ios-dialog { border-radius: 32px; }
 html[data-radius="round"] .ios-dlg-btn, html[data-radius="round"] .ios-dlg-input { border-radius: 9999px; }
+/* Round: every text box / select and text button is a pill (search, rename, dialogs, editor find, sheets…). */
+html[data-radius="round"] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),
+html[data-radius="round"] select,
+html[data-radius="round"] .batch-bar button, html[data-radius="round"] .clip-bar button,
+html[data-radius="round"] #crumbs button, html[data-radius="round"] .crumb-back,
+html[data-radius="round"] .ed-btn, html[data-radius="round"] .add-menu button { border-radius: 9999px !important; }
+html[data-radius="round"] .add-menu, html[data-radius="round"] .sort-menu { border-radius: 26px; }
+html[data-radius="round"] textarea:not(.ed-textarea) { border-radius: 22px; }
+html[data-radius="crisp"] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),
+html[data-radius="crisp"] select { border-radius: 8px !important; }
 html[data-radius="crisp"] { --r-card: 10px; --r-ctl: 8px; --r-chip: 7px; --r-row-ic: 7px; }
 html[data-radius="crisp"] .top-group, html[data-radius="crisp"] .controls, html[data-radius="crisp"] .add-menu,
 html[data-radius="crisp"] .sort-menu, html[data-radius="crisp"] .sheet-group, html[data-radius="crisp"] .clip-bar,
@@ -318,3 +328,6 @@ html[data-bg="black"] .odp-set, html[data-bg="midnight"] .odp-set { background-i
 .odp-credit { text-align: center; font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin: 0 10px 10px; }
 .odp-credit svg { width: 12px; height: 12px; vertical-align: -1px; color: #fb7185; }
 body.odp-set-open { overflow: hidden; }
+
+/* Focused text boxes follow the accent colour. */
+html .ios-dlg-input:focus, html #q:focus { border-color: var(--acc-l) !important; box-shadow: 0 0 0 3px rgba(var(--acc-rgb), .16); outline: none; }
