@@ -532,3 +532,16 @@ html[data-density="compact"] body.select-mode:not(.grid-mode) #list td.size,
 html[data-density="compact"] body.select-mode:not(.grid-mode) #list tr.dir td.date { padding-left: 76px; }
 html body.select-mode:not(.grid-mode) #list tr:not(:last-child)::before { left: 102px; }
 html[data-density="compact"] body.select-mode:not(.grid-mode) #list tr:not(:last-child)::before { left: 92px; }
+
+/* List rows: centre the check circle, icon and ⋯ on the whole two-line text block (name + size/date),
+   not on the name line alone. Offset = (meta line + row gap) / 2; zoom (text size) scales it with the rest. */
+html #list { --meta-lh: 17px; --row-gap: 3px; }
+html[data-density="compact"] #list { --row-gap: 1px; }
+html body:not(.grid-mode) #list td.size, html body:not(.grid-mode) #list td.date { line-height: var(--meta-lh); }
+html body:not(.grid-mode) #list tr { row-gap: var(--row-gap); }
+html body:not(.grid-mode) #list td.link a .ic,
+html body:not(.grid-mode) #list td.link a .sel-chk { transform: translateY(calc((var(--meta-lh) + var(--row-gap)) / 2 + var(--lead-fix))); }
+/* the name line box (≈20px) sits centred in a 28px (compact 24px) link box: the text block starts lower than the box */
+html #list { --lead-fix: 3.5px; }
+html[data-density="compact"] #list { --lead-fix: 1.8px; }
+html body:not(.grid-mode) #list .more-btn { transform: translateY(calc(-50% + var(--lead-fix))); }
