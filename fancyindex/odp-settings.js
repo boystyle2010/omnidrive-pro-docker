@@ -162,7 +162,7 @@
   var TITLES = { home: 'Settings', appearance: 'Appearance', about: 'About' };
 
   function pageHome() {
-    var h = '<div class="odp-hero">' + BADGE + '<div style="min-width:0"><b>' + esc(ODP.appTitle) + '</b><span>' +
+    var h = '<div class="odp-hero tap" data-act="page:about" role="button" aria-label="About">' + BADGE + '<div style="min-width:0"><b>' + esc(ODP.appTitle) + '</b><span>' +
       (ODP.appTitle !== 'OmniDrive Pro' ? 'OmniDrive Pro · ' : '') + 'Files, WebDAV, SMB, SFTP &amp; FTP' +
       (info.version ? ' · v' + esc(info.version) : '') + '</span></div></div>';
     var tools = row({ act: 'tool:btnSysDisk', icon: IC.disk, tone: 't-purple', title: 'Storage', sub: 'Disk use and the biggest folders' }) +
@@ -333,6 +333,14 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setAdd(false); });
   }
 
+  // Tapping the app logo in the top bar opens Settings -> About.
+  var logo = document.querySelector('.topbar .app-badge');
+  if (logo) {
+    logo.setAttribute('role', 'button'); logo.setAttribute('tabindex', '0'); logo.setAttribute('aria-label', 'About OmniDrive Pro');
+    var openAbout = function () { open(); go('about'); };
+    logo.addEventListener('click', openAbout);
+    logo.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAbout(); } });
+  }
   var btn = document.getElementById('btnSettings');
   if (btn) btn.addEventListener('click', open);
   applyUi();

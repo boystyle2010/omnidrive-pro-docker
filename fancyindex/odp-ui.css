@@ -490,3 +490,37 @@ html[data-theme="light"] .app-badge { box-shadow: 0 8px 18px -8px rgba(13, 31, 1
 html[data-theme="light"] .sheet-btn svg { filter: brightness(.82) saturate(1.25); }
 html .odp-hero .odp-imgline span, html .odp-hero .odp-verline span { display: inline-flex; margin: 0; }
 html .odp-hero .odp-imgline span { display: inline; font: inherit; color: inherit; }
+
+/* ── Selection bar (iOS Files style): "N selected" + Select All, then 4 icon actions ── */
+html .batch-bar {
+  bottom: calc(14px + var(--sab)); width: calc(100% - 24px); max-width: 520px; padding: 10px 10px 8px; gap: 6px; border-radius: 26px;
+}
+html .batch-top { display: flex; align-items: center; gap: 8px; padding: 2px 8px 0; min-height: 30px; }
+html .batch-count { flex: 1; min-width: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html .batch-link { flex: none; height: 30px; padding: 0 12px; border: 0; border-radius: 9999px; background: rgba(var(--acc-rgb), .14); color: var(--acc-l); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+html .batch-link:active { background: rgba(var(--acc-rgb), .24); }
+html .batch-cancel { display: none; } /* "Done" in the top bar ends selection */
+html .batch-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+html .batch-actions .batch-act {
+  height: 58px; padding: 6px 2px; border: 0; border-radius: 18px; background: transparent !important; box-shadow: none !important;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  color: var(--acc-l) !important; font-size: 12px; font-weight: 600; transition: background .15s, opacity .15s;
+}
+html .batch-actions .batch-act svg { width: 23px; height: 23px; }
+html .batch-actions .batch-act:not(:disabled):active { background: var(--glass-surface-hover) !important; }
+html .batch-actions .batch-act.danger { color: #fb7185 !important; }
+html .batch-actions .batch-act:disabled { opacity: .32; }
+html[data-theme="light"] .batch-actions .batch-act.danger { color: #e11d48 !important; }
+html[data-radius="crisp"] .batch-bar { border-radius: 12px; }
+html[data-radius="crisp"] .batch-actions .batch-act { border-radius: 8px; }
+html[data-radius="crisp"] .batch-link { border-radius: 6px; }
+/* the last rows stay reachable above the bar */
+html body.select-mode { padding-bottom: calc(150px + var(--sab)) !important; }
+/* header "Done" in selection mode: compact accent pill, not a big gradient block */
+html .top-group > .select-toggle.active { background: transparent !important; color: var(--acc-l) !important; font-weight: 800; }
+
+/* the app logo opens About */
+html .topbar .app-badge { cursor: pointer; transition: transform .15s; }
+html .topbar .app-badge:active { transform: scale(.94); }
+html .odp-hero.tap { cursor: pointer; }
+html .odp-hero.tap:active { transform: scale(.985); }

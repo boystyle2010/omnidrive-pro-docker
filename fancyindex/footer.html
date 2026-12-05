@@ -365,19 +365,17 @@
     <audio id="bgAudioEl" style="display:none"></audio>
   </div>
 
-  <div id="batchBar" class="batch-bar" style="display:none">
+  <div id="batchBar" class="batch-bar" style="display:none" role="toolbar" aria-label="Selection">
     <div class="batch-top">
-      <div class="clip-info"><b>BATCH SELECTION</b><span id="batchCount">0 items selected</span></div>
-      <div class="clip-btns">
-        <button id="btnBatchAll" class="clip-btn cancel" type="button">All</button>
-        <button id="btnBatchCancel" class="clip-btn cancel" type="button">Cancel</button>
-      </div>
+      <span id="batchCount" class="batch-count">Select items</span>
+      <button id="btnBatchAll" class="batch-link" type="button">Select All</button>
+      <button id="btnBatchCancel" class="batch-link batch-cancel" type="button">Cancel</button>
     </div>
     <div class="batch-actions">
-      <button id="btnBatchDl" class="clip-btn paste" type="button">Download</button>
-      <button id="btnBatchCopy" class="clip-btn cancel" type="button">Copy</button>
-      <button id="btnBatchMove" class="clip-btn cancel" type="button">Move</button>
-      <button id="btnBatchDel" class="clip-btn danger" type="button">Delete</button>
+      <button id="btnBatchDl" class="clip-btn batch-act" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg><span>Download</span></button>
+      <button id="btnBatchCopy" class="clip-btn batch-act" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copy</span></button>
+      <button id="btnBatchMove" class="clip-btn batch-act" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h6M13 10l3 3-3 3"/></svg><span>Move</span></button>
+      <button id="btnBatchDel" class="clip-btn batch-act danger" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span>Delete</span></button>
     </div>
   </div>
 
@@ -857,11 +855,11 @@
   var btnSelectMode = document.getElementById('btnSelectMode'), batchBar = document.getElementById('batchBar'), batchCountEl = document.getElementById('batchCount');
 
   function updateBatchUI() {
-    batchCountEl.textContent = selectedSet.length ? plural(selectedSet.length, 'item') + ' selected' : 'Tap items to select';
+    batchCountEl.textContent = selectedSet.length ? selectedSet.length + ' selected' : 'Select items';
     batchBar.classList.toggle('show', selectMode);
     [].forEach.call(batchBar.querySelectorAll('.batch-actions .clip-btn'), function (b) { b.disabled = !selectedSet.length; });
     var allBtn = document.getElementById('btnBatchAll');
-    if (allBtn) { var total = rows.filter(rowVisible).length; allBtn.textContent = (total && selectedSet.length === total) ? 'None' : 'All'; }
+    if (allBtn) { var total = rows.filter(rowVisible).length; allBtn.textContent = (total && selectedSet.length === total) ? 'Deselect All' : 'Select All'; }
   }
   btnSelectMode.addEventListener('click', function () {
     selectMode = !selectMode;
