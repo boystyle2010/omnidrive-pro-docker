@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.4
+_Released: 2026-12-05_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.3` ➡️ **`v1.1.4`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r3`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.4` (`sha256:cd47742e33bdfafd8b849c76b2d7158e0b6f948f2f368dc222f84b974ddff316`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** UI: item actions sheet in the Settings style (tinted icon tiles on the left, glass, follows corners / accent)
+
+---
+
 ## 1.1.3
 _Released: 2026-12-05_
 
@@ -73,22 +92,3 @@ _Released: 2026-12-03_
 
 ### 🚀 What's Changed
 - **Update:** Home OS integration: read-only API tokens for the Storage widget / Files app, Home OS proxy prefix hidden from titles and breadcrumbs
-
----
-
-## 1.0.41
-_Released: 2026-12-02_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.0.40` ➡️ **`v1.0.41`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.24`
-- **Nginx Engine:** Updated from `1.30.8-r0` ➡️ **`1.30.8-r1`**
-- **Protocol Stack:** `Samba 4.23.8-r0` • `OpenSSH 10.3_p1-r2` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r2`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.0.41` (`sha256:4c03ed555e02754418392918e1b259ab03c372d36cbc9ee95085d32bd7a6f5c3`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Upstream Base & Engines:** Refreshed Alpine (`3.24`), Nginx (`1.30.8-r1`), Samba (`4.23.8-r0`), OpenSSH (`10.3_p1-r2`), and vsftpd (`3.0.5-r3`) with latest security patches.
