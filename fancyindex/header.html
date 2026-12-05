@@ -86,6 +86,14 @@
         // tint alpha, the same formula as Home OS cards: dark = opacity - 2 % (min 3.5 %), light = 20 % + opacity (max 55 %)
         st.setProperty('--glass-a', String(Math.max(0.035, o - 0.02)));
         st.setProperty('--glass-a-light', String(Math.min(0.55, 0.2 + o)));
+        // dark: the white tint pre-mixed over a navy rgba(16, 23, 42, .5) base (clear panels, the orbs do not show through)
+        var mix = function (a) {
+          var B = 0.5, A = a + B * (1 - a), c = function (v) { return Math.round((255 * a + v * B * (1 - a)) / A); };
+          return 'rgba(' + c(16) + ', ' + c(23) + ', ' + c(42) + ', ' + A.toFixed(3) + ')';
+        };
+        var ad = Math.max(0.035, o - 0.02);
+        st.setProperty('--glass-tint', mix(ad));
+        st.setProperty('--glass-tint-hover', mix(ad + 0.05));
         if (src) de.setAttribute('data-glass-src', src); else de.removeAttribute('data-glass-src');
       };
       window.ODP_GLASS();

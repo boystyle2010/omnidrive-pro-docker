@@ -561,12 +561,15 @@ html body:not(.grid-mode) #list .more-btn { transform: translateY(calc(-50% + va
    ========================================================================================================== */
 :root {
   --glass-blur-px: 40px; --glass-a: .08; --glass-a-light: .3;
-  --glass-blur: blur(var(--glass-blur-px)) saturate(200%) brightness(1.05);
-  --glass-bg: rgba(255, 255, 255, var(--glass-a));
-  --glass-bg-hover: rgba(255, 255, 255, calc(var(--glass-a) + .05));
+  /* saturate 150 % (Home OS uses 200 %): over the colour orbs behind the list, 200 % tinted the panels blue / violet
+     and the text lost contrast. Dark: the white tint (Surface Opacity) sits ON a 50 % navy base like the original
+     design, so the panels read clearly; header.html ODP_GLASS pre-mixes it into --glass-tint / --glass-tint-hover. */
+  --glass-blur: blur(var(--glass-blur-px)) saturate(150%);
+  --glass-bg: var(--glass-tint, rgba(51, 57, 74, .54));
+  --glass-bg-hover: var(--glass-tint-hover, rgba(71, 76, 91, .565));
   --glass-bg-elevated: rgba(16, 24, 44, .62);
   --header-bg: rgba(9, 15, 29, .82);
-  --input-bg: rgba(255, 255, 255, var(--glass-a));
+  --input-bg: var(--glass-tint, rgba(51, 57, 74, .54));
   --glass-border: rgba(255, 255, 255, .12);
   --glass-specular: rgba(255, 255, 255, .32);
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 55%), radial-gradient(140% 90% at 0% 0%, rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 60%);
