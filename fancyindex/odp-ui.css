@@ -62,7 +62,6 @@ html[data-accent] .search:focus { border-color: var(--acc); }
 html[data-accent] .ic.folder svg path:first-child { fill: var(--acc); }
 html[data-accent] .ic.folder svg path:last-child { fill: var(--acc-l); }
 html[data-accent] .ic.folder svg { filter: drop-shadow(0 3px 6px rgba(var(--acc-rgb), .28)); }
-html[data-accent] .app-badge { border-color: rgba(var(--acc-rgb), .5); box-shadow: 0 8px 22px rgba(var(--acc-rgb), .32); }
 html[data-accent] .prog-bar { background: var(--acc); }
 html[data-accent] .pm input[type=checkbox] { accent-color: var(--acc); }
 
@@ -142,8 +141,8 @@ html[data-bg="black"] .odp-set { background-color: #000; background-image: none;
   display: flex; align-items: center; gap: 14px; padding: 16px; margin: 4px 0 20px; border-radius: 20px;
   background: var(--card); border: 1px solid var(--glass-border); box-shadow: 0 14px 36px rgba(0,0,0,.35);
 }
-.odp-hero .app-badge { width: 56px; height: 56px; border-radius: 15px; display: grid !important; }
-.odp-hero .app-badge svg { width: 33px; height: 33px; }
+.odp-hero .app-badge { width: 58px; height: 58px; border-radius: 14px; display: block !important; }
+.odp-hero .app-badge svg { width: 100%; height: 100%; }
 .odp-hero b { display: block; font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
 .odp-hero span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
 .odp-label { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 6px 7px; }
