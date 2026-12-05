@@ -419,7 +419,7 @@
       </button>
       <button id="actRename" class="sheet-btn" type="button">
         <span>Rename</span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></svg>
       </button>
       <button id="actPerm" class="sheet-btn" type="button">
         <span>Permissions</span>
@@ -1711,7 +1711,7 @@
 
       var usedPct = Math.round((d.used / denom) * 100);
       suiteBody.innerHTML =
-        '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:rgba(38,44,58,.52);padding:12px;border-radius:14px;border:1px solid rgba(255,255,255,.09);margin-bottom:16px;gap:8px;text-align:center">' +
+        '<div class="disk-sum" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:rgba(38,44,58,.52);padding:12px;border-radius:14px;border:1px solid rgba(255,255,255,.09);margin-bottom:16px;gap:8px;text-align:center">' +
           '<div><span style="color:var(--muted);font-size:11px;display:block">TOTAL</span><b style="font-size:15px">' + fmtBytes(d.total) + '</b></div>' +
           '<div><span style="color:var(--muted);font-size:11px;display:block">USED (' + usedPct + '%)</span><b style="font-size:15px;color:var(--orange)">' + fmtBytes(d.used) + '</b></div>' +
           '<div><span style="color:var(--muted);font-size:11px;display:block">AVAILABLE</span><b style="font-size:15px;color:var(--green)">' + fmtBytes(d.free) + '</b></div>' +
@@ -1832,7 +1832,7 @@
 
   // 7D. Multi-Protocol Connect Hub
   document.getElementById('btnSysConnect').addEventListener('click', function () {
-    openSuiteModal(IC_GLOBE + '<span>Multi-Protocol Connect Hub</span>', '<div style="text-align:center;padding:24px;color:var(--muted)">Loading active protocols...</div>');
+    openSuiteModal(IC_GLOBE + '<span>Connect</span>', '<div style="text-align:center;padding:24px;color:var(--muted)">Loading active protocols...</div>');
     fetch(apiUrl('protocols')).then(function (r) { return r.json(); }).then(function (info) {
       var webHost = location.hostname || 'localhost';
       var lanHost = info.lan_ip || webHost;
@@ -2002,7 +2002,7 @@
   }
 
   function openAuditAndSharesModal() {
-    openSuiteModal(IC_SHIELD + '<span>Security: Devices, Shares &amp; Audit</span>', '<div style="text-align:center;padding:24px;color:var(--muted)">Loading security records...</div>');
+    openSuiteModal(IC_SHIELD + '<span>Security</span>', '<div style="text-align:center;padding:24px;color:var(--muted)">Loading security records...</div>');
     Promise.all([
       fetch(apiUrl('shares')).then(function (r) { return r.json(); }),
       fetch(apiUrl('audit?limit=120')).then(function (r) { return r.json(); }),
@@ -2025,7 +2025,7 @@
               '<span class="badge-m badge-SHARE_CREATE">' + esc(timeStr) + '</span>' +
               '<span class="ios-row-title">' + esc(s.name) + '</span>' +
             '</div>' +
-            '<div class="ios-row-sub">' + esc(s.path) + ' \u2022 ' + (s.max_uses ? (s.uses || 0) + '/' + s.max_uses + ' downloads' : (s.uses || 0) + ' downloads') + (s.has_password ? ' \u2022 \uD83D\uDD12 password' : '') + '</div>' +
+            '<div class="ios-row-sub">' + esc(s.path) + ' \u2022 ' + (s.max_uses ? (s.uses || 0) + '/' + s.max_uses + ' downloads' : (s.uses || 0) + ' downloads') + (s.has_password ? ' \u2022 password' : '') + '</div>' +
           '</div>' +
           '<button class="ios-row-more share-opt-btn" data-name="' + esc(s.name) + '" data-tok="' + esc(s.token) + '" data-ext="' + esc(extUrl) + '" data-ing="' + esc(ingUrl) + '" type="button" title="Share Link Options">' + MORE_DOTS_SVG + '</button>' +
         '</div>';
@@ -2079,19 +2079,19 @@
         '<div class="ios-group-card">' + tokRows + '</div>' : '') +
         '<div class="ios-sec-head">' +
           '<span class="ios-sec-title">Signed-in Devices (' + sessions.length + ')</span>' +
-          '<span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' +
-            (sessions.length > 1 ? '<button id="btnSignOutOthers" class="ed-chip" style="color:var(--red);border-color:rgba(255,69,58,.3)" type="button">Sign out others</button>' : '') +
-            '<button id="btnRotateKey" class="ed-chip" style="color:var(--red);border-color:rgba(255,69,58,.3)" type="button">Sign Out All &amp; Rotate Key</button>' +
-          '</span>' +
         '</div>' +
-        '<div class="ios-group-card">' + sessRows + '</div>' +
+        '<div class="ios-group-card" style="margin-bottom:10px">' + sessRows + '</div>' +
+        '<div class="sec-actions">' +
+          (sessions.length > 1 ? '<button id="btnSignOutOthers" class="ed-chip danger" type="button">Sign out others</button>' : '') +
+          '<button id="btnRotateKey" class="ed-chip danger" type="button">Sign Out All &amp; Rotate Key</button>' +
+        '</div>' +
         '<div class="ios-sec-head">' +
           '<span class="ios-sec-title">Active Expiry Share Links (' + shares.length + ')</span>' +
         '</div>' +
         '<div class="ios-group-card">' + sharesRows + '</div>' +
         '<div class="ios-sec-head">' +
           '<span class="ios-sec-title">Recent Security Audit Log</span>' +
-          '<button id="btnClearAudit" class="ed-chip" style="color:var(--red);border-color:rgba(255,69,58,.3)" type="button">Clear Log</button>' +
+          '<button id="btnClearAudit" class="ed-chip danger" type="button">Clear Log</button>' +
         '</div>' +
         '<div class="ios-group-card" style="max-height:300px;overflow-y:auto;margin-bottom:0">' + logsRows + '</div>' +
         '<button id="btnChangePw" class="cp-btn-danger" type="button">Change Password</button>';

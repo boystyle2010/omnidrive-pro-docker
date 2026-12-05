@@ -361,3 +361,34 @@ html[data-radius="round"] .sheet-btn:not(.cancel) { border-radius: 9999px; }
 html[data-radius="round"] .sheet-btn svg { border-radius: 9999px; }
 html[data-radius="crisp"] .sheet-btn:not(.cancel) { border-radius: 6px; }
 html[data-radius="crisp"] .sheet-btn svg { border-radius: 7px; }
+
+/* ── Tools windows (Storage, Snapshot, Connect, Security, Change Password) ── */
+html .suite-box .act-btn { border-radius: var(--r-ctl); }
+html #snapBtnCreate, html .suite-box .act-btn.primary {
+  background: linear-gradient(135deg, rgba(var(--acc-a), .9) 0%, rgba(var(--acc-b), .9) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, .22) !important; color: #fff !important;
+  box-shadow: 0 6px 18px -6px rgba(var(--acc-a), .45), inset 0 1px 0 rgba(255, 255, 255, .32) !important;
+}
+html .snap-card.primary { background: linear-gradient(145deg, rgba(var(--acc-rgb), .2), rgba(15, 23, 42, .6)); border-color: rgba(var(--acc-rgb), .45); }
+html .snap-card:hover { border-color: rgba(var(--acc-rgb), .4); }
+html .snap-ic { color: var(--acc-l); border-color: rgba(var(--acc-rgb), .4); }
+html .suite-box .ed-chip { background: rgba(255, 255, 255, .06); border-color: var(--glass-border); color: var(--text-primary); height: 30px; padding: 0 12px; border-radius: 10px; font-weight: 600; }
+html .disk-sum { background: var(--glass-surface) !important; border-color: var(--glass-border) !important; }
+html #snapStatus { background: var(--input-bg) !important; border-color: var(--glass-border) !important; }
+
+html[data-radius="round"] .suite-box .act-btn, html[data-radius="round"] #snapBtnCreate,
+html[data-radius="round"] .ed-chip, html[data-radius="round"] .cp-btn-danger, html[data-radius="round"] .clip-btn,
+html[data-radius="round"] .bga-pill, html[data-radius="round"] .badge-m, html[data-radius="round"] .legend-item,
+html[data-radius="round"] #snapStatus, html[data-radius="round"] .ed-lang-badge { border-radius: 9999px !important; }
+html[data-radius="round"] .snap-card, html[data-radius="round"] .disk-sum { border-radius: 26px !important; }
+html[data-radius="round"] .ios-group-card { border-radius: 24px; }
+html[data-radius="round"] .snap-ic, html[data-radius="round"] .legend-dot, html[data-radius="round"] .ios-dlg-ic { border-radius: 50% !important; }
+html[data-radius="round"] .term-frame { border-radius: 22px; }
+html[data-radius="crisp"] .snap-card, html[data-radius="crisp"] .disk-sum, html[data-radius="crisp"] .ios-group-card,
+html[data-radius="crisp"] .legend-item, html[data-radius="crisp"] #snapStatus, html[data-radius="crisp"] .cp-btn-danger,
+html[data-radius="crisp"] .suite-box .act-btn, html[data-radius="crisp"] #snapBtnCreate { border-radius: 8px !important; }
+html[data-radius="crisp"] .snap-ic, html[data-radius="crisp"] .ed-chip, html[data-radius="crisp"] .badge-m { border-radius: 6px !important; }
+html .sec-actions { display: flex; gap: 8px; margin: 0 0 18px; }
+html .sec-actions .ed-chip { flex: 1; justify-content: center; height: 38px; }
+html .suite-box .ed-chip.danger { color: #fb7185; border-color: rgba(251, 113, 133, .32); background: rgba(251, 113, 133, .08); }
+html .snap-txt span { word-break: normal; overflow-wrap: anywhere; }
