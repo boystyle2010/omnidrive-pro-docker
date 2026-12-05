@@ -11,7 +11,7 @@ _Released: 2026-12-05_
 - **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
 
 ### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.12` (`sha256:9e2f1a395dd9edc63a3c1a7ce35d361b92595f212bd60d4e9c25384e01a0e925`)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.12` (`sha256:9164ed951bcc1770838b19900079f25ad8a6ec864ace6e839ede001fb5042bfe`)
 - **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
 
 ### 🚀 What's Changed
