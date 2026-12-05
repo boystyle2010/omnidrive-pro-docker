@@ -213,7 +213,7 @@
         '<i style="border-radius:' + r.px + 'px;width:72%;margin:0 auto;background:var(--acc-l)"></i>' + r.name + '</button>';
     }).join('') + '</div>';
     var isLight = de.getAttribute('data-theme') === 'light';
-    var LIGHT_BG = { aurora: 'radial-gradient(circle at 20% 30%,rgba(56,189,248,.35),transparent 60%),radial-gradient(circle at 85% 70%,rgba(129,140,248,.35),transparent 60%),#eef2f7', midnight: '#eef2f7', black: '#fff' };
+    var LIGHT_BG = { aurora: 'radial-gradient(circle at 20% 30%,rgba(56,189,248,.35),transparent 60%),radial-gradient(circle at 85% 70%,rgba(129,140,248,.35),transparent 60%),#e5eef9', midnight: '#e5eef9', black: '#fff' };
     var bgs = '<div class="odp-cards">' + OPTIONS.bg.map(function (b) {
       return '<button type="button" class="odp-card' + (b.id === ui.bg ? ' on' : '') + '" data-set="bg" data-v="' + b.id + '">' +
         '<i class="bg-prev bg-' + b.id + '" style="background:' + (isLight ? LIGHT_BG[b.id] : b.css) + '"></i>' + (isLight && b.id === 'black' ? 'White' : b.name) + '</button>';
