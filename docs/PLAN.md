@@ -21,22 +21,59 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 
 ## Việc tuần tới (theo thứ tự)
 1. **Tailwind v4 (rủi ro thấp)** — thêm stage `css` trong Dockerfile giống AppManager (`tailwind.input.css` → `tailwind.css`, không commit file build). Chuyển dần `odp-ui.css` + khối `<style>` lớn trong `header.html` / `footer.html` sang class tiện ích; giữ `@layer components` cho phần kính dùng chung.
-   **Làm luôn trong đợt này — độ mượt (chủ repo yêu cầu 2026-12-05; số đo 2026-12-05 trên server giả).** Chủ repo thử iPhone (v1.1.11): **cuộn đã mượt, chỉ chậm khi mở thư mục** → ưu tiên số 1 là mở thư mục không tải lại trang + thư viện tải khi cần; bớt blur / nền chỉ làm nếu đo thấy cần.
-   - [ ] **Mở thư mục không tải lại trang**: bấm thư mục / breadcrumb / Back → `fetch` trang fancyindex của thư mục đó, lấy `#list` + breadcrumb thay vào, `history.pushState` (nút Back trình duyệt / vuốt lùi iPhone dùng `popstate`), giữ vị trí cuộn từng thư mục, hiệu ứng chuyển cảnh (View Transitions API nếu có, không thì fade/slide CSS). Gắn lại handler của danh sách (chọn nhiều, ⋯, kéo thả) sau khi thay. Lỗi / hết phiên đăng nhập → tải lại cả trang như cũ. Hiện mỗi lần mở thư mục = tải lại ~316 KB giao diện (`footer.html` 187 KB) + 8 file thư viện.
-   - [ ] **Thư viện tải khi cần**: ace (+ ext-searchbox), xterm (+ css), jszip, marked + purify, js-yaml (~1,2 MB) hiện nạp ở MỌI trang (`header.html`, `async=false`) → chỉ nạp khi mở trình soạn code / terminal / nén-giải nén / xem Markdown (hàm `ODP.need('ace')` trả Promise). Smoke test phải vẫn qua (sửa `vendor_smoke_test.py` nếu nó kiểm tra file được nạp sẵn).
-   - [ ] **Tải sẵn / lưu đệm (chủ repo hỏi 2026-12-05 "không tải thư viện về sẵn được à?")** — được, làm cùng bước này:
-     - Hiện trạng (`entrypoint.sh`, khối `server`): `/.fancyindex/vendor/` đã lưu đệm 7 ngày (`max-age=604800`) → thư viện KHÔNG tải lại qua mạng, nhưng mỗi lần mở thư mục trình duyệt vẫn phải đọc + chạy lại ~1,2 MB JS (phần chậm trên iPhone). Còn `/.fancyindex/` (odp-ui.css 62 KB, odp-settings.js 36 KB, icon…) bị `Cache-Control: no-store` của cả server → **tải lại mỗi lần mở thư mục**.
-     - Sửa: `/.fancyindex/` trả `Cache-Control: public, max-age=31536000, immutable` + link có `?v=<mã build>` (băm file lúc build image, giống `BUILD_ID` của AppManager) để cập nhật vẫn lấy file mới; HTML danh sách giữ `no-store`.
-     - Service Worker (`sw.js`, chỉ chạy trên HTTPS / localhost; Home Assistant Ingress + Home OS proxy kiểm tra riêng): precache giao diện + thư viện theo mã build → mở lần đầu sau khi khởi động lại cũng nhanh; KHÔNG lưu đệm trang danh sách / API.
-     - Tải trước lúc rảnh: sau khi danh sách hiện, `requestIdleCallback` → `<link rel="prefetch">` cho ace / xterm / jszip / marked → mở trình soạn code / terminal tức thì mà không làm chậm lúc mở thư mục (kết hợp mục "Thư viện tải khi cần").
-     - Ghi nhớ: lưu đệm chỉ bỏ được phần tải qua mạng; phần đọc + chạy lại JS chỉ hết khi **mở thư mục không tải lại trang** (mục trên) → làm cả hai.
-   - [ ] **Bớt làm mờ**: hiện 7 lớp `backdrop-filter` 40px cùng lúc (topbar, top-group, search, crumb-back, crumbs, controls, khung danh sách). Chỉ giữ blur ở phần nổi / cố định (topbar, thanh chọn, sheet, popup, thanh lưu); khung danh sách + ô tìm + chip dùng nền kính bán trong suốt + viền sáng, không blur. Thanh trượt Glass Blur vẫn áp dụng cho phần có blur.
-   - [x] **Bỏ `background-attachment: fixed`** → nền là lớp cố định `body::before` giống `.ambient-bg` của AppManager (cùng màu / quầng sáng, v1.1.12).
-   - [ ] Đo trước / sau bằng Playwright (thời gian mở thư mục, số lớp blur, FPS khi cuộn qua `requestAnimationFrame`) và nhờ chủ repo thử cuộn / mở thư mục trên iPhone.
-2. **Tách `footer.html`** (rất dài) thành các file JS trong `fancyindex/js/` (danh sách / chọn nhiều / xem trước / trình soạn / tải lên / sheet) — nạp qua `ODP_BASE`. Smoke test (`.github/scripts/vendor_smoke_test.py`) phải vẫn qua.
+   **Làm luôn trong đợt này: toàn bộ mục "Tốc độ mở thư mục" bên dưới** (chủ repo yêu cầu 2026-12-05: nhanh nhất có thể nhưng phải luôn đúng). Đã xong: [x] nền là lớp cố định `body::before` giống `.ambient-bg` của AppManager, bỏ `background-attachment: fixed` (v1.1.12).
+2. **Tách `footer.html`** (rất dài) thành các file JS trong `fancyindex/js/` (danh sách / chọn nhiều / xem trước / trình soạn / tải lên / sheet) — nạp qua `ODP_BASE`. Smoke test (`.github/scripts/vendor_smoke_test.py`) phải vẫn qua. **Đây cũng là bước T2 của "Tốc độ mở thư mục" → làm cùng bước 1.**
 3. **Đồng bộ token giao diện** với Home OS: đọc thêm `--radius-*`, sáng / tối từ Home OS khi nhúng (hiện chỉ lấy màu chủ đạo); thêm chế độ sáng.
 4. **Đăng nhập một lần Home OS → OmniDrive** (vé ký HMAC như AppManager 0.29: mã liên kết, vé ≤ 120 s, nonce 1 lần) — làm cùng phía Home OS.
 5. **Go (rủi ro cao, làm sau cùng / thử nghiệm riêng nhánh)** — thay API Python + nginx bằng 1 binary Go: `net/http` + `golang.org/x/net/webdav` cho WebDAV (phần rủi ro chính: khoá, quyền, tương thích Windows / macOS Finder / rclone), giữ Samba / SFTP / FTP như cũ. Chỉ chuyển khi có bộ test WebDAV tự động (litmus) chạy trên CI.
+
+## Tốc độ mở thư mục (ưu tiên cao nhất — làm cùng bước 1 Tailwind v4)
+Chủ repo (iPhone, v1.1.11–1.1.12): **cuộn mượt, chỉ chậm khi mở thư mục**. Yêu cầu: dùng mọi cách giúp mở thư mục nhanh nhất có thể, **nhưng luôn hiển thị đúng** (không bao giờ thấy danh sách cũ sai, không mất thao tác, không lộ dữ liệu khi hết phiên).
+
+### Mục tiêu (đo bằng Playwright + chủ repo thử iPhone)
+- Thư mục vừa mở / Back / Forward: **< 50 ms** tới khi thấy danh sách (từ bộ nhớ, rồi tự kiểm tra lại).
+- Thư mục mới trong mạng nhà: **< 300 ms** (trước đây = tải lại cả trang). Chạm vào thư mục phải có phản hồi ngay (< 100 ms) dù mạng chậm.
+- Thư mục 5.000 mục: hiện phần đầu < 300 ms, cuộn vẫn mượt.
+
+### Hiện trạng đã đo (2026-12-05)
+- Mỗi lần mở thư mục = **tải lại cả trang**: HTML danh sách chứa luôn `header.html` + `footer.html` (~218 KB, không lưu đệm được vì nằm trong trang) + `odp-ui.css` / `odp-settings.js` (~98 KB, bị `no-store` của cả server nên **tải lại mỗi lần**) + đọc và chạy lại ~1,2 MB thư viện (đã lưu đệm 7 ngày nhưng vẫn phải chạy lại).
+- HTML danh sách **không nén** (gzip chỉ bật cho `/.fancyindex/vendor/`).
+- Mọi request vào `location /` (kể cả mỗi lần mở thư mục) đều qua `auth_request` → Python `/__wpro_api/auth_check`, không lưu đệm.
+- `Cache-Control: no-store` trên HTML làm Safari **không dùng bfcache** → nút Back cũng tải lại cả trang.
+- Sau khi trang hiện còn gọi `git_status?path=` (huy hiệu nhánh / chấm vàng) — phải chắc là không chặn việc hiện danh sách.
+
+### Các bước (theo thứ tự lợi ích / rủi ro — mỗi bước đo trước / sau, push riêng)
+- [ ] **T1. Nén + lưu đệm đúng cách (máy chủ, rủi ro thấp)**
+  - `gzip on` cho `text/html` + `application/json` ở `location /` (chỉ trang danh sách / JSON; tải file vẫn như cũ, `Range` không bị ảnh hưởng). Cân nhắc `brotli` nếu Alpine có `nginx-mod-http-brotli`.
+  - `/.fancyindex/` (trừ `login.html`) → `Cache-Control: public, max-age=31536000, immutable` + link `?v=<mã build>` (băm file lúc build image, giống `BUILD_ID` của AppManager); cập nhật image = mã mới = trình duyệt lấy file mới.
+  - HTML danh sách: đổi `no-store` → `no-cache, private` (vẫn luôn hỏi lại máy chủ, nhưng Safari được dùng bfcache cho Back / Forward). Kiểm tra: đăng xuất rồi bấm Back KHÔNG được hiện danh sách cũ (nếu Safari vẫn hiện từ bfcache → bắt `pageshow` với `event.persisted` và kiểm tra phiên, sai thì chuyển trang đăng nhập).
+  - `open_file_cache max=2000 inactive=20s; open_file_cache_valid 2s;` (chỉ lưu thông tin file, 2 s là đủ đúng cho danh sách; tắt nếu thấy sai lệch với thay đổi qua SMB / SFTP).
+- [ ] **T2. Tách giao diện ra khỏi HTML danh sách** (= bước 2 "Tách `footer.html`"): `header.html` / `footer.html` chỉ còn khung + `<script src=".../js/*.js?v=">` + `<link rel=stylesheet>`; CSS / JS lưu đệm vĩnh viễn → HTML mỗi thư mục chỉ còn vài KB + các dòng. Dùng **một** trình nghe sự kiện cho cả danh sách (event delegation trên `#list`), không gắn từng dòng → thay danh sách không cần gắn lại.
+- [ ] **T3. Thư viện tải khi cần + tải trước lúc rảnh**: ace, xterm, jszip, marked + purify, js-yaml chỉ nạp khi dùng (`ODP.need('ace')` → Promise, nạp 1 lần); sau khi danh sách hiện, `requestIdleCallback` → `<link rel="prefetch">` để lúc mở trình soạn / terminal đã có sẵn. Sửa `vendor_smoke_test.py` cho đúng cách nạp mới (vẫn kiểm tra đủ file + không lỗi JS khi mở từng công cụ).
+- [ ] **T4. Mở thư mục không tải lại trang (lợi ích lớn nhất)**
+  - Bấm thư mục / chip đường dẫn / nút ‹ → `fetch` → thay `#list`, đường dẫn, thống kê, tiêu đề → `history.pushState`; `popstate` cho Back / vuốt lùi iPhone; nhớ vị trí cuộn từng thư mục.
+  - `AbortController`: bấm thư mục khác khi đang tải → huỷ request cũ (không bao giờ hiện nhầm thư mục bấm trước).
+  - Ban đầu lấy HTML fancyindex hiện có và `DOMParser` lấy phần bảng (không đổi máy chủ); T5 đổi sang JSON.
+  - Tự rơi về tải lại cả trang khi: trả 401 / chuyển trang đăng nhập, mã build khác (`<meta name="odp-build">`), lỗi mạng, trang không có `#list`, đường dẫn không phải thư mục.
+  - Mọi thứ phụ thuộc thư mục phải cập nhật theo: chọn nhiều (thoát chế độ chọn), clipboard dán (giữ), lọc tìm kiếm (xoá), sắp xếp / ẩn file (giữ theo cài đặt), kéo thả tải lên (đích = thư mục mới), huy hiệu git, menu ⋯, `ODP_BASE` / Ingress / Home OS proxy, nút ‹ Home OS.
+- [ ] **T5. Danh sách dạng JSON (nhẹ + nhanh nhất)**: thêm `location ^~ /__wpro_list/` dùng `autoindex on; autoindex_format json;` của chính nginx (cùng `auth_request`, cùng gốc, cùng quy tắc ẩn file chấm / khoá thư mục gốc như `location /`), giao diện tự vẽ dòng. Kiểm tra kỹ bằng test: tên có dấu / khoảng trắng / `#` `?` `%` / emoji, symlink, file không đọc được, thư mục rỗng, > 10.000 mục; kết quả phải khớp từng dòng với trang fancyindex.
+- [ ] **T6. Tải trước theo ý định + bộ nhớ đệm có kiểm tra lại**
+  - Chạm / rê vào thư mục (`pointerdown`, sớm hơn `click` ~100–300 ms) → bắt đầu tải ngay.
+  - Bộ nhớ trong tab (LRU ~30 thư mục): mở lại / Back → **hiện ngay bản đã có, đồng thời tải lại**; khác thì cập nhật đúng dòng thay đổi (giữ vị trí cuộn / mục đang chọn), có chấm nhỏ "đang cập nhật". Bản quá 60 s thì hiện kèm trạng thái tải, không coi là mới.
+  - Sau mọi thao tác ghi (tải lên, tạo, đổi tên, xoá, di chuyển, sao chép, giải nén, đổi quyền, snapshot) → **xoá bộ nhớ của thư mục nguồn + đích + thư mục cha** rồi tải lại; thao tác từ máy khác (SMB / SFTP / WebDAV) được bắt khi kiểm tra lại.
+  - Không tải trước khi `navigator.connection.saveData`; tối đa 2 request song song; không bao giờ tải trước link tải file / thao tác có tác dụng phụ (chỉ GET danh sách).
+- [ ] **T7. Thư mục lớn**: vẽ ~150 dòng đầu ngay, phần còn lại theo từng khối lúc rảnh; `content-visibility: auto` + `contain-intrinsic-size` cho dòng; sắp xếp / lọc trên dữ liệu (không đọc lại DOM); icon / ảnh thu nhỏ `loading="lazy"` + `decoding="async"`.
+- [ ] **T8. Máy chủ: kiểm tra đăng nhập nhanh hơn**
+  - Đo thời gian `auth_check` (Python) trên máy thật. Nếu đáng kể: lưu đệm kết quả `auth_request` trong nginx theo cookie phiên (`proxy_cache` khoá = cookie, **≤ 5 s**, chỉ lưu 200) — đăng xuất / thu hồi thiết bị có hiệu lực tối đa sau 5 s (ghi rõ trong Bảo mật); hoặc làm `auth_check` chỉ tra bộ nhớ (không đọc file / băm mật khẩu mỗi lần).
+  - API Python chạy đa luồng (`ThreadingHTTPServer`) để `git_status` / `disk` chậm không chặn `auth_check`.
+  - `git_status` chạy sau khi danh sách đã hiện, có thời hạn, lỗi thì bỏ qua (không ảnh hưởng danh sách).
+- [ ] **T9. Cảm giác nhanh**: dòng được chạm sáng lên ngay; quá 150 ms mới hiện thanh tiến trình mảnh trên cùng (không nháy); chuyển cảnh nhẹ (View Transitions API nếu có, không thì trượt / mờ CSS ≤ 180 ms); khung danh sách giữ chiều cao lúc chờ để trang không nhảy.
+- [ ] **T10. Service Worker (sau T1–T4, chỉ khi HTTPS / localhost)**: precache giao diện + thư viện theo mã build (mở app lần đầu sau khi tắt mở vẫn nhanh); **không** lưu đệm danh sách / API / file người dùng; mã build mới → tự xoá bản cũ. Kiểm tra riêng với Home Assistant Ingress + Home OS proxy (Home OS tắt Service Worker trong proxy — chỉ áp dụng khi mở trực tiếp).
+
+### Luôn đúng — bộ test bắt buộc trước mỗi lần push phần này
+- Playwright trên server giả (đổi `scratchpad/odp/mock.py` thành `.github/scripts/nav_test.py` chạy trong CI): mở thư mục → đúng đường dẫn / số mục / thống kê; bấm 2 thư mục liên tiếp nhanh → chỉ hiện thư mục sau; Back / Forward / vuốt lùi; tải lên / xoá / đổi tên rồi quay lại thư mục cha → thấy thay đổi; đổi file từ "máy khác" (sửa thư mục trên đĩa) → lần kiểm tra lại hiện đúng; phiên hết hạn (401) → về trang đăng nhập, không hiện dữ liệu cũ; mã build đổi → tải lại cả trang; Ingress / Home OS (`ODP_BASE`) đúng link; tên file đặc biệt (dấu, khoảng trắng, `#?%&`, emoji).
+- Đo và ghi vào PR / commit: thời gian từ chạm → thấy danh sách (lần đầu / lần sau / Back), số byte tải, số request — trước và sau mỗi bước.
+- Image thật (nginx + fancyindex) sau khi CI build: chủ repo thử iPhone (PWA + Safari), Home OS, Home Assistant.
 
 ## Ghi chú kỹ thuật
 - CSS giao diện mới: `fancyindex/odp-ui.css` (nạp sau `<style>` của header, selector có tiền tố `html`).
