@@ -31,7 +31,7 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
      - Tải trước lúc rảnh: sau khi danh sách hiện, `requestIdleCallback` → `<link rel="prefetch">` cho ace / xterm / jszip / marked → mở trình soạn code / terminal tức thì mà không làm chậm lúc mở thư mục (kết hợp mục "Thư viện tải khi cần").
      - Ghi nhớ: lưu đệm chỉ bỏ được phần tải qua mạng; phần đọc + chạy lại JS chỉ hết khi **mở thư mục không tải lại trang** (mục trên) → làm cả hai.
    - [ ] **Bớt làm mờ**: hiện 7 lớp `backdrop-filter` 40px cùng lúc (topbar, top-group, search, crumb-back, crumbs, controls, khung danh sách). Chỉ giữ blur ở phần nổi / cố định (topbar, thanh chọn, sheet, popup, thanh lưu); khung danh sách + ô tìm + chip dùng nền kính bán trong suốt + viền sáng, không blur. Thanh trượt Glass Blur vẫn áp dụng cho phần có blur.
-   - [x] **Bỏ `background-attachment: fixed`** → nền là lớp cố định `body::before` giống `.ambient-bg` của AppManager (cùng màu / quầng sáng, v1.1.13).
+   - [x] **Bỏ `background-attachment: fixed`** → nền là lớp cố định `body::before` giống `.ambient-bg` của AppManager (cùng màu / quầng sáng, v1.1.12).
    - [ ] Đo trước / sau bằng Playwright (thời gian mở thư mục, số lớp blur, FPS khi cuộn qua `requestAnimationFrame`) và nhờ chủ repo thử cuộn / mở thư mục trên iPhone.
 2. **Tách `footer.html`** (rất dài) thành các file JS trong `fancyindex/js/` (danh sách / chọn nhiều / xem trước / trình soạn / tải lên / sheet) — nạp qua `ODP_BASE`. Smoke test (`.github/scripts/vendor_smoke_test.py`) phải vẫn qua.
 3. **Đồng bộ token giao diện** với Home OS: đọc thêm `--radius-*`, sáng / tối từ Home OS khi nhúng (hiện chỉ lấy màu chủ đạo); thêm chế độ sáng.
