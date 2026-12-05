@@ -732,4 +732,4 @@ html[data-theme="light"] .odp-set .odp-group, html[data-theme="light"] .odp-set 
 /* Inside Home OS (embedded frame): no scrollbars — iOS draws the framed page's scrollbar fixed at the right edge.
    Home OS hides its own scrollbars too (no-scrollbar). Opened on its own, scrollbars stay as before. */
 html.in-homeos, html.in-homeos * { scrollbar-width: none; }
-html.in-homeos ::-webkit-scrollbar { display: none; width: 0; height: 0; }
+html.in-homeos::-webkit-scrollbar, html.in-homeos ::-webkit-scrollbar { display: none; width: 0; height: 0; }
