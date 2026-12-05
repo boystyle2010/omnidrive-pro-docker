@@ -314,22 +314,28 @@
     var visible = dirty || savedFlash;
     el.classList.toggle('has-save', !!visible);
     if (!visible) { saveBox.innerHTML = ''; return; }
-    var list = '';
-    if (dirty && showChanges) {
-      list = '<ul class="odp-save-list">' + keys.map(function (k) {
-        var dot = function (v) { var a = OPTIONS.accent.filter(function (x) { return x.id === v; })[0]; return a ? '<i class="odp-save-dot" style="background:' + a.c + '"></i>' : ''; };
-        return '<li><span class="odp-save-k">' + LABELS[k] + '</span><span class="odp-save-v">' +
-          (k === 'accent' ? dot(saved[k]) : '') + '<s>' + esc(describe(k, saved[k])) + '</s>' + IC.chev +
-          (k === 'accent' ? dot(ui[k]) : '') + '<b>' + esc(describe(k, ui[k])) + '</b></span></li>';
-      }).join('') + '</ul>';
+    var CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    var UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
+    if (!dirty) {
+      saveBox.innerHTML = '<div class="odp-save-card saved"><span class="odp-save-okic">' + CHECK + '</span>Changes saved</div>';
+      return;
     }
-    var label = !dirty
-      ? '<span class="odp-save-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</span>'
-      : '<b>' + (keys.length === 1 ? '1 unsaved change' : keys.length + ' unsaved changes') + '</b><small>' + (showChanges ? 'Hide changes' : 'View changes') + '</small>';
-    saveBox.innerHTML = '<div class="odp-save-card">' + list + '<div class="odp-save-row">' +
-      '<button type="button" class="odp-save-txt" data-act="save-toggle" aria-expanded="' + showChanges + '">' + label + '</button>' +
-      (dirty ? '<button type="button" class="odp-save-btn" data-act="save-discard">' + IC.reset + 'Discard</button>' +
-               '<button type="button" class="odp-save-btn primary" data-act="save-save">Save</button>' : '') +
+    var dot = function (v) { var a = OPTIONS.accent.filter(function (x) { return x.id === v; })[0]; return a ? '<i class="odp-save-dot" style="background:' + a.c + '"></i>' : ''; };
+    var list = '';
+    if (showChanges) {
+      list = '<div class="odp-save-head">Changes</div><ul class="odp-save-list">' + keys.map(function (k) {
+        return '<li><span class="odp-save-k">' + LABELS[k] + '</span><span class="odp-save-v">' +
+          '<span class="odp-save-old">' + (k === 'accent' ? dot(saved[k]) : '') + '<s>' + esc(describe(k, saved[k])) + '</s></span>' + IC.chev +
+          '<span class="odp-save-new">' + (k === 'accent' ? dot(ui[k]) : '') + '<b>' + esc(describe(k, ui[k])) + '</b></span></span>' +
+          '<button type="button" class="odp-save-one" data-act="save-revert" data-k="' + k + '" aria-label="Undo this change: ' + LABELS[k] + '" title="Undo this change">' + IC.reset + '</button></li>';
+      }).join('') + '</ul><div class="odp-save-sep"></div>';
+    }
+    saveBox.innerHTML = '<div class="odp-save-card' + (showChanges ? ' open' : '') + '">' + list + '<div class="odp-save-row">' +
+      '<button type="button" class="odp-save-txt" data-act="save-toggle" aria-expanded="' + showChanges + '">' +
+        '<span class="odp-save-n">' + keys.length + '</span><span class="odp-save-t"><b>' + (keys.length === 1 ? '1 unsaved change' : keys.length + ' unsaved changes') + '</b>' +
+        '<small>' + (showChanges ? 'Hide details' : 'Tap to see details') + '<i class="odp-save-up' + (showChanges ? ' open' : '') + '">' + UP + '</i></small></span></button>' +
+      '<button type="button" class="odp-save-undo" data-act="save-discard" aria-label="Undo" title="Undo">' + IC.reset + '</button>' +
+      '<button type="button" class="odp-save-btn" data-act="save-save">' + CHECK + 'Save</button>' +
       '</div></div>';
   }
   function doSave() {
@@ -380,6 +386,7 @@
     else if (act === 'save-toggle') { if (changedKeys().length) { showChanges = !showChanges; renderSave(); } }
     else if (act === 'save-save') doSave();
     else if (act === 'save-discard') doDiscard();
+    else if (act === 'save-revert') { var rk = b.getAttribute('data-k'); if (rk) { ui[rk] = saved[rk]; applyUi(); render(); } }
     else if (act === 'ask-save') { if (doSave()) reallyClose(); else hideAsk(); }
     else if (act === 'ask-discard') { doDiscard(); reallyClose(); }
     else if (act === 'ask-keep') hideAsk();

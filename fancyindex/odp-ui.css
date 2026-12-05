@@ -628,39 +628,67 @@ html[data-theme="light"] .odp-slider input[type=range]::-moz-range-track { backg
 .odp-glass-prev i { position: absolute; inset: 9px 16%; border-radius: 12px; background: var(--glass-bg); background-image: var(--glass-sheen);
   box-shadow: var(--glass-edge); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
 
-/* Settings: unsaved changes bar (Home OS style) — "N unsaved changes / View changes" · Discard · Save */
+/* Settings: unsaved changes capsule — same design as Home OS (SaveBar.jsx): count badge, "Tap to see details",
+   round Undo, accent Save with a check; the change list opens above (old struck -> new, undo per row). */
 .odp-set.has-save .odp-set-scroll { padding-bottom: calc(110px + var(--sab)); }
 .odp-save { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; padding: 0 12px calc(12px + var(--sab)); pointer-events: none; }
 .odp-save:empty { display: none; }
 .odp-save-card {
-  pointer-events: auto; max-width: 576px; margin: 0 auto; border-radius: 28px; overflow: hidden;
-  background: rgba(26, 31, 49, .92); border: 1px solid rgba(255, 255, 255, .1);
-  box-shadow: 0 24px 50px -12px rgba(0, 0, 0, .7), var(--glass-edge);
+  pointer-events: auto; max-width: 576px; margin: 0 auto; border-radius: 9999px; overflow: hidden; color: var(--text-primary);
+  background-color: rgba(17, 22, 38, .8); background-image: var(--glass-sheen); border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 22px 44px -18px rgba(0, 0, 0, .75), 0 0 0 1px rgba(var(--acc-rgb), .12), 0 10px 34px -16px rgba(var(--acc-rgb), .55), var(--glass-edge);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-  animation: odpSaveUp .22s cubic-bezier(.2, .9, .3, 1);
+  animation: odpSaveUp .34s cubic-bezier(.2, .9, .25, 1.15); transition: border-radius .25s ease;
 }
-@keyframes odpSaveUp { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
-.odp-save-row { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; }
-.odp-save-txt { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 2px 0; color: var(--text-primary); font: inherit; cursor: pointer; }
-.odp-save-txt b { display: block; font-size: 14.5px; font-weight: 700; }
-.odp-save-txt small { display: block; font-size: 12.5px; color: var(--text-secondary); }
-.odp-save-ok { display: flex; align-items: center; gap: 6px; font-size: 14.5px; font-weight: 600; color: #3ddc97; padding: 9px 0; }
-.odp-save-ok svg { width: 17px; height: 17px; }
+.odp-save-card.open { border-radius: 28px; }
+.odp-save-card.saved { max-width: 240px; height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14.5px; font-weight: 600; color: #3ddc97; }
+.odp-save-okic { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: rgba(61, 220, 151, .2); }
+.odp-save-okic svg { width: 15px; height: 15px; }
+@keyframes odpSaveUp { from { transform: translateY(22px) scale(.96); opacity: 0; } to { transform: none; opacity: 1; } }
+.odp-save-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 8px; }
+.odp-save-txt { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; border: 0; background: none; padding: 4px 8px 4px 4px; border-radius: 9999px; color: inherit; font: inherit; cursor: pointer; }
+.odp-save-n { width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--acc-l); background: rgba(var(--acc-rgb), .18); box-shadow: inset 0 0 0 1px rgba(var(--acc-rgb), .4); }
+.odp-save-t { min-width: 0; }
+.odp-save-t b { display: block; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.odp-save-t small { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text-secondary); }
+.odp-save-up { display: inline-grid; transition: transform .2s; }
+.odp-save-up svg { width: 13px; height: 13px; }
+.odp-save-up.open { transform: rotate(180deg); }
+.odp-save-undo { width: 44px; height: 44px; border: 0; border-radius: 50%; flex: none; display: grid; place-items: center; color: var(--text-primary); background: rgba(255, 255, 255, .08); cursor: pointer; }
+.odp-save-undo svg { width: 18px; height: 18px; }
+.odp-save-undo:active { background: rgba(255, 255, 255, .15); }
 .odp-save-btn {
-  height: 40px; padding: 0 14px; border: 0; border-radius: 9999px; display: inline-flex; align-items: center; gap: 6px; flex: none;
-  font: inherit; font-size: 14px; font-weight: 600; color: var(--text-primary); background: rgba(255, 255, 255, .1); cursor: pointer;
+  height: 44px; padding: 0 20px 0 16px; border: 0; border-radius: 9999px; flex: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  font: inherit; font-size: 14.5px; font-weight: 600; color: #fff;
+  background: linear-gradient(135deg, var(--acc), rgba(var(--acc-rgb), .78)); box-shadow: 0 8px 20px -8px rgba(var(--acc-rgb), .8), inset 0 1px 0 rgba(255, 255, 255, .35);
 }
-.odp-save-btn svg { width: 15px; height: 15px; }
-.odp-save-btn.primary { padding: 0 20px; color: #fff; background: linear-gradient(135deg, rgba(var(--acc-a), .95), rgba(var(--acc-b), .95)); box-shadow: 0 6px 16px -6px rgba(var(--acc-a), .5), inset 0 1px 0 rgba(255, 255, 255, .3); }
-.odp-save-btn:active { transform: scale(.96); }
-.odp-save-list { list-style: none; margin: 0; padding: 12px 16px 6px; max-height: 192px; overflow-y: auto; border-bottom: 1px solid rgba(255, 255, 255, .08); font-size: 13.5px; }
-.odp-save-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; }
-.odp-save-k { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.odp-save-v { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 65%; font-weight: 600; color: var(--text-primary); }
-.odp-save-v s { color: var(--text-secondary); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.odp-save-v b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.odp-save-v svg { width: 14px; height: 14px; flex: none; color: var(--text-secondary); }
-.odp-save-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; display: inline-block; }
+.odp-save-btn svg { width: 16px; height: 16px; }
+.odp-save-btn:active, .odp-save-undo:active { transform: scale(.96); }
+.odp-save-head { padding: 12px 18px 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-secondary); }
+.odp-save-list { list-style: none; margin: 0; padding: 0 12px 8px; max-height: 224px; overflow-y: auto; display: grid; gap: 6px; }
+.odp-save-list li { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 16px; background: rgba(255, 255, 255, .045); }
+.odp-save-k { flex: 1; min-width: 0; font-size: 13.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.odp-save-v { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 62%; font-size: 13px; }
+.odp-save-v > svg { width: 13px; height: 13px; flex: none; color: var(--text-secondary); }
+.odp-save-old, .odp-save-new { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 8px; border-radius: 9999px; }
+.odp-save-old { background: rgba(255, 255, 255, .07); color: var(--text-secondary); }
+.odp-save-new { background: rgba(var(--acc-rgb), .16); color: #fff; }
+.odp-save-old s, .odp-save-new b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.odp-save-new b { font-weight: 600; }
+.odp-save-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; }
+.odp-save-one { width: 28px; height: 28px; border: 0; border-radius: 50%; flex: none; display: grid; place-items: center; color: var(--text-primary); background: rgba(255, 255, 255, .08); cursor: pointer; }
+.odp-save-one svg { width: 13px; height: 13px; }
+.odp-save-sep { height: 1px; margin: 0 16px; background: rgba(255, 255, 255, .08); }
+html[data-theme="light"] .odp-save-card { background-color: rgba(255, 255, 255, .86); border-color: rgba(255, 255, 255, .7); box-shadow: 0 22px 44px -18px rgba(15, 23, 42, .35), 0 0 0 1px rgba(var(--acc-rgb), .12), 0 10px 34px -16px rgba(var(--acc-rgb), .45), var(--glass-edge); }
+html[data-theme="light"] .odp-save-card.saved { color: #059669; }
+html[data-theme="light"] .odp-save-undo, html[data-theme="light"] .odp-save-one { background: rgba(15, 23, 42, .06); }
+html[data-theme="light"] .odp-save-list li { background: rgba(15, 23, 42, .035); }
+html[data-theme="light"] .odp-save-old { background: rgba(15, 23, 42, .06); }
+html[data-theme="light"] .odp-save-new { color: var(--text-primary); }
+html[data-theme="light"] .odp-save-sep { background: rgba(15, 23, 42, .08); }
+html[data-radius="crisp"] .odp-save-card, html[data-radius="crisp"] .odp-save-card.open { border-radius: 14px; }
+html[data-radius="crisp"] .odp-save-btn, html[data-radius="crisp"] .odp-save-undo, html[data-radius="crisp"] .odp-save-n { border-radius: 10px; }
 /* "Save your changes?" when closing Settings with unsaved changes */
 .odp-ask { position: absolute; inset: 0; z-index: 8; display: none; align-items: flex-end; justify-content: center; padding: 12px 12px calc(8px + var(--sab)); background: rgba(0, 0, 0, .5); }
 .odp-ask.show { display: flex; }
@@ -672,11 +700,9 @@ html[data-theme="light"] .odp-slider input[type=range]::-moz-range-track { backg
 .odp-ask-btn { display: block; width: 100%; height: 44px; border: 0; border-radius: 9999px; margin-top: 8px; font: inherit; font-size: 15px; font-weight: 600; color: var(--text-primary); background: rgba(255, 255, 255, .1); cursor: pointer; }
 .odp-ask-btn.primary { color: #fff; background: linear-gradient(135deg, rgba(var(--acc-a), .95), rgba(var(--acc-b), .95)); }
 .odp-ask-btn.danger { background: transparent; color: #fb7185; }
-html[data-radius="crisp"] .odp-save-card, html[data-radius="crisp"] .odp-ask-card { border-radius: 12px; }
-html[data-radius="crisp"] .odp-save-btn, html[data-radius="crisp"] .odp-ask-btn { border-radius: 8px; }
+html[data-radius="crisp"] .odp-ask-card { border-radius: 12px; }
+html[data-radius="crisp"] .odp-ask-btn { border-radius: 8px; }
 html[data-theme="light"] .odp-ask-card { background: #fff; }
-html[data-theme="light"] .odp-save-card, html[data-theme="light"] .odp-ask-card { background-color: rgba(255, 255, 255, .96); border-color: rgba(15, 23, 42, .1); box-shadow: 0 24px 50px -16px rgba(15, 23, 42, .3), var(--glass-edge); }
-html[data-theme="light"] .odp-save-btn:not(.primary), html[data-theme="light"] .odp-ask-btn:not(.primary):not(.danger) { background: rgba(15, 23, 42, .06); }
-html[data-theme="light"] .odp-save-list { border-color: rgba(15, 23, 42, .08); }
-html[data-theme="light"] .odp-save-ok { color: #059669; }
+html[data-theme="light"] .odp-ask-card { background-color: #fff; border-color: rgba(15, 23, 42, .1); box-shadow: 0 24px 50px -16px rgba(15, 23, 42, .3), var(--glass-edge); }
+html[data-theme="light"] .odp-ask-btn:not(.primary):not(.danger) { background: rgba(15, 23, 42, .06); }
 html[data-theme="light"] .odp-ask-btn.danger { color: #e11d48; }
