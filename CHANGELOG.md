@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.5
+_Released: 2026-12-05_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.4` ➡️ **`v1.1.5`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r3`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.5` (`sha256:86df7fd17f616d88fc28dce56cfdb626d0d0aa9193a4f7528875deb8f4aca0db`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** UI: round corners in every tools window, accent buttons, cleaner pencil icon, Security / Connect titles
+
+---
+
 ## 1.1.4
 _Released: 2026-12-05_
 
@@ -73,22 +92,3 @@ _Released: 2026-12-04_
 
 ### 🚀 What's Changed
 - **Update:** Home OS embed mode: round back button in the header
-
----
-
-## 1.0.43
-_Released: 2026-12-03_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.0.42` ➡️ **`v1.0.43`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.24`
-- **Nginx Engine:** `1.30.8-r1`
-- **Protocol Stack:** `Samba 4.23.8-r0` • `OpenSSH 10.3_p1-r2` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r2`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.0.43` (`sha256:121855c2e0bff5251daa711b4dbbe88adc127ef6f53322ace04f708d1bd771a3`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** Home OS integration: read-only API tokens for the Storage widget / Files app, Home OS proxy prefix hidden from titles and breadcrumbs
