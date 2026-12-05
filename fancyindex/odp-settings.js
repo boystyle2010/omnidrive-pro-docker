@@ -2,7 +2,7 @@
    Loaded by footer.html after the page is ready; talks to the page through window.ODP (footer.html, section 11).
    Pages: home (Tools, Security, Display, About, Sign Out), appearance, about.
    Tools reuse the existing buttons of the (hidden) tools bar, so every tool keeps its own code in footer.html.
-   Appearance is per device: localStorage "odp_ui" = {theme, accent, text, radius, bg, density, tools}; header.html
+   Appearance is per device: localStorage "odp_ui" = {theme, accent, text, radius, bg, density, tools, blur, opacity}; header.html
    applies it before the first paint (html[data-theme|data-accent|data-text|data-radius|data-bg|data-density|data-tools];
    window.ODP_THEME resolves dark / light / auto and follows Home OS when embedded).
    About checks for a newer release on GitHub (cached 6 h in localStorage "odp_update"). */
@@ -31,7 +31,7 @@
     ],
     density: [{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]
   };
-  var DEFAULTS = { theme: 'dark', accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false };
+  var DEFAULTS = { theme: 'dark', accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false, blur: 40, opacity: 10 };
   function loadUi() {
     var u = {};
     try { u = JSON.parse(localStorage.getItem('odp_ui') || '{}') || {}; } catch (e) {}
@@ -39,7 +39,10 @@
     Object.keys(DEFAULTS).forEach(function (k) { out[k] = u[k] === undefined ? DEFAULTS[k] : u[k]; });
     return out;
   }
-  var ui = loadUi();
+  // Appearance is edited as a draft (like Home OS / AppManager Pro): changes show at once, but are only kept on
+  // Save. "saved" = what is stored; "ui" = the draft on screen.
+  var saved = loadUi(), ui = loadUi();
+  function copyUi(o) { var c = {}; Object.keys(DEFAULTS).forEach(function (k) { c[k] = o[k]; }); return c; }
   var followsHomeOS = de.getAttribute('data-accent-src') === 'homeos';
   function applyUi() {
     if (!followsHomeOS) de.setAttribute('data-accent', ui.accent || 'sky');
@@ -48,14 +51,31 @@
     });
     if (ui.tools) de.setAttribute('data-tools', 'on'); else de.removeAttribute('data-tools');
     if (window.ODP_SET_THEME) window.ODP_SET_THEME(ui.theme || 'dark');
+    if (window.ODP_GLASS) window.ODP_GLASS(ui.blur, ui.opacity);
   }
   function themeFollowsHomeOS() { return de.getAttribute('data-theme-src') === 'homeos'; }
-  function setUi(k, v) {
-    ui[k] = v;
+  function setUi(k, v) { ui[k] = v; applyUi(); render(); }
+  function saveUi() {
     var save = {};
     Object.keys(ui).forEach(function (key) { if (ui[key] !== DEFAULTS[key]) save[key] = ui[key]; });
-    try { localStorage.setItem('odp_ui', JSON.stringify(save)); } catch (e) {}
-    applyUi(); render();
+    try { localStorage.setItem('odp_ui', JSON.stringify(save)); } catch (e) { return false; }
+    saved = copyUi(ui);
+    return true;
+  }
+  function changedKeys() { return Object.keys(DEFAULTS).filter(function (k) { return String(ui[k]) !== String(saved[k]); }); }
+  var LABELS = { theme: 'Mode', accent: 'Accent color', text: 'Text size', radius: 'Corners', bg: 'Background', density: 'Row spacing',
+    tools: 'Tools on the file screen', blur: 'Glass Blur', opacity: 'Surface Opacity' };
+  function describe(k, v) {
+    if (k === 'tools') return v ? 'On' : 'Off';
+    if (k === 'blur') return v + 'px';
+    if (k === 'opacity') return v + '%';
+    if (k === 'bg' && v === 'black' && de.getAttribute('data-theme') === 'light') return 'White';
+    return optName(k, v);
+  }
+  function slider(key, label, min, max, unit, val) {
+    var p = ((val - min) / (max - min)) * 100;
+    return '<label class="odp-slider"><div class="odp-slider-top"><b>' + label + '</b><span data-slider-val="' + key + '">' + val + unit + '</span></div>' +
+      '<input type="range" data-slider="' + key + '" data-unit="' + unit + '" min="' + min + '" max="' + max + '" step="1" value="' + val + '" style="--p:' + p + '%" aria-label="' + label + '"></label>';
   }
   function optName(k, id) { var o = OPTIONS[k].filter(function (x) { return x.id === id; })[0]; return o ? o.name : id; }
 
@@ -83,6 +103,7 @@
     reset: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'),
     heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-10-9.3C.4 8.5 2.2 4.5 6 4.5c2.1 0 3.4 1.2 4 2.2.6-1 1.9-2.2 4-2.2 3.8 0 5.6 4 4 7.2C19.5 16.4 12 21 12 21z"/></svg>',
     close: svg('<path d="M18 6L6 18M6 6l12 12"/>', ' stroke-width="2.4"'),
+    chev: svg('<path d="M9 6l6 6-6 6"/>'),
     back: svg('<path d="M15 5l-7 7 7 7"/>', ' stroke-width="2.4"')
   };
   var CHEV = '<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg>';
@@ -209,6 +230,11 @@
       '<div class="odp-block"><b>Text size</b><small>Makes the whole page bigger or smaller.</small>' + seg('text', OPTIONS.text, ui.text) + '</div>' +
       '<div class="odp-block"><b>Corners</b><small>Soft is the original design.</small>' + radius + '</div>' +
       '<div class="odp-block"><b>Background</b><small>' + (isLight ? 'Glow adds soft color behind the page.' : 'Black saves battery on OLED screens.') + '</small>' + bgs + '</div></div>';
+    var glassFollows = de.getAttribute('data-glass-src') === 'homeos';
+    h += '<div class="odp-label">Glass material</div><div class="odp-group"><div class="odp-block">' +
+      '<div class="odp-glass-prev" aria-hidden="true"><i></i></div>' +
+      slider('blur', 'Glass Blur', 0, 64, 'px', +ui.blur) + slider('opacity', 'Surface Opacity', 4, 30, '%', +ui.opacity) +
+      '<small style="margin-top:12px">' + (glassFollows ? 'Inside Home OS the glass follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'The same glass as Home OS: more blur is softer, more opacity is easier to read.') + '</small></div></div>';
     h += '<div class="odp-label">File list</div><div class="odp-group">' +
       '<div class="odp-block"><b>View</b><small>Also with the button next to Sort.</small>' + seg('view', [{ id: 'list', name: 'List' }, { id: 'grid', name: 'Grid' }], ODP.getView()) + '</div>' +
       '<div class="odp-block"><b>Row spacing</b><small>Compact shows more files on a phone.</small>' + seg('density', OPTIONS.density, ui.density) + '</div>' +
@@ -274,7 +300,60 @@
       : '<button type="button" class="odp-round" data-act="back" aria-label="Back">' + IC.back + '</button><h2>' + TITLES[page] + '</h2>' + closeBtn;
     inner.innerHTML = (page === 'home' ? '<p class="odp-sub">Make ' + esc(ODP.appTitle === 'File Manager' ? 'File Manager' : 'OmniDrive') + ' work your way</p>' : '') +
       (page === 'appearance' ? pageAppearance() : (page === 'about' ? pageAbout() : pageHome()));
+    renderSave();
   }
+
+  // ---- Unsaved changes: bar at the bottom (N unsaved changes · Discard · Save) + list of what changed --------
+  var saveBox = document.createElement('div');
+  saveBox.className = 'odp-save'; saveBox.setAttribute('role', 'region'); saveBox.setAttribute('aria-live', 'polite'); saveBox.setAttribute('aria-label', 'Unsaved changes');
+  el.appendChild(saveBox);
+  var showChanges = false, savedFlash = 0, savedTimer = null;
+  function renderSave() {
+    var keys = changedKeys(), dirty = keys.length > 0;
+    if (!dirty) showChanges = false;
+    var visible = dirty || savedFlash;
+    el.classList.toggle('has-save', !!visible);
+    if (!visible) { saveBox.innerHTML = ''; return; }
+    var list = '';
+    if (dirty && showChanges) {
+      list = '<ul class="odp-save-list">' + keys.map(function (k) {
+        var dot = function (v) { var a = OPTIONS.accent.filter(function (x) { return x.id === v; })[0]; return a ? '<i class="odp-save-dot" style="background:' + a.c + '"></i>' : ''; };
+        return '<li><span class="odp-save-k">' + LABELS[k] + '</span><span class="odp-save-v">' +
+          (k === 'accent' ? dot(saved[k]) : '') + '<s>' + esc(describe(k, saved[k])) + '</s>' + IC.chev +
+          (k === 'accent' ? dot(ui[k]) : '') + '<b>' + esc(describe(k, ui[k])) + '</b></span></li>';
+      }).join('') + '</ul>';
+    }
+    var label = !dirty
+      ? '<span class="odp-save-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Saved</span>'
+      : '<b>' + (keys.length === 1 ? '1 unsaved change' : keys.length + ' unsaved changes') + '</b><small>' + (showChanges ? 'Hide changes' : 'View changes') + '</small>';
+    saveBox.innerHTML = '<div class="odp-save-card">' + list + '<div class="odp-save-row">' +
+      '<button type="button" class="odp-save-txt" data-act="save-toggle" aria-expanded="' + showChanges + '">' + label + '</button>' +
+      (dirty ? '<button type="button" class="odp-save-btn" data-act="save-discard">' + IC.reset + 'Discard</button>' +
+               '<button type="button" class="odp-save-btn primary" data-act="save-save">Save</button>' : '') +
+      '</div></div>';
+  }
+  function doSave() {
+    if (!saveUi()) { ODP.toast('Could not save on this device'); return false; }
+    savedFlash = 1; showChanges = false; renderSave();
+    clearTimeout(savedTimer); savedTimer = setTimeout(function () { savedFlash = 0; renderSave(); }, 1800);
+    return true;
+  }
+  function doDiscard() { ui = copyUi(saved); applyUi(); render(); }
+
+  // Closing with unsaved changes: Save and close / Discard changes / Keep editing (Home OS wording)
+  var ask = document.createElement('div');
+  ask.className = 'odp-ask';
+  el.appendChild(ask);
+  function askClose() {
+    var n = changedKeys().length;
+    ask.innerHTML = '<div class="odp-ask-card" role="alertdialog" aria-label="Save your changes?"><b>Save your changes?</b>' +
+      '<p>You have unsaved changes (' + n + '). Closing without saving discards them.</p>' +
+      '<button type="button" class="odp-ask-btn primary" data-act="ask-save">Save and close</button>' +
+      '<button type="button" class="odp-ask-btn danger" data-act="ask-discard">Discard changes</button>' +
+      '<button type="button" class="odp-ask-btn" data-act="ask-keep">Keep editing</button></div>';
+    ask.classList.add('show'); el.classList.add('asking');
+  }
+  function hideAsk() { ask.classList.remove('show'); el.classList.remove('asking'); }
   function go(p) {
     if (page === 'home') homeScroll = scroller.scrollTop;
     page = p; render();
@@ -285,7 +364,8 @@
     page = 'home'; el.classList.add('show'); document.body.classList.add('odp-set-open');
     render(); scroller.scrollTop = 0; loadInfo();
   }
-  function close() { el.classList.remove('show'); document.body.classList.remove('odp-set-open'); }
+  function reallyClose() { hideAsk(); el.classList.remove('show'); document.body.classList.remove('odp-set-open'); }
+  function close() { if (changedKeys().length) askClose(); else reallyClose(); }
 
   el.addEventListener('click', function (e) {
     var b = e.target.closest('[data-act],[data-set]');
@@ -297,20 +377,36 @@
       return;
     }
     if (act === 'close') close();
+    else if (act === 'save-toggle') { if (changedKeys().length) { showChanges = !showChanges; renderSave(); } }
+    else if (act === 'save-save') doSave();
+    else if (act === 'save-discard') doDiscard();
+    else if (act === 'ask-save') { if (doSave()) reallyClose(); else hideAsk(); }
+    else if (act === 'ask-discard') { doDiscard(); reallyClose(); }
+    else if (act === 'ask-keep') hideAsk();
     else if (act === 'back') go('home');
     else if (act.indexOf('page:') === 0) go(act.slice(5));
     else if (act.indexOf('tool:') === 0) { var t = document.getElementById(act.slice(5)); if (t) t.click(); }
     else if (act === 'update-check') checkUpdate(true);
     else if (act === 'logout') { var lo = document.getElementById('btnLogout'); if (lo) lo.click(); }
     else if (act === 'reset') {
-      ODP.dialog({ type: 'warn', title: 'Reset appearance?', message: 'Mode, accent, text size, corners, background, row spacing and the tools bar go back to the original look on this device.',
-        buttons: [{ label: 'Reset', role: 'primary', onClick: function () {
-          try { localStorage.removeItem('odp_ui'); } catch (e) {}
-          ui = loadUi(); applyUi(); render(); ODP.toast('Appearance reset');
-        } }, { label: 'Cancel', role: 'cancel' }] });
+      // shown as unsaved changes: Save keeps the original look, Discard brings yours back
+      ui = copyUi(DEFAULTS); applyUi(); render();
+      if (changedKeys().length) { showChanges = true; renderSave(); } else ODP.toast('Already the original look');
     }
   });
+  // Glass sliders: apply live while dragging (no re-render, so the drag keeps going), save when let go.
+  el.addEventListener('input', function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute('data-slider');
+    if (!k) return;
+    var v = +e.target.value, mn = +e.target.min, mx = +e.target.max;
+    ui[k] = v;
+    e.target.style.setProperty('--p', ((v - mn) / (mx - mn)) * 100 + '%');
+    var out = el.querySelector('[data-slider-val="' + k + '"]');
+    if (out) out.textContent = v + e.target.getAttribute('data-unit');
+    if (window.ODP_GLASS) window.ODP_GLASS(ui.blur, ui.opacity);
+  });
   el.addEventListener('change', function (e) {
+    if (e.target.getAttribute && e.target.getAttribute('data-slider')) { renderSave(); return; }
     var k = e.target.getAttribute && e.target.getAttribute('data-toggle');
     if (k === 'hidden') { ODP.setHidden(e.target.checked); }
     else if (k === 'tools') { setUi('tools', !!e.target.checked); }
@@ -320,6 +416,7 @@
     // A tool window or dialog above Settings closes first (its own handlers).
     var over = document.querySelector('.suite-modal.show, .ios-dialog-mask.show, .editor-modal.show');
     if (over) return;
+    if (ask.classList.contains('show')) { hideAsk(); return; }
     if (page !== 'home') go('home'); else close();
   });
 

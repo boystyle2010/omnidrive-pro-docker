@@ -67,12 +67,34 @@
       };
       window.ODP_SET_THEME = function (mode) { ui.theme = mode; return window.ODP_THEME(); };
       window.ODP_THEME();
+      // Glass material (Settings -> Appearance, same two sliders as Home OS): blur 0-64 px (40), surface opacity
+      // 4-30 % (10). Inside Home OS both follow Home OS (it sets --glass-blur / --glass-opacity on its root).
+      window.ODP_GLASS = function (blur, opacity) {
+        if (blur != null) ui.blur = blur;
+        if (opacity != null) ui.opacity = opacity;
+        var b = ui.blur == null ? 40 : +ui.blur, o = (ui.opacity == null ? 10 : +ui.opacity) / 100, src = '';
+        if (inHomeOS) {
+          try {
+            var ps = window.parent.document.documentElement.style;
+            var hb = parseFloat(ps.getPropertyValue('--glass-blur')), ho = parseFloat(ps.getPropertyValue('--glass-opacity'));
+            if (!isNaN(hb) && !isNaN(ho)) { b = hb; o = ho; src = 'homeos'; }
+          } catch (e) {}
+        }
+        b = Math.max(0, Math.min(64, b)); o = Math.max(0.04, Math.min(0.3, o));
+        var st = de.style;
+        st.setProperty('--glass-blur-px', b + 'px');
+        // tint alpha, the same formula as Home OS cards: dark = opacity - 2 % (min 3.5 %), light = 20 % + opacity (max 55 %)
+        st.setProperty('--glass-a', String(Math.max(0.035, o - 0.02)));
+        st.setProperty('--glass-a-light', String(Math.min(0.55, 0.2 + o)));
+        if (src) de.setAttribute('data-glass-src', src); else de.removeAttribute('data-glass-src');
+      };
+      window.ODP_GLASS();
       try {
         window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', function () { window.ODP_THEME(); });
       } catch (e) {}
       if (inHomeOS) {
         try {
-          new window.parent.MutationObserver(function () { window.ODP_THEME(); })
+          new window.parent.MutationObserver(function () { window.ODP_THEME(); window.ODP_GLASS(); })
             .observe(window.parent.document.documentElement, { attributes: true, attributeFilter: ['style'] });
         } catch (e) {}
       }
