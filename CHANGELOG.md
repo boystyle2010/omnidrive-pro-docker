@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.2
+_Released: 2026-12-05_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.1` ➡️ **`v1.1.2`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r3`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.2` (`sha256:ebdd19826256b16ad4ab56433570fba904033a39a1d280fa4f5055145647e66a`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** UI: match Home OS / AppManager design (glass tokens, top bar, add menu, login page)
+
+---
+
 ## 1.1.1
 _Released: 2026-12-04_
 
@@ -73,22 +92,3 @@ _Released: 2026-11-27_
 
 ### 🚀 What's Changed
 - **Update:** fix: FTP never started - remove ssl_tlsv1_1 / ssl_tlsv1_2 (unknown to vsftpd 3.0.5)
-
----
-
-## 1.0.38
-_Released: 2026-11-27_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.0.37` ➡️ **`v1.0.38`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.24`
-- **Nginx Engine:** `1.30.8-r0`
-- **Protocol Stack:** `Samba 4.23.8-r0` • `OpenSSH 10.3_p1-r2` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r2`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.0.38` (`sha256:6717e28ba2a416f50c1d5ad39620ee37688c4459b7313b8516a573661273b2b8`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** fix(entrypoint): show why a supervised service (vsftpd, sshd, smbd) stopped instead of discarding its output
