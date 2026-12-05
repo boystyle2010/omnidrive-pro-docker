@@ -1,0 +1,27 @@
+# CLAUDE.md — OmniDrive Pro (Docker)
+
+Ghi chú bàn giao cho phiên Claude mới. **Đọc `docs/PLAN.md` trước** (kế hoạch tuần từ 2026-12-07).
+
+## Chủ dự án & cách làm việc
+- Chủ repo **boystyle2010**: trả lời **tiếng Việt**, ngắn gọn, nói rõ đã test thật gì / chưa test gì; gửi ảnh Playwright 390×844, deviceScaleFactor 2.
+- Chủ repo dùng **iPhone (Safari)**: ưu tiên mobile; thư mục `.github/` bị ẩn trên iPhone → tài liệu để trong `docs/`.
+- Được push thẳng `main`. **Mỗi push `main` = CI tự tăng bản vá + build + tạo Release** (`.github/workflows/docker-publish.yml`, chỉ bỏ qua `README.md`). Thay đổi chỉ tài liệu → thêm `[skip ci]` vào commit. Không sửa tay `APP_VERSION` / `CHANGELOG.md` (bot quản lý). Không force-push.
+- Icon chỉ SVG, không emoji trong giao diện. Code / commit / changelog: tiếng Anh.
+
+## Kiến trúc
+- nginx + fancyindex: `fancyindex/header.html` + `footer.html` bọc bảng danh sách `#list`. API Python sinh trong `entrypoint.sh` (`/__wpro_api/...`). File tĩnh `/.fancyindex/` (công khai).
+- Giao diện mới (1.1.2+): `fancyindex/odp-ui.css` (token giống AppManager glass.css, selector tiền tố `html`, nạp bằng script sau `</style>` của header), `fancyindex/odp-settings.js` (màn hình Cài đặt: Công cụ / Bảo mật / Giao diện / Giới thiệu; dùng `window.ODP` do footer cung cấp; localStorage `odp_ui` chỉ lưu giá trị khác mặc định → `html[data-accent|data-text|data-radius|data-bg|data-density|data-tools]`). `login.html` cũng đọc `odp_ui` (bo góc + màu).
+- Đường dẫn gốc: Home Assistant Ingress `/api/hassio_ingress/<tok>`, Home OS `/proxy/<id>/` (shim `window.__homeosShim`) → `window.ODP_BASE`. Trong Home OS: tiêu đề "File Manager", màu theo `--accent` của Home OS, `html.in-homeos{--sat:0}` (Home OS tự đệm vùng trên).
+- PWA: thanh trạng thái đặc `black` (không dùng `black-translucent`), `manifest.json`, icon `icon.svg` → `icon.png` 512.
+
+## Kiểm tra trước khi push
+```bash
+node --check fancyindex/odp-settings.js
+bash vendor-fetch.sh <thư mục vendor>   # một lần
+NODE_PATH=$(npm root -g) python3 .github/scripts/vendor_smoke_test.py <thư mục vendor>   # CI chạy đúng test này
+```
+Không build được image trong sandbox (apk Alpine bị chặn) → giao diện thử bằng server giả phục vụ header + bảng fancyindex giả + footer.
+
+## Liên quan
+- Home OS (`boystyle2010/home-os`, `docs/DEV_NOTES.md` → "📅 Plan for next week"): OmniDrive là app lõi *Files*.
+- AppManager Pro (`boystyle2010/appmanager-pro`, `CLAUDE.md`): nguồn token thiết kế.

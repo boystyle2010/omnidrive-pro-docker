@@ -1,14 +1,15 @@
 # OmniDrive Pro — kế hoạch tuần tới (từ 2026-12-07)
 
-Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2, 2026-12-05).
+Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1.3, 2026-12-05).
 Đánh dấu `[x]` khi xong.
 
-## Đã có trong v1.1.2
+## Đã có trong v1.1.2 – v1.1.3
 - Giao diện đồng bộ Home OS / AppManager: nền tối `#090f1d` + quầng sáng, thẻ kính, nút gradient theo màu chủ đạo, thanh trên cùng dính đầu trang, nút `+` gom Tạo file / Tạo thư mục / Tải lên.
 - Màn hình Cài đặt (bánh răng): Công cụ, Bảo mật, Giao diện (màu chủ đạo, cỡ chữ, bo góc, nền, mật độ dòng, kiểu xem, hiện file ẩn), Giới thiệu + bản quyền © boystyle2010.
 - PWA thanh trạng thái đặc (`black`), icon mới cùng phong cách, manifest.
 - Trong Home OS: tiêu đề "File Manager", màu theo Home OS, không đệm thêm vùng trên.
 - Trang đăng nhập cùng bộ màu.
+- v1.1.3: Bo góc "Tròn" = mọi ô nhập / ô chọn / nút chữ hình viên thuốc; trang đăng nhập theo Cài đặt Giao diện (bo góc + màu chủ đạo, localStorage `odp_ui`).
 
 ## Cần chủ repo thử trên máy thật
 - [ ] iPhone: xoá icon OmniDrive khỏi màn hình chính rồi **thêm lại** (iOS chỉ đọc kiểu thanh trạng thái lúc thêm) → kiểm tra không còn bị lẹm.
