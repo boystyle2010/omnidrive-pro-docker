@@ -224,14 +224,14 @@
     var year = Math.max(2026, new Date().getFullYear());
     var h = '<div class="odp-hero" style="flex-direction:column;text-align:center;padding:22px 16px">' + BADGE +
       '<div><b style="font-size:21px">OmniDrive Pro</b><span>Multi-protocol storage hub and file manager' +
-      (ODP.inHomeOS ? '<br>Shown as <b style="display:inline;font-size:inherit">File Manager</b> inside Home OS' : '') + '</span></div></div>';
+      (ODP.inHomeOS ? '<br>Shown as <b style="display:inline;font-size:inherit">File Manager</b> inside Home OS' : '') + '</span></div>@@VER@@</div>';
     var st = updState();
     var chip = st === 'new' ? '<span class="odp-chip warn">Update available</span>'
       : st === 'ok' ? '<span class="odp-chip ok">Up to date</span>'
       : st === 'checking' ? '<span class="odp-chip">Checking…</span>'
       : st === 'error' ? '<span class="odp-chip err">Check failed</span>' : '';
-    h += '<div class="odp-verline"><span class="odp-chip ver">' + (info.version ? 'v' + esc(info.version) : '…') + '</span>' + chip + '</div>' +
-      '<div class="odp-imgline">ghcr.io/boystyle2010/omnidrive-pro-docker:latest</div>';
+    h = h.replace('@@VER@@', '<div class="odp-verline"><span class="odp-chip ver">' + (info.version ? 'v' + esc(info.version) : '…') + '</span>' + chip + '</div>' +
+      '<div class="odp-imgline"><span style="white-space:nowrap">ghcr.io/boystyle2010/</span><wbr><span style="white-space:nowrap">omnidrive-pro-docker:latest</span></div>');
     var updSub = st === 'new' ? 'v' + esc(upd.latest) + ' is out · update the container (AppManager Pro or docker compose pull)'
       : st === 'ok' ? 'Latest release v' + esc(upd.latest) + ' · checked ' + agoText(upd.checked)
       : st === 'error' ? 'GitHub could not be reached from this browser'
