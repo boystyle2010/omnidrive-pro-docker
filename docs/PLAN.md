@@ -13,6 +13,15 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 - v1.1.4: menu ⋯ của file / thư mục kiểu hàng Cài đặt (ô icon màu bên trái, kính, theo bo góc / màu chủ đạo).
 - v1.1.5 – v1.1.6: cửa sổ Công cụ (Dung lượng, Snapshot, Kết nối, Bảo mật, Đổi mật khẩu) theo bo góc + màu chủ đạo; icon bút chì vẽ lại (Safari vẽ hỏng path cũ); ổ khoá vector thay emoji ở link chia sẻ có mật khẩu.
 
+## Đã xong 2026-12-06 (v1.1.19, cùng Home OS 0.11.1 + AppManager 0.32.0)
+- Cài đặt → Giới thiệu → **Update now** khi mở trong Home OS: OmniDrive gửi `homeos:update` cho Home OS (postMessage cùng nguồn), Home OS ra lệnh cho AppManager cập nhật container (AppManager làm mọi bước: sao lưu, tải, tạo lại, kiểm tra, tự quay về bản cũ), tiến trình gửi lại `homeos:update-progress` → hiện bước + thanh tiến trình ngay trong Giới thiệu (`hos` / `hosUpdateBlock()` trong `odp-settings.js`). Ngoài Home OS vẫn như cũ (kiểm tra GitHub + link ghi chú phát hành).
+- Đã thử: header / footer thật dưới proxy Home OS giả + AppManager giả (Playwright). Chưa thử: cập nhật thật qua AppManager, iPhone.
+
+## Tuần sau (từ 2026-12-07) — chủ repo chốt 2026-12-06
+1. **Tailwind v4** + **tốc độ mở thư mục T1–T10** + **tách `footer.html`** (bước 1 + 2 bên dưới, làm cùng nhau).
+2. **Go** (bước 5 bên dưới): thay API Python + nginx bằng 1 binary Go, nhánh riêng, chỉ chuyển khi có test WebDAV (litmus) trên CI.
+3. **Sửa lỗi các bản hiện tại** (OmniDrive / Home OS / AppManager) nếu chủ repo báo khi thử 1.1.19 / 0.11.1 / 0.32.0 trên iPhone.
+
 ## Cần chủ repo thử trên máy thật
 - [ ] iPhone: xoá icon OmniDrive khỏi màn hình chính rồi **thêm lại** (iOS chỉ đọc kiểu thanh trạng thái lúc thêm) → kiểm tra không còn bị lẹm.
 - [ ] Mở OmniDrive từ Home OS: tiêu đề "File Manager", nút ‹ Home OS, màu theo Home OS.
