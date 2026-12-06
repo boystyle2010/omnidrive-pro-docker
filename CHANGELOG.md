@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.19
+_Released: 2026-12-06_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.18` ➡️ **`v1.1.19`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r4`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.19` (`sha256:a7d3101a45608ee027ae2c48eb5ac020370ce398035a05ff53263810f5e1b3da`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** docs: plan for the week from 2026-12-07 (Tailwind v4 + folder speed, Go, fixes); update through Home OS
+- **Web UI library:** `js-yaml` `5.5.0` ➡️ **`5.5.1`**
+
+---
+
 ## 1.1.17
 _Released: 2026-12-05_
 
@@ -73,22 +93,3 @@ _Released: 2026-12-05_
 
 ### 🚀 What's Changed
 - **Update:** UI: action icons drawn inside a tinted box element (Safari broke strokes of SVGs styled as the box); Settings screen on a solid base like Home OS
-
----
-
-## 1.1.13
-_Released: 2026-12-05_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.12` ➡️ **`v1.1.13`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r3`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.13` (`sha256:115adf9d77bdc56c17b8ffef6250db1cfd7989a08b8cac6db58e54eaae441124`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** Sign-in from Home OS (single sign-on), Home OS backups into a folder, picture API for Home OS pickers; corners follow Home OS
