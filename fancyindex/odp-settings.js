@@ -172,6 +172,36 @@
       })
       .catch(function () { upd.state = 'error'; render(); if (force) ODP.toast('Could not reach GitHub'); });
   }
+  // ---- Update through Home OS → AppManager (inside Home OS only) ----------------------------------------------
+  // Home OS asks AppManager Pro to update this container; AppManager does every step (backup, pull, recreate,
+  // health check, automatic rollback). Home OS sends the progress back with postMessage.
+  var hos = { available: false, hasUpdate: false, phase: 'idle', percent: 0, label: '', note: '', error: '' };
+  var inFrame = false;
+  try { inFrame = ODP.inHomeOS && window.parent !== window && window.parent.location.origin === location.origin; } catch (e) { inFrame = false; }
+  function hosPost(type) { try { window.parent.postMessage({ type: type, source: 'omnidrive-pro' }, location.origin); } catch (e) {} }
+  if (inFrame) {
+    window.addEventListener('message', function (e) {
+      var d = e.data;
+      if (e.source !== window.parent || !d || typeof d !== 'object') return;
+      if (d.type === 'homeos:update-info') { hos.available = !!d.available; hos.hasUpdate = !!d.hasUpdate; }
+      else if (d.type === 'homeos:update-progress') {
+        hos.available = true; hos.phase = d.phase || 'idle'; hos.percent = d.percent || 0;
+        hos.label = d.label || ''; hos.note = d.note || ''; hos.error = d.error || ''; hos.stage = d.stage || '';
+      } else return;
+      if (page === 'about') render();
+    });
+    hosPost('homeos:update-info');
+  }
+  function hosUpdateBlock() {
+    var running = hos.phase === 'running', failed = hos.phase === 'failed', done = hos.phase === 'done';
+    var color = failed ? 'var(--odp-bad,#ff453a)' : done ? 'var(--odp-ok,#30d158)' : 'inherit';
+    return '<div class="odp-block" data-hos-progress><div style="display:flex;align-items:center;gap:8px;font-weight:600;color:' + color + '">' +
+      (running ? '<span class="odp-spin"></span>' : '') + '<span style="flex:1">' + esc(hos.label || (done ? 'Update complete' : failed ? 'Update failed' : 'Updating…')) + '</span>' +
+      (running ? '<span style="opacity:.7;font-variant-numeric:tabular-nums">' + (hos.percent || 0) + '%</span>' : '') + '</div>' +
+      (running ? '<div style="margin-top:8px;height:5px;border-radius:99px;overflow:hidden;background:color-mix(in srgb,currentColor 14%,transparent)">' +
+        '<div style="height:100%;border-radius:99px;transition:width .7s ease;width:' + Math.max(4, hos.percent || 0) + '%;background:' + (hos.stage === 'rollback' ? '#ff9f0a' : 'var(--accent,#0a84ff)') + '"></div></div>' : '') +
+      ((hos.error || hos.note) ? '<small style="display:block;margin-top:6px;' + (failed ? 'color:var(--odp-bad,#ff453a);opacity:1' : '') + '">' + esc(hos.error || hos.note) + '</small>' : '') + '</div>';
+  }
   function agoText(t) {
     if (!t) return '';
     var m = Math.round((Date.now() - t) / 60000);
@@ -259,13 +289,17 @@
       : st === 'error' ? '<span class="odp-chip err">Check failed</span>' : '';
     h = h.replace('@@VER@@', '<div class="odp-verline"><span class="odp-chip ver">' + (info.version ? 'v' + esc(info.version) : '…') + '</span>' + chip + '</div>' +
       '<div class="odp-imgline"><span style="white-space:nowrap">ghcr.io/boystyle2010/</span><wbr><span style="white-space:nowrap">omnidrive-pro-docker:latest</span></div>');
-    var updSub = st === 'new' ? 'v' + esc(upd.latest) + ' is out · update the container (AppManager Pro or docker compose pull)'
+    var canHos = hos.available && (st === 'new' || hos.hasUpdate);
+    var updSub = st === 'new' ? 'v' + esc(upd.latest) + ' is out · ' + (canHos ? 'tap Update now below' : 'update the container (AppManager Pro or docker compose pull)')
       : st === 'ok' ? 'Latest release v' + esc(upd.latest) + ' · checked ' + agoText(upd.checked)
       : st === 'error' ? 'GitHub could not be reached from this browser'
       : 'Compares with the latest release on GitHub';
     h += group('Updates',
       row({ act: 'update-check', icon: IC.refresh, tone: st === 'new' ? 't-orange' : 't-green', title: 'Check for updates', sub: updSub, noChev: true,
         right: st === 'checking' ? '<span class="odp-spin"></span>' : '' }) +
+      (canHos && (hos.phase === 'idle' || hos.phase === 'failed') ? row({ act: 'hos-update', icon: IC.refresh, tone: 't-orange', title: hos.phase === 'failed' ? 'Try the update again' : 'Update now',
+        sub: 'AppManager Pro updates OmniDrive in the background: backup first, health check, automatic rollback if it fails', noChev: true }) : '') +
+      (hos.phase !== 'idle' ? hosUpdateBlock() : '') +
       (st === 'new' ? row({ href: upd.url || (REPO + '/releases'), icon: IC.note, tone: 't-orange', title: 'What’s new in v' + esc(upd.latest), sub: 'Release notes on GitHub' }) : ''));
     h += group('Version',
       row({ icon: IC.box, tone: 't-blue', title: 'Version', val: info.version ? 'v' + esc(info.version) : '…' }) +
@@ -365,7 +399,7 @@
     if (page === 'home') homeScroll = scroller.scrollTop;
     page = p; render();
     scroller.scrollTop = p === 'home' ? homeScroll : 0;
-    if (p === 'about') checkUpdate(false);
+    if (p === 'about') { checkUpdate(false); if (inFrame) hosPost('homeos:update-info'); }
   }
   function open() {
     page = 'home'; el.classList.add('show'); document.body.classList.add('odp-set-open');
@@ -395,6 +429,7 @@
     else if (act.indexOf('page:') === 0) go(act.slice(5));
     else if (act.indexOf('tool:') === 0) { var t = document.getElementById(act.slice(5)); if (t) t.click(); }
     else if (act === 'update-check') checkUpdate(true);
+    else if (act === 'hos-update') { hos.phase = 'running'; hos.percent = 2; hos.error = ''; hos.label = ''; render(); hosPost('homeos:update'); }
     else if (act === 'logout') { var lo = document.getElementById('btnLogout'); if (lo) lo.click(); }
     else if (act === 'reset') {
       // shown as unsaved changes: Save keeps the original look, Discard brings yours back
