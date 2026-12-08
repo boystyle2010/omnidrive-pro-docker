@@ -18,6 +18,7 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 - Đã thử: header / footer thật dưới proxy Home OS giả + AppManager giả (Playwright). Chưa thử: cập nhật thật qua AppManager, iPhone.
 
 ## Tuần sau (từ 2026-12-07) — chủ repo chốt 2026-12-06
+> Trạng thái 2026-12-08: đã phát hành hết (OmniDrive 1.1.19, Home OS 0.11.1, AppManager 0.32.0), chưa có gì chờ phát hành. Bắt đầu từ mục 1.
 1. **Tailwind v4** + **tốc độ mở thư mục T1–T10** + **tách `footer.html`** (bước 1 + 2 bên dưới, làm cùng nhau).
 2. **Go** (bước 5 bên dưới): thay API Python + nginx bằng 1 binary Go, nhánh riêng, chỉ chuyển khi có test WebDAV (litmus) trên CI.
 3. **Sửa lỗi các bản hiện tại** (OmniDrive / Home OS / AppManager) nếu chủ repo báo khi thử 1.1.19 / 0.11.1 / 0.32.0 trên iPhone.
