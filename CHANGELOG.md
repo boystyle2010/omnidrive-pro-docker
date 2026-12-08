@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.20
+_Released: 2026-12-08_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.19` ➡️ **`v1.1.20`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r4`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.20` (`sha256:16e83a91e221a9466727a7387f5eaaf9827f1e661afe33d1ad62a62274035ee1`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** docs: next steps after 0.11.1 / 0.32.0 / 1.1.19 releases [skip ci]
+- **Web UI library:** `marked` `18.4.0` ➡️ **`18.4.1`**
+
+---
+
 ## 1.1.19
 _Released: 2026-12-06_
 
@@ -74,22 +94,3 @@ _Released: 2026-12-05_
 
 ### 🚀 What's Changed
 - **Update:** UI: clearer glass - white tint over a navy base, saturate 150% (panels no longer tinted by the background orbs)
-
----
-
-## 1.1.14
-_Released: 2026-12-05_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.13` ➡️ **`v1.1.14`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r3`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.14` (`sha256:7253b2ab3403569168bb5b8c979feed894c49bc020d534c0a8c2468714138781`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** UI: action icons drawn inside a tinted box element (Safari broke strokes of SVGs styled as the box); Settings screen on a solid base like Home OS
