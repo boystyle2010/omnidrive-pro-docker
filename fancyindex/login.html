@@ -13,6 +13,8 @@
 <script>
 /* Same Appearance as the file screen (Settings → Appearance, localStorage "odp_ui"): corners + accent. */
 (function () {
+  // Signed out: a file listing kept in the browser's Back / Forward cache must not be shown again (header.html)
+  try { localStorage.setItem('odp_lo', String(Date.now())); } catch (e) {}
   try {
     var u = JSON.parse(localStorage.getItem('odp_ui') || '{}') || {}, h = document.documentElement;
     if (/^(round|crisp)$/.test(u.radius)) h.setAttribute('data-radius', u.radius);

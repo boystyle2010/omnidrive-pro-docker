@@ -53,7 +53,13 @@ Chủ repo (iPhone, v1.1.11–1.1.12): **cuộn mượt, chỉ chậm khi mở t
 - Sau khi trang hiện còn gọi `git_status?path=` (huy hiệu nhánh / chấm vàng) — phải chắc là không chặn việc hiện danh sách.
 
 ### Các bước (theo thứ tự lợi ích / rủi ro — mỗi bước đo trước / sau, push riêng)
-- [ ] **T1. Nén + lưu đệm đúng cách (máy chủ, rủi ro thấp)**
+- [x] **T1. Nén + lưu đệm đúng cách** — 2026-12-09 trên nhánh `beta` (image `:beta`, chưa lên `main`). Đã làm:
+  - `gzip` cho trang danh sách (`text/html` ở `location /`) + CSS / JS / JSON / SVG ở `/.fancyindex/`: danh sách 227 KB → 58 KB (thư mục rỗng), 275 KB → 62 KB (300 file). File người dùng ≥ 1 KB dạng `.html` cũng được nén (mất `Range` cho riêng loại này); file khác, `Range`, PROPFIND như cũ.
+  - Mã build (Dockerfile: băm mọi file trong `fancyindex/` kể cả vendor) → `<meta name="odp-build">`, `window.ODP_V = '?v=<mã>'` cho `odp-ui.css`, `odp-settings.js`, thư viện vendor. Có `?v` → `public, max-age=31536000, immutable`; không có `?v` → `no-cache` (vendor không `?v`, ví dụ file con của ace / pdf.js: 7 ngày như cũ); `login.html` vẫn `no-store`. Mở thư mục thứ 2 không còn request CSS / JS nào.
+  - Danh sách (URI kết thúc `/`): `no-cache, private` (map `$wpro_cc`); file người dùng vẫn `no-store`.
+  - **Phát hiện khi thử**: Back / Forward lấy trang danh sách từ bộ nhớ HTTP **không hỏi máy chủ** (Chromium; Safari có bfcache) → sau đăng xuất bấm Back vẫn thấy danh sách. Sửa trong `header.html`: trang hiện từ bộ nhớ (`navigation.type == back_forward` + `transferSize == 0`, hoặc `pageshow.persisted`) → tải lại danh sách ở nền, phiên hết / khác nội dung → tải lại trang; `login.html` ghi `odp_lo` = lúc hiện trang đăng nhập → trang cũ hơn bị ẩn ngay tới khi máy chủ xác nhận.
+  - **Không làm `open_file_cache`**: nginx giữ fd của file cũ tới 2 s → vừa tải lên / sửa file rồi mở ngay có thể thấy nội dung cũ (sai "luôn đúng"), lợi ích nhỏ.
+  - Đã thử: nginx 1.24 + fancyindex + dav-ext thật (Ubuntu) với cấu hình sinh từ `entrypoint.sh` + API giả, Playwright 390×844: header Cache-Control / gzip từng loại, Range 206, Back khi còn phiên (hiện ngay, không tải lại), Back sau đăng xuất / phiên hết → trang đăng nhập, Back sau khi thư mục đổi trên đĩa → tự làm mới, smoke test vendor qua. Chưa thử: image Alpine thật, Safari iPhone (bfcache thật), Home OS / Ingress.
   - `gzip on` cho `text/html` + `application/json` ở `location /` (chỉ trang danh sách / JSON; tải file vẫn như cũ, `Range` không bị ảnh hưởng). Cân nhắc `brotli` nếu Alpine có `nginx-mod-http-brotli`.
   - `/.fancyindex/` (trừ `login.html`) → `Cache-Control: public, max-age=31536000, immutable` + link `?v=<mã build>` (băm file lúc build image, giống `BUILD_ID` của AppManager); cập nhật image = mã mới = trình duyệt lấy file mới.
   - HTML danh sách: đổi `no-store` → `no-cache, private` (vẫn luôn hỏi lại máy chủ, nhưng Safari được dùng bfcache cho Back / Forward). Kiểm tra: đăng xuất rồi bấm Back KHÔNG được hiện danh sách cũ (nếu Safari vẫn hiện từ bfcache → bắt `pageshow` với `event.persisted` và kiểm tra phiên, sai thì chuyển trang đăng nhập).
@@ -84,6 +90,10 @@ Chủ repo (iPhone, v1.1.11–1.1.12): **cuộn mượt, chỉ chậm khi mở t
 - Playwright trên server giả (đổi `scratchpad/odp/mock.py` thành `.github/scripts/nav_test.py` chạy trong CI): mở thư mục → đúng đường dẫn / số mục / thống kê; bấm 2 thư mục liên tiếp nhanh → chỉ hiện thư mục sau; Back / Forward / vuốt lùi; tải lên / xoá / đổi tên rồi quay lại thư mục cha → thấy thay đổi; đổi file từ "máy khác" (sửa thư mục trên đĩa) → lần kiểm tra lại hiện đúng; phiên hết hạn (401) → về trang đăng nhập, không hiện dữ liệu cũ; mã build đổi → tải lại cả trang; Ingress / Home OS (`ODP_BASE`) đúng link; tên file đặc biệt (dấu, khoảng trắng, `#?%&`, emoji).
 - Đo và ghi vào PR / commit: thời gian từ chạm → thấy danh sách (lần đầu / lần sau / Back), số byte tải, số request — trước và sau mỗi bước.
 - Image thật (nginx + fancyindex) sau khi CI build: chủ repo thử iPhone (PWA + Safari), Home OS, Home Assistant.
+
+## Nhánh beta (từ 2026-12-09)
+- Thử nghiệm trên nhánh `beta` cùng repo: mỗi push `beta` → `.github/workflows/docker-beta.yml` build image `ghcr.io/boystyle2010/omnidrive-pro-docker:beta` (+ `:beta-<sha7>`), phiên bản hiện trong app `X.Y.Z-beta.<số lần chạy>`. Không tăng bản, không commit, không Release, không đụng `:latest`.
+- Thử: đổi `image:` trong compose thành `...:beta`, `docker compose pull && docker compose up -d`. Xong thì merge `beta` → `main` để phát hành.
 
 ## Ghi chú kỹ thuật
 - CSS giao diện mới: `fancyindex/odp-ui.css` (nạp sau `<style>` của header, selector có tiền tố `html`).

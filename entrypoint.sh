@@ -2360,6 +2360,16 @@ http {
     # File người dùng tải lên có thể chứa script (HTML/SVG/XML/JS): bắt buộc tải về thay vì hiển thị trên cùng origin với giao diện
     map \$uri \$wpro_force_dl { default ""; "~*\.(html?|xht|xhtml|shtml|svgz?|xml|xsl|xslt|js|mjs)\$" "attachment"; }
 
+    # Caching (T1): UI files linked with ?v=<build id> never change for that id -> cached for a year; without ?v they are
+    # revalidated each time. Folder listings (URI ends in /) may be kept by the browser only to revalidate (no-cache) and
+    # for Back / Forward (bfcache); user files keep no-store.
+    map \$arg_v \$odp_static_cc { default "public, max-age=31536000, immutable"; "" "no-cache"; }
+    map \$arg_v \$odp_vendor_cc { default "public, max-age=31536000, immutable"; "" "public, max-age=604800"; }
+    map \$uri \$wpro_cc { default "no-store, no-cache, must-revalidate, max-age=0"; "~/\$" "no-cache, private"; }
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+
     map \$request_method \$is_mutating_or_dl { default 0; PUT 1; DELETE 1; MKCOL 1; COPY 1; MOVE 1; GET 1; }
 
     access_log /dev/stdout;
@@ -2388,8 +2398,9 @@ http {
         server_name _;
 ${REAL_IP_CONF}
         add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
-        location ^~ /.fancyindex/vendor/ { alias /usr/share/nginx/fancyindex/vendor/; access_log off; gzip on; gzip_types application/javascript text/css; gzip_min_length 1024; add_header Cache-Control "public, max-age=604800" always; }
-        location ^~ /.fancyindex/ { alias /usr/share/nginx/fancyindex/; access_log off; }
+        location ^~ /.fancyindex/vendor/ { alias /usr/share/nginx/fancyindex/vendor/; access_log off; gzip on; gzip_types application/javascript text/javascript text/css application/wasm; add_header Cache-Control \$odp_vendor_cc always; }
+        location = /.fancyindex/login.html { alias /usr/share/nginx/fancyindex/login.html; access_log off; gzip on; }
+        location ^~ /.fancyindex/ { alias /usr/share/nginx/fancyindex/; access_log off; gzip on; gzip_types application/javascript text/javascript text/css application/json application/manifest+json image/svg+xml; add_header Cache-Control \$odp_static_cc always; }
         location = /__wpro_api/login { client_max_body_size 16k; limit_req zone=dav_auth_limit burst=15 nodelay; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; access_log off; }
         location = /__wpro_api/logout { client_max_body_size 16k; proxy_pass http://127.0.0.1:${API_PORT}; proxy_set_header Host \$host; proxy_set_header X-Real-IP \$remote_addr; access_log off; }
         location = /__wpro_auth_check {
@@ -2427,8 +2438,10 @@ ${REAL_IP_CONF}
 
             root ${ROOT_DIR};
             index __omnidrive_no_index__;
-            add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+            add_header Cache-Control \$wpro_cc always;
             add_header X-Content-Type-Options "nosniff" always;
+            # Folder listings (text/html) are sent compressed (~5-8x smaller); other files as they are
+            gzip on;
             add_header Content-Disposition \$wpro_force_dl always;
             ${INDEX_CONFIG}
 
