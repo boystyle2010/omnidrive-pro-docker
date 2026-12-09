@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.21
+_Released: 2026-12-09_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.20` ➡️ **`v1.1.21`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r4`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.21` (`sha256:849ed10227ebdd84c6c16f69047e9cbcf655e084b0592b48bce6bddc79fd6cb0`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** perf(T1): gzip folder listings + UI files, cache UI files by build id, beta image workflow
+
+---
+
 ## 1.1.20
 _Released: 2026-12-08_
 
@@ -75,22 +94,3 @@ _Released: 2026-12-05_
 
 ### 🚀 What's Changed
 - **Update:** UI: no scrollbars inside Home OS (iOS drew the framed page's scrollbar fixed at the right edge)
-
----
-
-## 1.1.15
-_Released: 2026-12-05_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.14` ➡️ **`v1.1.15`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r3`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.15` (`sha256:236fc5dd4e59697aeb14a4607ec0ef0231fdc0f452b26795c726b41782837a24`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** UI: clearer glass - white tint over a navy base, saturate 150% (panels no longer tinted by the background orbs)
