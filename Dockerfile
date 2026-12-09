@@ -53,6 +53,12 @@ COPY fancyindex/ /usr/share/nginx/fancyindex/
 COPY icon.png /usr/share/nginx/fancyindex/icon.png
 COPY icon.png /usr/share/nginx/fancyindex/apple-touch-icon.png
 
+# Mã build = băm toàn bộ file giao diện (kể cả thư viện vendor): header/footer gắn ?v=<mã> vào link CSS/JS -> nginx cho
+# lưu đệm 1 năm (immutable); image mới = mã mới = trình duyệt lấy file mới.
+RUN ODP_BUILD=$(cd /usr/share/nginx/fancyindex && find . -type f | sort | xargs sha256sum | sha256sum | cut -c1-12) \
+    && sed -i "s/__ODP_BUILD__/${ODP_BUILD}/g" /usr/share/nginx/fancyindex/header.html /usr/share/nginx/fancyindex/footer.html \
+    && grep -q "content=\"${ODP_BUILD}\"" /usr/share/nginx/fancyindex/header.html && echo "UI build id: ${ODP_BUILD}"
+
 # Copy script khởi chạy và làm sạch ký tự xuống dòng
 COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh

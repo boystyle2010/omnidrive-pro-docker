@@ -11,6 +11,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="OmniDrive">
+<!-- Build id: replaced with a hash of the UI files when the image is built (Dockerfile). UI files are linked with ?v=<id>
+     and cached for a year; a new image = a new id = fresh files. -->
+<meta name="odp-build" content="__ODP_BUILD__">
 <meta name="copyright" content="© 2026 boystyle2010 (Minh Hua)">
 <title>OmniDrive Pro</title>
 <!-- Front-end libraries are self-hosted (downloaded and checksum-verified at image build time, see vendor-fetch.sh).
@@ -27,6 +30,9 @@
     } catch (e) {}
     var base = (m ? m[1] : (inHomeOS ? window.__homeosShim : '')) + '/.fancyindex/';
     window.ODP_BASE = base;
+    // "?v=<build id>" for UI files (none when the id was not filled in, e.g. a copy of these files outside the image)
+    var bid = (document.querySelector('meta[name="odp-build"]') || {}).content || '';
+    var V = window.ODP_V = /^[0-9a-f]{8,64}$/.test(bid) ? '?v=' + bid : '';
     var head = document.head || document.getElementsByTagName('head')[0];
     if (window.self === window.top && !m) de.classList.add('standalone-web');
     if (inHomeOS) de.classList.add('in-homeos');
@@ -127,13 +133,51 @@
       if (ui.tools) de.setAttribute('data-tools', 'on');
     } catch (e) {}
     function link(rel, href) { var l = document.createElement('link'); l.rel = rel; l.href = base + href; head.appendChild(l); }
+    // Back / Forward may show this page without asking the server: from the page cache (bfcache, "pageshow" with
+    // persisted) or from the HTTP cache (listings are "no-cache" since 1.1.21, and history navigations may reuse it).
+    // Never show a listing after sign-out: login.html stores the time it was shown (odp_lo); a page loaded before that
+    // stays hidden until the server confirms the session. Any page shown from a cache is checked once
+    // (expired -> normal reload -> the server sends the sign-in page).
+    var tKey = 'odp_t:' + location.pathname, loadedAt = Date.now();
+    function signedOutSince(t) { try { return (+localStorage.getItem('odp_lo') || 0) >= t; } catch (e) { return false; } }
+    // Checks the session and that the listing shown is still current (same HTML as the server sends now);
+    // anything else -> a normal reload (fresh listing, or the sign-in page).
+    function checkSession(hide) {
+      if (hide) de.style.visibility = 'hidden';
+      var u = location.pathname + location.search;
+      fetch(u, { cache: 'no-store', credentials: 'same-origin', redirect: 'manual' })
+        .then(function (r) {
+          if (r.type === 'opaqueredirect' || r.status !== 200) throw 1;
+          return r.text();
+        })
+        .then(function (fresh) {
+          return fetch(u, { cache: 'force-cache', credentials: 'same-origin', redirect: 'manual' })
+            .then(function (r) { return r.status === 200 ? r.text() : ''; }, function () { return ''; })
+            .then(function (shown) { if (shown !== fresh) throw 1; });
+        })
+        .then(function () {
+          loadedAt = Date.now();
+          try { sessionStorage.setItem(tKey, String(loadedAt)); } catch (e) {}
+          de.style.visibility = '';
+        }, function (e) { if (e === 1 || hide) location.reload(); });
+    }
+    try {
+      var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+      var fromCache = nav && nav.type === 'back_forward' && !(nav.transferSize > 0);
+      if (fromCache) {
+        var t0 = +sessionStorage.getItem(tKey) || 0;
+        loadedAt = t0 || 0;
+        checkSession(signedOutSince(loadedAt));
+      } else sessionStorage.setItem(tKey, String(loadedAt));
+    } catch (e) {}
+    window.addEventListener('pageshow', function (ev) { if (ev.persisted) checkSession(signedOutSince(loadedAt)); });
     link('icon', 'icon.png');
     link('apple-touch-icon', 'icon.png');
     if (!m && !inHomeOS) link('manifest', 'manifest.json');
-    link('stylesheet', 'vendor/xterm.min.css');
+    link('stylesheet', 'vendor/xterm.min.css' + V);
     ['vendor/ace/ace.js', 'vendor/ace/ext-searchbox.js', 'vendor/marked.min.js', 'vendor/purify.min.js',
      'vendor/js-yaml.min.js', 'vendor/jszip.min.js', 'vendor/xterm.min.js'].forEach(function (src) {
-      var sc = document.createElement('script'); sc.src = base + src; sc.async = false; head.appendChild(sc);
+      var sc = document.createElement('script'); sc.src = base + src + V; sc.async = false; head.appendChild(sc);
     });
   })();
 </script>
@@ -346,7 +390,7 @@ body.select-mode .sel-chk{display:grid}
 .t-file{background:linear-gradient(180deg,#7d8aa1,#5b6678)}
 </style>
 <!-- UI layer (same family as AppManager Pro / Home OS): after the <style> above so it wins. -->
-<script>(function () { var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = (window.ODP_BASE || '/.fancyindex/') + 'odp-ui.css'; document.head.appendChild(l); })();</script>
+<script>(function () { var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = (window.ODP_BASE || '/.fancyindex/') + 'odp-ui.css' + (window.ODP_V || ''); document.head.appendChild(l); })();</script>
 </head>
 <body>
 <div class="drop-zone">Drop files anywhere to upload</div>

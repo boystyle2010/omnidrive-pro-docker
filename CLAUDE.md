@@ -6,6 +6,7 @@ Ghi chú bàn giao cho phiên Claude mới. **Đọc `docs/PLAN.md` trước** (
 - Chủ repo **boystyle2010**: trả lời **tiếng Việt**, ngắn gọn, nói rõ đã test thật gì / chưa test gì; gửi ảnh Playwright 390×844, deviceScaleFactor 2.
 - Chủ repo dùng **iPhone (Safari)**: ưu tiên mobile; thư mục `.github/` bị ẩn trên iPhone → tài liệu để trong `docs/`.
 - Được push thẳng `main`. **Mỗi push `main` = CI tự tăng bản vá + build + tạo Release** (`.github/workflows/docker-publish.yml`, chỉ bỏ qua `README.md`). Thay đổi chỉ tài liệu → thêm `[skip ci]` vào commit. Không sửa tay `APP_VERSION` / `CHANGELOG.md` (bot quản lý). Không force-push.
+- Thử nghiệm: nhánh **`beta`** → CI build image `:beta` (`.github/workflows/docker-beta.yml`, không Release, không đụng `:latest`); xong thì merge vào `main`.
 - Icon chỉ SVG, không emoji trong giao diện. Code / commit / changelog: tiếng Anh.
 
 ## Kiến trúc

@@ -3084,7 +3084,7 @@
     setHidden: function (on) { showHidden = !!on; lsSet('wpro_hidden', showHidden ? '1' : '0'); applyHidden(false); }
   };
   var setSc = document.createElement('script');
-  setSc.src = (window.ODP_BASE || (ingressPrefix + '/.fancyindex/')) + 'odp-settings.js';
+  setSc.src = (window.ODP_BASE || (ingressPrefix + '/.fancyindex/')) + 'odp-settings.js' + (window.ODP_V || '');
   document.body.appendChild(setSc);
 })();
 </script>
