@@ -138,7 +138,7 @@ html .toolbar { margin: 0 0 14px; gap: 8px; }
 html .crumb-back { display: none; width: 36px; height: 36px; flex: none; border-radius: 18px; place-items: center; color: var(--text-primary); background: var(--glass-surface); border: 1px solid var(--glass-border); box-shadow: inset 0 1px 0 var(--glass-specular); text-decoration: none; }
 html .crumb-back svg { width: 18px; height: 18px; }
 html #nav.show ~ .toolbar .crumb-back { display: grid; }
-html .crumbs { gap: 6px; }
+html .crumbs { gap: 6px; padding: 8px 10px 18px 0; margin: -6px -10px -16px 0; } /* room inside the scroll box so chip shadows are not cut off */
 html .crumbs a, html .crumbs b { height: 36px; padding: 0 14px; border-radius: var(--r-chip); font-size: 14px; font-weight: 600; background: var(--glass-surface); border: 1px solid var(--glass-border); color: var(--text-secondary); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
 html .crumbs a svg, html .crumbs b svg { width: 14px; height: 14px; }
 html .crumbs b { color: #fff; background: linear-gradient(135deg, rgba(var(--acc-a), .9), rgba(var(--acc-b), .9)); border-color: rgba(255,255,255,.22); box-shadow: 0 6px 16px -6px rgba(var(--acc-a), .5), inset 0 1px 0 rgba(255,255,255,.3); }
@@ -601,6 +601,9 @@ html .odp-group, html .odp-hero, html .odp-legal, html .odp-round, html .odp-set
   border-color: var(--glass-border) !important;
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
+/* grid view: the list box is only a layout grid, the tiles are the glass (no sheen / blur rectangle behind them,
+   tile shadows not clipped at its edges) */
+html body.grid-mode #list tbody { background-image: none !important; -webkit-backdrop-filter: none; backdrop-filter: none; overflow: visible; }
 html .search { background-image: var(--glass-sheen), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M20 20l-4.8-4.8'/%3E%3C/svg%3E") !important;
   background-repeat: no-repeat !important; background-size: 100% 100%, 100% 100%, 16px 16px !important; background-position: 0 0, 0 0, 15px 50% !important;
   box-shadow: var(--glass-edge) !important; }
