@@ -103,6 +103,7 @@ Chủ repo (iPhone, v1.1.11–1.1.12): **cuộn mượt, chỉ chậm khi mở t
 - Thử: đổi `image:` trong compose thành `...:beta`, `docker compose pull && docker compose up -d`. Xong thì merge `beta` → `main` để phát hành.
 - Push từ phiên Claude KHÔNG tự chạy workflow (GitHub bỏ qua) → sau khi push `beta`, Claude chạy tay: `gh api -X POST repos/boystyle2010/omnidrive-pro-docker/actions/workflows/docker-beta.yml/dispatches -f ref=beta`. Không tạo PR (PR #6 đã đưa T1 thẳng vào `main` → 1.1.21).
 - `:beta` không phải Release ("Kiểm tra cập nhật" trong app chỉ thấy Release trên `main`). AppManager Pro thấy kênh BETA qua tag `:beta` trên GHCR, nhưng chỉ khi nhãn phiên bản của image beta **cao hơn** bản `latest` (`registry_checker.py` `_detect_channels`) → beta mang số bản vá kế tiếp: `1.1.21` → `1.1.22-beta.N`.
+- Changelog beta (từ 2026-12-09): CI tạo GitHub **pre-release** `v1.1.22-beta.N` (không phải Latest) với các tiêu đề commit từ bản ổn định gần nhất → AppManager hiện changelog cho kênh BETA (`fetch_github_release` tìm `releases/tags/v<phiên bản>`). Chỉ giữ 5 pre-release beta mới nhất.
 
 ## Ghi chú kỹ thuật
 - CSS giao diện mới: `fancyindex/odp-ui.css` (nạp sau `<style>` của header, selector có tiền tố `html`).

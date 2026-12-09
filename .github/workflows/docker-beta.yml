@@ -3,7 +3,9 @@ name: OmniDrive Pro Docker - Beta image (branch beta)
 # Every push to the "beta" branch builds a test image (amd64 + arm64):
 #   ghcr.io/<owner>/omnidrive-pro-docker:beta            (always the newest beta)
 #   ghcr.io/<owner>/omnidrive-pro-docker:beta-<sha7>     (this exact commit)
-# No version bump, no commit, no GitHub Release, ":latest" is never touched (that stays main-only).
+# Plus a GitHub PRE-release "v<next patch>-beta.<run>" with the changelog (commits since the last stable release):
+# AppManager Pro shows it for the BETA channel. Pre-releases never become "Latest" (stable update checks ignore them).
+# No version bump, no commit to main, ":latest" is never touched (that stays main-only).
 
 on:
   push:
@@ -14,7 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
@@ -30,6 +32,8 @@ jobs:
     steps:
       - name: "📥 Checkout"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: "🔎 Checks (JS syntax + UI smoke test with the pinned libraries)"
         run: |
@@ -86,6 +90,45 @@ jobs:
             ${{ steps.meta.outputs.image }}:beta-${{ steps.meta.outputs.short }}
           cache-from: type=gha,scope=beta
           cache-to: type=gha,mode=max,scope=beta
+
+      - name: "📝 Beta changelog + GitHub pre-release"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          SHORT: ${{ steps.meta.outputs.short }}
+        run: |
+          set -e
+          REPO="${{ github.repository }}"
+          BASE=$(gh api "repos/${REPO}/releases/latest" --jq .tag_name 2>/dev/null || true)
+          git fetch --tags --force -q origin || true
+          RANGE="HEAD"; [ -n "$BASE" ] && git rev-parse -q --verify "refs/tags/${BASE}" >/dev/null && RANGE="${BASE}..HEAD"
+          # Commit subjects since the last stable release (release bot commits and merges left out), newest first
+          CHANGES=$(git log --no-merges --pretty='format:- %s (`%h`)' "$RANGE" | grep -v -E '^- chore\(release\)' | head -n 40 || true)
+          [ -z "$CHANGES" ] && CHANGES="- Rebuild of the stable code (no new commits since ${BASE:-the last release})."
+          {
+            echo "## ${VERSION}"
+            echo "_Beta (pre-release) · $(date -u +%Y-%m-%d) · branch \`beta\` @ \`${SHORT}\`_"
+            echo
+            echo "### 🧪 What's new since ${BASE:-the last release}"
+            echo "$CHANGES"
+            echo
+            echo "### 🐳 Image"
+            echo "- \`${IMAGE}:beta\` (also \`${IMAGE}:beta-${SHORT}\`)"
+            echo "- Test build: not a stable release. Stable updates (\`latest\`) are not affected."
+          } > /tmp/beta_notes.md
+          cat /tmp/beta_notes.md
+          TAG="v${VERSION}"
+          if gh api "repos/${REPO}/releases/tags/${TAG}" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file /tmp/beta_notes.md --prerelease --latest=false
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "OmniDrive Pro Docker ${TAG}" \
+              --notes-file /tmp/beta_notes.md --prerelease --latest=false
+          fi
+          # Keep only the 5 newest beta pre-releases (and their tags)
+          gh api "repos/${REPO}/releases?per_page=100" --jq '.[] | select(.prerelease and (.tag_name | test("-beta\\."))) | .tag_name' \
+            | tail -n +6 | while read -r old; do gh release delete "$old" --yes --cleanup-tag || true; done
+          cat /tmp/beta_notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: "📊 Summary"
         if: always()
