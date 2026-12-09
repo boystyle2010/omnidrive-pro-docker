@@ -546,6 +546,7 @@
         edSave.classList.remove('unsaved');
         edLang.textContent = (currentExt || 'TEXT').toUpperCase() + (isMarkdownFile ? ' • MARKDOWN' : '');
         edStatus.textContent = 'Saved ' + new Date().toLocaleTimeString();
+        if (X.listChanged) X.listChanged();
         showToast('✓ Saved ' + edTitle.textContent);
         edSave.textContent = '✓ Saved'; edSave.classList.add('saved-ok');
         clearTimeout(edSave._t);

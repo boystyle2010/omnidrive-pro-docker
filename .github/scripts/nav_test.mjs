@@ -34,7 +34,7 @@ for (const base of process.argv.slice(2)) {
   console.log('== ' + base + '/' + T + '/');
   const url = (rel) => base + '/' + T + '/' + rel.split('/').map(s => s && encodeURIComponent(s)).join('/');
   const host = new URL(base).hostname;
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: process.env.NAV_SHOT ? 2 : 1 });
   await ctx.addCookies([{ name: cName, value: cValue, domain: host, path: '/' }]);
   const page = await ctx.newPage();
   const errs = [];
@@ -59,6 +59,18 @@ for (const base of process.argv.slice(2)) {
   };
   const afterReload = async (fn) => { await Promise.all([page.waitForEvent('load', { timeout: 10000 }), fn()]); await ready(); };
   const onDisk = (rel) => fs.existsSync(path.join(root, rel));
+  // Create / upload / rename / delete must update the list in place: no page load, the marker survives.
+  const inPlace = async (fn, pred, arg) => {
+    await page.evaluate(() => { window.__odpNoReload = 1; });
+    await fn();
+    await page.waitForFunction(([src, a]) => {
+      const names = [...document.querySelectorAll('#list tbody tr')].filter(r => r._item).map(r => r._item.name);
+      return (0, eval)('(' + src + ')')(names, a);
+    }, [pred.toString(), arg], { timeout: 10000 });
+    return page.evaluate(() => window.__odpNoReload === 1);
+  };
+  const has = (names, n) => names.includes(n);
+  const hasNot = (names, n) => !names.includes(n);
 
   try {
     // 1. Open a folder
@@ -98,24 +110,29 @@ for (const base of process.argv.slice(2)) {
     // 5. Create a folder in a sub folder (must land in THAT folder)
     await goto('Docs/Sub folder/');
     await page.click('#btnAdd'); await page.click('#btnNewDir');
-    await afterReload(() => dialogInput('Made here', 'Create Folder'));
+    let kept = await inPlace(() => dialogInput('Made here', 'Create Folder'), has, 'Made here');
     s = await state();
+    check(kept, 'create folder: list updated without reloading the page');
     check(onDisk('Docs/Sub folder/Made here') && !onDisk('Docs/Made here'), 'create folder: created in the open folder (on disk)');
     check(s.names.includes('Made here'), 'create folder: listed', s.names);
+    check(/1 folder .* 1 file\b/.test(s.stat), 'create folder: stats follow', s.stat);
 
     // 6. Upload into the open folder
     const up = path.join(path.dirname(root), T + '-upload.txt');
     fs.writeFileSync(up, 'uploaded\n');
-    await afterReload(() => page.setInputFiles('#fileInput', up));
+    kept = await inPlace(() => page.setInputFiles('#fileInput', up), has, `${T}-upload.txt`);
     s = await state();
+    check(kept, 'upload: list updated without reloading the page');
     check(onDisk(`Docs/Sub folder/${T}-upload.txt`), 'upload: stored in the open folder (on disk)');
     check(s.names.includes(`${T}-upload.txt`), 'upload: listed', s.names);
 
     // 7. Rename through the ⋯ sheet
     await page.click(rowSel(`${T}-upload.txt`) + ' .more-btn');
     await page.click('#actRename');
-    await afterReload(() => dialogInput('renamed.txt', 'Rename'));
+    kept = await inPlace(() => dialogInput('renamed.txt', 'Rename'), has, 'renamed.txt');
     s = await state();
+    check(kept, 'rename: list updated without reloading the page');
+    if (process.env.NAV_SHOT) await page.screenshot({ path: process.env.NAV_SHOT });   // optional: renamed row mid-highlight
     check(onDisk('Docs/Sub folder/renamed.txt') && !onDisk(`Docs/Sub folder/${T}-upload.txt`), 'rename: renamed on disk');
     check(s.names.includes('renamed.txt') && !s.names.includes(`${T}-upload.txt`), 'rename: list updated', s.names);
 
@@ -123,10 +140,20 @@ for (const base of process.argv.slice(2)) {
     await page.click(rowSel('renamed.txt') + ' .more-btn');
     await page.click('#actDelete');
     await page.waitForSelector('#iosDlgBtns .ios-dlg-btn.danger', { timeout: 5000 });
-    await afterReload(() => page.click('#iosDlgBtns .ios-dlg-btn.danger'));
+    kept = await inPlace(() => page.click('#iosDlgBtns .ios-dlg-btn.danger'), hasNot, 'renamed.txt');
     s = await state();
+    check(kept, 'delete: list updated without reloading the page');
     check(!onDisk('Docs/Sub folder/renamed.txt'), 'delete: removed on disk');
     check(!s.names.includes('renamed.txt'), 'delete: list updated', s.names);
+
+    // 8b. New file: listed right away (behind the editor) and still there after closing the editor
+    await page.click('#btnAdd'); await page.click('#btnNewFile');
+    kept = await inPlace(() => dialogInput('fresh.md', 'Create & Edit'), has, 'fresh.md');
+    check(kept && onDisk('Docs/Sub folder/fresh.md'), 'new file: created and listed without reloading the page');
+    await page.waitForSelector('#edClose', { state: 'visible', timeout: 10000 });
+    await page.click('#edClose'); await page.waitForTimeout(300);
+    s = await state();
+    check(s.names.includes('fresh.md') && await page.evaluate(() => window.__odpNoReload === 1), 'new file: still listed after closing the editor', s.names);
 
     // 9. A change made by another device (SMB / SFTP) is shown when coming Back
     await goto('Docs/');

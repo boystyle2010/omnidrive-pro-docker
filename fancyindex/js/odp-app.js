@@ -346,7 +346,7 @@
   });
 
   // 4. Danh sách hàng, Multi-Select & Git Status Integration
-  var rows = [].slice.call(document.querySelectorAll('#list tbody tr'));
+  var rows = [];
   var showHidden = lsGet('wpro_hidden', '0') === '1';
   function rowVisible(r) { return !!r._item && (showHidden || !r.classList.contains('dotrow')); }
   var nd = 0, nf = 0, selectMode = false, selectedSet = [], rowMapByName = {};
@@ -370,6 +370,10 @@
     updateBatchUI();
   });
 
+  // Builds the rows of #list (icons, names, ⋯ buttons, item data). Run at start and after refreshList() puts new rows in.
+  function setupRows() {
+  rows = [].slice.call(document.querySelectorAll('#list tbody tr'));
+  nd = 0; nf = 0; rowMapByName = {};
   rows.forEach(function (tr) {
     var a = tr.querySelector('td.link a');
     if (!a) return;
@@ -392,6 +396,8 @@
     moreBtn.innerHTML = MORE_DOTS_SVG;
     tr.appendChild(moreBtn);
   });
+  }
+  setupRows();
 
   // One click listener for the whole list (event delegation): rows can be replaced without re-binding.
   var listBody = document.querySelector('#list tbody');
@@ -423,6 +429,7 @@
   document.body.classList.toggle('show-hidden', showHidden);
   updateSummary();
 
+  function loadGitStatus() {
   fetch(apiUrl('git_status?path=' + encodeURIComponent(p))).then(function (r) { return r.json(); }).then(function (data) {
     if (!data || !data.is_git) return;
     var pill = document.getElementById('gitRepoPill');
@@ -441,6 +448,38 @@
       nmSpan.appendChild(dot);
     });
   }).catch(function () {});
+  }
+  loadGitStatus();
+
+  // Refresh the open folder in place after a change made here (create, upload, rename, delete, paste...): the new
+  // rows replace the old ones, search / hidden files / selection are kept, no page reload. Anything unexpected
+  // (signed out, error, other build, no list) -> a normal reload, as before.
+  var refreshSeq = 0;
+  function refreshList(flashName) {
+    var my = ++refreshSeq;
+    return fetch(location.pathname + location.search, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual', headers: { 'Accept': 'text/html' } })
+      .then(function (r) {
+        if (r.type === 'opaqueredirect' || r.status !== 200) throw new Error('reload');
+        return r.text();
+      })
+      .then(function (html) {
+        if (my !== refreshSeq) return;   // a newer refresh is on its way
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var nb = doc.querySelector('#list tbody'), bm = doc.querySelector('meta[name="odp-build"]'), cm = document.querySelector('meta[name="odp-build"]');
+        if (!nb || !listBody || (bm && cm && bm.content !== cm.content)) throw new Error('reload');
+        var keep = selectMode ? selectedSet.map(function (it) { return it.name; }) : [];
+        listBody.innerHTML = nb.innerHTML;
+        setupRows();
+        selectedSet = [];
+        keep.forEach(function (n) { var tr = rowMapByName[n]; if (tr && tr._item) { selectedSet.push(tr._item); tr.classList.add('selected'); } });
+        applyHidden(false);   // summary, batch bar, search filter
+        loadGitStatus();
+        var fl = flashName && rowMapByName[flashName];
+        if (fl) { fl.classList.add('odp-flash'); setTimeout(function () { fl.classList.remove('odp-flash'); }, 1400); }
+      })
+      .catch(function () { location.reload(); });
+  }
+  X.listChanged = function (name) { return refreshList(name); };   // used by js/odp-editor.js after a save
 
   // 5. iOS Mini Background Audio Player
   var bgAudioBar = document.getElementById('bgAudioBar'), bgAudioEl = document.getElementById('bgAudioEl');
@@ -608,7 +647,7 @@
           function createIt(finalName) {
             var fx = /\.([a-z0-9]+)$/i.exec(finalName), fext = fx ? fx[1].toLowerCase() : 'yaml';
             fetch(buildWebdavUrl(encodeURIComponent(finalName)), { method: 'PUT', credentials: 'same-origin', body: '' }).then(function (r) {
-              if (r.ok || r.status === 201 || r.status === 204) openCodeEditor(finalName, encodeURIComponent(finalName), fext, true);
+              if (r.ok || r.status === 201 || r.status === 204) { refreshList(finalName); openCodeEditor(finalName, encodeURIComponent(finalName), fext, true); }
               else showToast('Error: HTTP ' + r.status);
             });
           }
@@ -647,7 +686,7 @@
           var clean = name.trim().replace(/^\/+|\/+$/g, '');
           function mk(finalName) {
             fetch(buildWebdavUrl(encodeURIComponent(finalName) + '/'), { method: 'MKCOL', credentials: 'same-origin' }).then(function (r) {
-              if (r.ok || r.status === 201) { showToast('Folder created'); setTimeout(function () { location.reload(); }, 400); }
+              if (r.ok || r.status === 201) { showToast('Folder created'); refreshList(finalName); }
               else if (r.status === 405) showToast('"' + finalName + '" already exists');
               else showToast('Error: HTTP ' + r.status);
             });
@@ -694,10 +733,10 @@
         uploadProg.classList.remove('show');
         if (failed.length) {
           showToast('Uploaded ' + (files.length - failed.length) + ', FAILED: ' + failed.join(', '));
-          setTimeout(function () { location.reload(); }, 3500);
+          refreshList();
         } else {
           showToast('Uploaded ' + files.length + ' file(s)!');
-          setTimeout(function () { location.reload(); }, 400);
+          refreshList(files.length === 1 ? files[0].name : null);
         }
         return;
       }
@@ -947,7 +986,7 @@
               if (!res || !res.ok) { showToast((res && res.error) || 'Failed to change permissions'); return; }
               if (!res.changed) { showToast('Not changed (read-only or not permitted)'); return; }
               showToast('✓ ' + res.mode + ' applied' + (res.changed > 1 ? ' to ' + res.changed + ' items' : '') + (res.failed ? ' (' + res.failed + ' failed)' : ''));
-              setTimeout(function () { location.reload(); }, 900);
+              refreshList(item.name);
             })
             .catch(function () { showToast('Failed (network)'); });
         }},
@@ -1008,7 +1047,7 @@
           if (!validName(dupName)) { showToast('Invalid name'); return; }
           var destInternal = p + encodeURIComponent(dupName.trim()) + (item.isDir ? '/' : '');
           fetch(buildWebdavUrl(item.href), { method: 'COPY', credentials: 'same-origin', headers: { 'Destination': buildDestinationHeader(destInternal), 'Overwrite': 'F' } }).then(function (r) {
-            if (r.ok || r.status === 201 || r.status === 204) { showToast('Duplicated'); setTimeout(function () { location.reload(); }, 400); }
+            if (r.ok || r.status === 201 || r.status === 204) { showToast('Duplicated'); refreshList(dupName.trim()); }
             else { reportDavError('Duplicate', r); }
           }).catch(function () { reportDavError('Duplicate', null); });
         }},
@@ -1030,7 +1069,7 @@
           if (!validName(newName)) { showToast('Invalid name'); return; }
           var destInternal = p + encodeURIComponent(newName.trim()) + (item.isDir ? '/' : '');
           fetch(buildWebdavUrl(item.href), { method: 'MOVE', credentials: 'same-origin', headers: { 'Destination': buildDestinationHeader(destInternal), 'Overwrite': 'F' } }).then(function (r) {
-            if (r.ok || r.status === 201 || r.status === 204) { showToast('Renamed'); setTimeout(function () { location.reload(); }, 400); }
+            if (r.ok || r.status === 201 || r.status === 204) { showToast('Renamed'); refreshList(newName.trim()); }
             else { reportDavError('Rename', r); }
           }).catch(function () { reportDavError('Rename', null); });
         }},
@@ -1047,7 +1086,7 @@
       buttons: [
         { label: 'Delete Permanently', role: 'danger', onClick: function () {
           fetch(buildWebdavUrl(item.href), { method: 'DELETE', credentials: 'same-origin' }).then(function (r) {
-            if (r.ok || r.status === 200 || r.status === 204) { showToast('Deleted ' + item.name); setTimeout(function () { location.reload(); }, 400); }
+            if (r.ok || r.status === 200 || r.status === 204) { showToast('Deleted ' + item.name); refreshList(); }
             else { reportDavError('Delete', r); }
           }).catch(function () { reportDavError('Delete', null); });
         }},
@@ -1172,8 +1211,10 @@
             return fetch(ingressPrefix + it.internalPath, { method: 'DELETE', credentials: 'same-origin' }).catch(function () { return { ok: false, status: 0 }; });
           })).then(function (rs) {
             var bad = rs.filter(function (r) { return !r.ok; }).length;
-            if (bad) { showToast(bad + ' of ' + rs.length + ' item(s) could not be deleted'); setTimeout(function () { location.reload(); }, 2200); }
-            else location.reload();
+            if (bad) showToast(bad + ' of ' + rs.length + ' item(s) could not be deleted');
+            else showToast('Deleted ' + plural(rs.length, 'item'));
+            if (selectMode) btnSelectMode.click();
+            refreshList();
           });
         }},
         { label: 'Cancel', role: 'cancel' }
@@ -1214,11 +1255,12 @@
         var bad = rs.filter(function (r) { return !r.ok; });
         if (bad.length) {
           reportDavError(clip.mode === 'MOVE' ? 'Move' : 'Copy', bad[0]);
-          setTimeout(function () { location.reload(); }, 2600);
+          refreshList();
           return;
         }
-        if (clip.mode === 'MOVE' && !skipped) ssDel('wpro_clip');
-        location.reload();
+        if (clip.mode === 'MOVE' && !skipped) { ssDel('wpro_clip'); refreshClipBar(); }
+        showToast(clip.mode === 'MOVE' ? 'Moved' : 'Pasted');
+        refreshList(jobs.length === 1 ? decodeURIComponent(jobs[0].dest.replace(/\/$/, '').split('/').pop()) : null);
       });
     });
   });

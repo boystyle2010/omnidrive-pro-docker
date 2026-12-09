@@ -339,3 +339,8 @@
     background: rgba(255,69,58,.2);
     box-shadow: 0 0 20px rgba(255,69,58,.4);
   }
+
+/* Row just created / renamed / pasted: brief accent glow after the in-place list refresh. */
+html #list tr.odp-flash { animation: odp-flash 1.4s ease-out; }
+@keyframes odp-flash { 0%, 35% { background: rgba(var(--acc-rgb, 10,132,255), .22); } 100% { background: rgba(var(--acc-rgb, 10,132,255), 0); } }
+@media (prefers-reduced-motion: reduce) { html #list tr.odp-flash { animation: none; } }
