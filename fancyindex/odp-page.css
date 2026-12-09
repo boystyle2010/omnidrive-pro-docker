@@ -27,6 +27,8 @@
   }
   .clip-bar.show,.batch-bar.show{display:flex!important;animation:sheetUp .2s cubic-bezier(.2,.9,.3,1)}
   .batch-bar{flex-direction:column;align-items:stretch;gap:9px}
+  /* Selecting items: the selection bar takes the place of the clipboard bar (both sit at the bottom); the clipboard is kept and its bar returns on Done. */
+  body.select-mode .clip-bar.show{display:none!important}
   .batch-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
   .batch-actions{display:flex;gap:6px}
   .batch-actions .clip-btn{flex:1;padding:0 6px}
@@ -344,3 +346,8 @@
 html #list tr.odp-flash { animation: odp-flash 1.4s ease-out; }
 @keyframes odp-flash { 0%, 35% { background: rgba(var(--acc-rgb, 10,132,255), .22); } 100% { background: rgba(var(--acc-rgb, 10,132,255), 0); } }
 @media (prefers-reduced-motion: reduce) { html #list tr.odp-flash { animation: none; } }
+/* T4 (folders open in place): the tapped folder lights up at once; after 150 ms without the list a thin bar runs on top */
+html #list tr.odp-tap, html #list tr.odp-tap td { background: rgba(var(--acc-rgb, 10,132,255), .16); }
+html #odpNavBar { position: fixed; top: 0; left: 0; height: 2.5px; width: 0; opacity: 0; z-index: 400; pointer-events: none;
+  background: linear-gradient(90deg, rgba(var(--acc-a, 14,165,233), 1), rgba(var(--acc-b, 79,70,229), 1)); border-radius: 0 2px 2px 0; }
+html.odp-nav-busy #odpNavBar { opacity: 1; width: 82%; transition: width 6s cubic-bezier(.08,.8,.2,1), opacity .15s; }
