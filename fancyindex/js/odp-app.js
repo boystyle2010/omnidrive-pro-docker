@@ -90,7 +90,7 @@
   }
   // Files created directly at Root are NOT persistent (Root is rebuilt on every container start).
   function requireFolder() {
-    if (typeof segs !== 'undefined' && !segs.length) {
+    if (!segs.length) {
       showToast('Open a folder first — files at Root are not saved');
       return false;
     }
@@ -241,11 +241,17 @@
     if (hosBack) hosBack.addEventListener('click', function () { hosPost('homeos:close'); });
     hosPost('homeos:ready');
   }
-  var p = location.pathname.replace(/^\/api\/hassio_ingress\/[^\/]+/, '');
-  if (homeosPrefix) p = p.slice(homeosPrefix.length);
-  p = p || '/';
-  if (!/\/$/.test(p)) p += '/';
-  var segs = p.split('/').filter(Boolean).map(function (s) { try { return decodeURIComponent(s); } catch (e) { return s; } });
+  // The open folder (URL-encoded, "/a%20b/") and its decoded parts; read again from the URL after each in-page folder change (T4).
+  var p = '/', segs = [];
+  function readPath() {
+    var q = location.pathname.replace(/^\/api\/hassio_ingress\/[^\/]+/, '');
+    if (homeosPrefix) q = q.slice(homeosPrefix.length);
+    q = q || '/';
+    if (!/\/$/.test(q)) q += '/';
+    p = q;
+    segs = q.split('/').filter(Boolean).map(function (s) { try { return decodeURIComponent(s); } catch (e) { return s; } });
+  }
+  readPath();
 
   var btnLogout = document.getElementById('btnLogout');
   if (!ingressPrefix && btnLogout) {
@@ -326,21 +332,24 @@
   var appTitle = homeosPrefix ? 'File Manager' : 'OmniDrive Pro';
   // The header is the app bar (like AppManager Pro / Home OS): the app name stays, the folder is in the breadcrumbs.
   document.getElementById('title').textContent = homeosPrefix ? 'File Manager' : 'OmniDrive';
-  document.title = segs.length ? segs[segs.length - 1] + ' \u2022 ' + appTitle : appTitle;
-  var nav = document.getElementById('nav'), back = document.getElementById('back');
-  if (segs.length) {
-    back.querySelector('span').textContent = segs.length > 1 ? segs[segs.length - 2] : 'Home';
-    nav.classList.add('show');
-  }
+  var nav = document.getElementById('nav'), back = document.getElementById('back'), crumbsEl = document.getElementById('crumbs');
   var homeIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5z"/></svg>';
-  var html = segs.length ? '<a href="' + up(segs.length) + '">' + homeIcon + 'Home</a>' : '<b data-copy="/">' + homeIcon + 'Home</b>';
-  segs.forEach(function (s, i) {
-    var last = i === segs.length - 1, fullPath = '/' + segs.slice(0, i + 1).join('/');
-    html += '<span class="sep">›</span>' + (last ? '<b data-copy="' + esc(fullPath) + '">' + esc(s) + '</b>' : '<a href="' + up(segs.length - 1 - i) + '">' + esc(s) + '</a>');
-  });
-  var crumbsEl = document.getElementById('crumbs');
-  crumbsEl.innerHTML = html; crumbsEl.scrollLeft = crumbsEl.scrollWidth;
+  // Page title, back button and breadcrumbs of the open folder (links are relative to the folder URL).
+  function renderPath() {
+    document.title = segs.length ? segs[segs.length - 1] + ' \u2022 ' + appTitle : appTitle;
+    back.querySelector('span').textContent = segs.length > 1 ? segs[segs.length - 2] : 'Home';
+    nav.classList.toggle('show', segs.length > 0);
+    var html = segs.length ? '<a href="' + up(segs.length) + '">' + homeIcon + 'Home</a>' : '<b data-copy="/">' + homeIcon + 'Home</b>';
+    segs.forEach(function (s, i) {
+      var last = i === segs.length - 1, fullPath = '/' + segs.slice(0, i + 1).join('/');
+      html += '<span class="sep">›</span>' + (last ? '<b data-copy="' + esc(fullPath) + '">' + esc(s) + '</b>' : '<a href="' + up(segs.length - 1 - i) + '">' + esc(s) + '</a>');
+    });
+    crumbsEl.innerHTML = html; crumbsEl.scrollLeft = crumbsEl.scrollWidth;
+  }
+  renderPath();
   crumbsEl.addEventListener('click', function (e) {
+    var a = e.target.closest('a[href]');
+    if (a && plainClick(e)) { e.preventDefault(); navigate(a.href, true); return; }
     var b = e.target.closest('b[data-copy]');
     if (b && navigator.clipboard) { navigator.clipboard.writeText(b.getAttribute('data-copy')); showToast('Copied path: ' + b.getAttribute('data-copy')); }
   });
@@ -386,7 +395,8 @@
     a.innerHTML = CHECK_ICON + (isDir ? FOLDER : fileIcon(label)) + '<span class="nm"><span class="nm-txt">' + esc(label) + '</span></span>';
     tr.setAttribute('data-n', label.toLowerCase());
     rowMapByName[label] = tr;
-    var itemObj = { name: label, href: href, isDir: isDir, internalPath: p + encodeURIComponent(label) + (isDir ? '/' : '') };
+    // Full URL: an item keeps pointing at its own folder even after the page moved to another folder (T4).
+    var itemObj = { name: label, href: new URL(href, location.href).href, isDir: isDir, internalPath: p + encodeURIComponent(label) + (isDir ? '/' : '') };
     tr._item = itemObj;
     var szCell = tr.querySelector('td.size');
     itemObj.bytes = szCell ? parseSizeText(szCell.textContent) : null;
@@ -403,7 +413,11 @@
   var listBody = document.querySelector('#list tbody');
   if (listBody) listBody.addEventListener('click', function (e) {
     var tr = e.target.closest ? e.target.closest('tr') : null, itemObj = tr && tr._item;
-    if (!itemObj) return;   // parent / system rows: plain links
+    if (!itemObj) {   // parent row ("../") opens in place too; system rows: plain links
+      var pa = tr && tr.classList.contains('parent') && e.target.closest('a[href]');
+      if (pa && plainClick(e)) { e.preventDefault(); tr.classList.add('odp-tap'); navigate(pa.href, true); }
+      return;
+    }
     e.preventDefault();
     if (e.target.closest('.more-btn')) { e.stopPropagation(); openActionSheet(itemObj); return; }
     if (selectMode) {
@@ -412,7 +426,7 @@
       else { selectedSet.splice(idx, 1); tr.classList.remove('selected'); }
       updateBatchUI(); return;
     }
-    if (itemObj.isDir) location.href = itemObj.href; else openSmartViewer(itemObj);
+    if (itemObj.isDir) { tr.classList.add('odp-tap'); navigate(itemObj.href, true); } else openSmartViewer(itemObj);
   });
 
   function updateSummary() {
@@ -429,9 +443,12 @@
   document.body.classList.toggle('show-hidden', showHidden);
   updateSummary();
 
+  var gitSeq = 0;
   function loadGitStatus() {
+  var my = ++gitSeq, pill0 = document.getElementById('gitRepoPill');
   fetch(apiUrl('git_status?path=' + encodeURIComponent(p))).then(function (r) { return r.json(); }).then(function (data) {
-    if (!data || !data.is_git) return;
+    if (my !== gitSeq) return;   // another folder is open by now
+    if (!data || !data.is_git) { pill0.classList.remove('show'); return; }
     var pill = document.getElementById('gitRepoPill');
     document.getElementById('gitBranchName').textContent = data.branch || 'git';
     pill.classList.add('show');
@@ -456,6 +473,7 @@
   // (signed out, error, other build, no list) -> a normal reload, as before.
   var refreshSeq = 0;
   function refreshList(flashName) {
+    if (navCtl) return Promise.resolve();   // a folder change is loading: it brings the fresh list
     var my = ++refreshSeq;
     return fetch(location.pathname + location.search, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual', headers: { 'Accept': 'text/html' } })
       .then(function (r) {
@@ -480,6 +498,94 @@
       .catch(function () { location.reload(); });
   }
   X.listChanged = function (name) { return refreshList(name); };   // used by js/odp-editor.js after a save
+
+  // ---- T4: open folders without reloading the page ---------------------------------------------------------------
+  // Tapping a folder / breadcrumb / back fetches the folder's listing (same HTML page nginx sends), swaps the rows,
+  // path, title and stats, and adds a history entry (pushState). Back / Forward / iPhone swipe-back -> popstate -> the
+  // same in-place load. Always correct over fast: a newer tap cancels the older request (AbortController), and
+  // anything unexpected (signed out -> redirect, error, other build, no list, cross-origin) falls back to a normal
+  // page load of that URL, exactly as before T4. A dialog / editor / settings screen open during Back -> normal load.
+  var navCtl = null, navSlow = 0, sortSel = null;   // sortSel: the sort <select> (section 10)
+  var navBar = document.createElement('div'); navBar.id = 'odpNavBar'; navBar.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(navBar);
+  function plainClick(e) { return !(e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey); }
+  function overlayOpen() {
+    var dlg = document.getElementById('iosDialogMask'), ed = document.getElementById('editorModal'), su = document.getElementById('suiteModal'), sh = document.getElementById('sheet');
+    return [dlg, ed, su, sh].some(function (el) { return el && el.classList.contains('show'); }) || document.body.classList.contains('odp-set-open');
+  }
+  function saveScroll() {
+    try { history.replaceState({ odp: 1, y: window.scrollY || 0 }, '', location.href); } catch (e) {}
+  }
+  var scrollT = 0;
+  window.addEventListener('scroll', function () { clearTimeout(scrollT); scrollT = setTimeout(function () { if (!navCtl) saveScroll(); }, 200); }, { passive: true });
+  try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) {}
+  function navEnd() {
+    clearTimeout(navSlow); navCtl = null;
+    document.documentElement.classList.remove('odp-nav-busy', 'odp-nav');
+    [].forEach.call(document.querySelectorAll('#list tr.odp-tap'), function (tr) { tr.classList.remove('odp-tap'); });
+  }
+  function syncSort() {
+    var cur = location.search.replace(/^\?/, ''), si = 0;
+    for (var i = 0; i < sortSel.options.length; i++) if (sortSel.options[i].value === cur) si = i;
+    sortSel.selectedIndex = si;
+    [].forEach.call(document.querySelectorAll('.sort-menu button'), function (b) { b.classList.toggle('cur', b.getAttribute('data-v') === sortSel.options[si].value); });
+  }
+  // Puts the folder now in the URL on screen: rows from the fetched page, path, title, stats, git, sort.
+  function showFolder(tbodyHtml, y) {
+    if (selectMode) btnSelectMode.click();   // leave select mode (selection belonged to the old folder)
+    if (qInput.value) { qInput.value = ''; }
+    readPath(); renderPath();
+    listBody.innerHTML = tbodyHtml;
+    setupRows();
+    applyHidden(false);   // summary, batch bar, search filter
+    syncSort();
+    loadGitStatus();
+    window.scrollTo(0, y || 0);
+    scrollCrumbs();
+    // header.html checks pages shown from a cache against this time (sign-out guard), per URL
+    try { sessionStorage.setItem('odp_t:' + location.pathname, String(Date.now())); } catch (e) {}
+  }
+  function navigate(url, push, y) {
+    var target;
+    try { target = new URL(url, location.href); } catch (e) { location.href = url; return; }
+    target.hash = '';
+    if (target.origin !== location.origin || !listBody || !window.history || !history.pushState) { location.href = target.href; return; }
+    if (push && target.href === location.href && !navCtl) { refreshList(); return; }   // same folder: refresh only
+    if (navCtl) navCtl.abort();
+    var ctl = window.AbortController ? new AbortController() : { abort: function () {}, signal: undefined };
+    navCtl = ctl;
+    ++refreshSeq;   // a refresh of the old folder still on its way is dropped
+    clearTimeout(navSlow);
+    document.documentElement.classList.add('odp-nav');   // loading a folder (tests wait for it to go); the visible bar comes after 150 ms
+    navSlow = setTimeout(function () { if (navCtl === ctl) document.documentElement.classList.add('odp-nav-busy'); }, 150);
+    fetch(target.href, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual', headers: { 'Accept': 'text/html' }, signal: ctl.signal })
+      .then(function (r) {
+        if (r.type === 'opaqueredirect' || r.status !== 200) throw new Error('full');
+        return r.text();
+      })
+      .then(function (html) {
+        if (navCtl !== ctl) return;   // a newer tap won
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var nb = doc.querySelector('#list tbody'), bm = doc.querySelector('meta[name="odp-build"]'), cm = document.querySelector('meta[name="odp-build"]');
+        if (!nb || (bm && cm && bm.content !== cm.content) || (!bm) !== (!cm)) throw new Error('full');
+        if (push) { saveScroll(); history.pushState({ odp: 1, y: 0 }, '', target.href); }
+        navEnd();
+        showFolder(nb.innerHTML, y);
+      })
+      .catch(function (e) {
+        if (navCtl !== ctl) return;   // cancelled by a newer tap
+        navEnd();
+        if (push) location.href = target.href; else location.reload();
+      });
+  }
+  window.addEventListener('popstate', function (e) {
+    if (overlayOpen()) { location.reload(); return; }
+    navigate(location.href, false, e.state && e.state.y);
+  });
+  back.addEventListener('click', function (e) {
+    if (!plainClick(e)) return;
+    e.preventDefault(); navigate(back.href, true);
+  });
 
   // 5. iOS Mini Background Audio Player
   var bgAudioBar = document.getElementById('bgAudioBar'), bgAudioEl = document.getElementById('bgAudioEl');
@@ -727,6 +833,8 @@
     });
   }
   function runUpload(plan) {
+    // Folder captured now: the page may move to another folder while files are still uploading (T4).
+    var dirUrl = location.pathname.replace(/\/?$/, '/');
     uploadProg.classList.add('show'); var idx = 0, failed = [], files = plan;
     function next() {
       if (idx >= files.length) {
@@ -741,7 +849,7 @@
         return;
       }
       var job = files[idx++], f = { name: job.name, file: job.file }, xhr = new XMLHttpRequest();
-      xhr.open('PUT', buildWebdavUrl(encodeURIComponent(job.name)), true);
+      xhr.open('PUT', dirUrl + encodeURIComponent(job.name), true);
       xhr.upload.onprogress = function (e) {
         if (e.lengthComputable) { var pct = Math.round((e.loaded / e.total) * 100); uploadText.textContent = 'Uploading ' + f.name + ' (' + pct + '%)'; progBar.style.width = pct + '%'; }
       };
@@ -1279,6 +1387,7 @@
   var s = document.getElementById('sort'), cur = location.search.replace(/^\?/, '');
   if (cur) for (var i = 0; i < s.options.length; i++) if (s.options[i].value === cur) s.selectedIndex = i;
   s.addEventListener('change', function () { location.search = '?' + this.value; });
+  sortSel = s;
 
   var viewBtn = document.getElementById('viewBtn'), viewIcon = document.getElementById('viewIcon');
   var gridSvg = '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>';

@@ -58,6 +58,15 @@ for (const base of process.argv.slice(2)) {
     await page.click(`#iosDlgBtns .ios-dlg-btn:has-text("${button}")`);
   };
   const afterReload = async (fn) => { await Promise.all([page.waitForEvent('load', { timeout: 10000 }), fn()]); await ready(); };
+  // T4: folders open in place (no page load): the marker survives, the URL and the list follow.
+  const navInPlace = async (fn, pathEnd) => {
+    await page.evaluate(() => { window.__odpNoReload = 1; });
+    await fn();
+    await page.waitForFunction((end) => decodeURIComponent(location.pathname).endsWith(end) &&
+      !document.documentElement.classList.contains('odp-nav'), pathEnd, { timeout: 10000 });
+    await page.waitForTimeout(150);
+    return page.evaluate(() => window.__odpNoReload === 1);
+  };
   const onDisk = (rel) => fs.existsSync(path.join(root, rel));
   // Create / upload / rename / delete must update the list in place: no page load, the marker survives.
   const inPlace = async (fn, pred, arg) => {
@@ -81,34 +90,81 @@ for (const base of process.argv.slice(2)) {
     check(/3 folders .* 25 files/.test(s.stat), 'open: stats "3 folders • 25 files"', s.stat);
     check(/^Docs\b/.test(s.title), 'open: title is the folder name', s.title);
 
-    // 2. Tap a folder
-    await afterReload(() => tapRow('Sub folder'));
+    // 2. Tap a folder (opens in place: no page load)
+    await page.evaluate(() => window.scrollTo(0, 300));
+    let kept0 = await navInPlace(() => page.evaluate((sel) => document.querySelector(sel).click(), rowSel('Sub folder') + ' .nm'), `/${T}/Docs/Sub folder/`);
     s = await state();
+    check(kept0, 'tap folder: opens in place (no page load)');
     check(s.path.endsWith(`/${T}/Docs/Sub folder/`) && s.names.join() === 'inside.txt', 'tap folder: opens it with its content', s);
     check(/0 folders .* 1 file\b/.test(s.stat), 'tap folder: stats follow', s.stat);
+    check(/^Sub folder\b/.test(s.title), 'tap folder: title follows', s.title);
+    check(await page.evaluate(() => document.getElementById('nav').classList.contains('show') && /Docs/.test(document.getElementById('crumbs').textContent) && /Sub folder/.test(document.getElementById('crumbs').textContent)), 'tap folder: breadcrumbs follow');
+    check(await page.evaluate(() => window.ODPX.path()).then(v => v.endsWith('/Docs/Sub%20folder/')), 'tap folder: ODPX.path() follows');
+    check(await page.evaluate(() => window.scrollY) === 0, 'tap folder: new folder starts at the top');
 
-    // 3. Back / Forward
-    await page.goBack(); await ready(); await page.waitForTimeout(400);
+    // 3. Back / Forward (popstate, in place; Back returns to the scroll position)
+    kept0 = await navInPlace(() => page.goBack(), `/${T}/Docs/`);
     s = await state();
+    check(kept0, 'Back: in place (no page load)');
     check(s.path.endsWith(`/${T}/Docs/`) && s.names.length === 28, 'Back: parent folder with its 28 items', s.path);
-    await page.goForward(); await ready(); await page.waitForTimeout(400);
+    check(Math.abs(await page.evaluate(() => window.scrollY) - 300) < 5, 'Back: scroll position restored', await page.evaluate(() => window.scrollY));
+    kept0 = await navInPlace(() => page.goForward(), '/Docs/Sub folder/');
     s = await state();
-    check(s.path.endsWith('/Docs/Sub folder/') && s.names.join() === 'inside.txt', 'Forward: sub folder again', s.path);
+    check(kept0 && s.path.endsWith('/Docs/Sub folder/') && s.names.join() === 'inside.txt', 'Forward: sub folder again, in place', s.path);
+
+    // 3b. Breadcrumb + back button open in place; select mode and search do not leak into the next folder
+    kept0 = await navInPlace(() => page.click('#crumbs a:has-text("Docs")'), `/${T}/Docs/`);
+    s = await state();
+    check(kept0 && s.names.length === 28, 'breadcrumb: parent opens in place', s.path);
+    await page.fill('#q', 'oth');
+    await page.click('#btnSelectMode');
+    await page.evaluate((sel) => document.querySelector(sel).click(), rowSel('Other') + ' .nm');
+    await page.waitForTimeout(400);
+    check((await state()).path.endsWith(`/${T}/Docs/`) && await page.evaluate((sel) => document.querySelector(sel).classList.contains('selected'), rowSel('Other')), 'select mode: tapping a folder selects it (does not open)');
+    const why = await page.evaluate(() => { const b = document.getElementById('btnSelectMode').getBoundingClientRect(); const el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return el && (el.id || el.className); });
+    if (why && !/btnSelectMode|select-toggle/.test(String(why))) console.log('  (note) select button covered by', why);
+    await page.evaluate(() => document.getElementById('btnSelectMode').click());
+    kept0 = await navInPlace(() => tapRow('Other'), '/Docs/Other/');
+    check(kept0 && await page.evaluate(() => document.getElementById('q').value === '' && !document.body.classList.contains('select-mode')), 'folder change: search cleared, not in select mode');
+    s = await state();
+    check(s.names.join() === 'other.txt', 'folder change: rows visible after the search was cleared', s.names);
+    kept0 = await navInPlace(() => page.click('#back'), `/${T}/Docs/`);
+    check(kept0 && (await state()).names.length === 28, 'back button: parent opens in place');
+    kept0 = await navInPlace(() => page.click('#crumbs a:has-text("Home")'), '/');
+    check(kept0 && await page.evaluate(() => !document.getElementById('nav').classList.contains('show')), 'Home crumb: root opens in place, back button hidden');
 
     // 4. Two quick taps: only the second folder may end up on screen
     await goto('Docs/');
     await page.evaluate(([a, b]) => { document.querySelector(a).click(); document.querySelector(b).click(); },
       [rowSel('Sub folder') + ' .nm', rowSel('Other') + ' .nm']);
-    for (let i = 0; i < 20; i++) {   // the first navigation is cancelled by the second one: wait for whatever settles
-      await page.waitForTimeout(300);
-      try { if (await page.evaluate(() => document.readyState === 'complete' && document.documentElement.classList.contains('odp-ready'))) break; } catch (e) {}
-    }
-    await page.waitForTimeout(500); await ready();
+    await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith('/Docs/Other/') && !document.documentElement.classList.contains('odp-nav'), null, { timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(800);
     s = await state();
     check(s.path.endsWith('/Docs/Other/') && s.names.join() === 'other.txt', 'two quick taps: the folder tapped last is shown', s);
+    kept0 = await navInPlace(() => page.goBack(), `/${T}/Docs/`);
+    check(kept0 && (await state()).names.length === 28, 'two quick taps: one history entry (Back = Docs)');
 
-    // 5. Create a folder in a sub folder (must land in THAT folder)
-    await goto('Docs/Sub folder/');
+    // 4b. Fallbacks to a normal page load: other build (image updated meanwhile), dialog open during Back
+    await goto('Docs/');
+    await page.evaluate(() => { document.querySelector('meta[name="odp-build"]').content = 'old-build'; window.__odpNoReload = 1; });
+    await afterReload(() => tapRow('Other'));
+    check(await page.evaluate(() => window.__odpNoReload !== 1 && decodeURIComponent(location.pathname).endsWith('/Docs/Other/')), 'other build: normal page load of the folder');
+    await page.click(rowSel('other.txt') + ' .more-btn');
+    await page.evaluate(() => { window.__odpNoReload = 1; });
+    await afterReload(() => page.goBack());
+    check(await page.evaluate(() => window.__odpNoReload !== 1 && decodeURIComponent(location.pathname).endsWith('/Docs/') && document.querySelectorAll('#list tbody tr').length > 20), 'Back with the ⋯ sheet open: normal page load (no stale sheet)');
+
+    // 4c. Clipboard bar steps aside while selecting
+    await page.evaluate(() => sessionStorage.setItem('wpro_clip', JSON.stringify({ mode: 'COPY', items: [{ name: 'x', internalPath: '/x', isDir: false }] })));
+    await goto('Docs/');
+    const clipVis = () => page.evaluate(() => getComputedStyle(document.getElementById('clipBar')).display !== 'none');
+    const c1 = await clipVis(); await page.click('#btnSelectMode'); const c2 = await clipVis(); await page.click('#btnSelectMode'); const c3 = await clipVis();
+    check(c1 && !c2 && c3, 'clipboard bar: hidden while selecting, back on Done', [c1, c2, c3]);
+    await page.evaluate(() => sessionStorage.removeItem('wpro_clip'));
+
+    // 5. Create a folder in a sub folder (must land in THAT folder, also when it was opened in place)
+    await goto('Docs/');
+    await navInPlace(() => tapRow('Sub folder'), '/Docs/Sub folder/');
     await page.click('#btnAdd'); await page.click('#btnNewDir');
     let kept = await inPlace(() => dialogInput('Made here', 'Create Folder'), has, 'Made here');
     s = await state();
@@ -157,15 +213,15 @@ for (const base of process.argv.slice(2)) {
 
     // 9. A change made by another device (SMB / SFTP) is shown when coming Back
     await goto('Docs/');
-    await afterReload(() => tapRow('Other'));
+    await navInPlace(() => tapRow('Other'), '/Docs/Other/');
     fs.writeFileSync(path.join(root, 'Docs', 'from-smb.txt'), 'x');
-    await page.goBack(); await ready(); await page.waitForTimeout(1500); await ready();
+    await navInPlace(() => page.goBack(), `/${T}/Docs/`);
     s = await state();
     check(s.names.includes('from-smb.txt'), 'Back after a change on another device: new file shown', s.names.length);
 
     // 10. Special names: open the folder and the file (content must be the right file)
     await goto('Docs/');
-    await afterReload(() => tapRow(SPECIAL));
+    await navInPlace(() => tapRow(SPECIAL), '/Docs/' + SPECIAL + '/');
     s = await state();
     check(s.path.endsWith('/Docs/' + SPECIAL + '/') && s.names.join() === 'tên file #1 & 😀.txt', 'special names: folder opens', s);
     await tapRow('tên file #1 & 😀.txt');
@@ -174,7 +230,8 @@ for (const base of process.argv.slice(2)) {
     check(/special content 42/.test(content), 'special names: file opens with its own content', content.slice(0, 40));
 
     // 11. Tools (js/odp-tools.js): they act on the folder that is open now
-    await goto('Docs/Sub folder/');
+    await goto('Docs/');
+    await navInPlace(() => tapRow('Sub folder'), '/Docs/Sub folder/');   // tools must follow an in-place folder change
     await page.evaluate(() => document.getElementById('btnSysTerm').click());
     await page.waitForSelector('#suiteModal.show', { timeout: 10000 }).catch(() => {});
     const termText = await page.evaluate(() => (document.getElementById('suiteBody') || {}).textContent || '');
