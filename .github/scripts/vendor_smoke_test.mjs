@@ -17,8 +17,10 @@ for (const url of process.argv.slice(2)) {
   page.on('dialog', d => { errs.push('dialog: ' + d.message()); d.dismiss(); });
 
   await page.goto(url);
-  await page.waitForFunction(() => window.ace && window.marked && window.DOMPurify && window.jsyaml && window.JSZip && window.Terminal,
-    null, { timeout: 15000 }).catch(() => {});
+  // Libraries load on demand (header.html ODP_NEED): none of them may run with the plain folder list
+  check(await ev(page, () => !window.ace && !window.marked && !window.jsyaml && !window.JSZip && !window.Terminal
+    && typeof window.ODP_NEED === 'function'), 'libraries are not loaded with the folder list (on demand)');
+  check(await ev(page, () => window.ODP_NEED('ace', 'md', 'yaml', 'zip', 'term').then(() => true)), 'ODP_NEED loads every library');
   const g = await page.evaluate(() => ({
     ace: typeof ace, marked: typeof (window.marked && marked.parse), DOMPurify: typeof (window.DOMPurify && DOMPurify.sanitize),
     jsyaml: typeof (window.jsyaml && jsyaml.loadAll), JSZip: typeof (window.JSZip && JSZip.loadAsync), Terminal: typeof window.Terminal

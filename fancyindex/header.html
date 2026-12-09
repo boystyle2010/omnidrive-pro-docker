@@ -174,11 +174,47 @@
     link('icon', 'icon.png');
     link('apple-touch-icon', 'icon.png');
     if (!m && !inHomeOS) link('manifest', 'manifest.json');
-    link('stylesheet', 'vendor/xterm.min.css' + V);
-    ['vendor/ace/ace.js', 'vendor/ace/ext-searchbox.js', 'vendor/marked.min.js', 'vendor/purify.min.js',
-     'vendor/js-yaml.min.js', 'vendor/jszip.min.js', 'vendor/xterm.min.js'].forEach(function (src) {
-      var sc = document.createElement('script'); sc.src = base + src + V; sc.async = false; head.appendChild(sc);
-    });
+    // Libraries load only when a tool needs them (T3): ODP_NEED('ace', 'yaml') -> Promise, each file once. After the
+    // list is shown, ODP_PREFETCH() warms the browser cache while idle so the editor / terminal still open instantly.
+    var LIBS = {
+      ace: ['vendor/ace/ace.js', 'vendor/ace/ext-searchbox.js'],
+      md: ['vendor/marked.min.js', 'vendor/purify.min.js'],
+      yaml: ['vendor/js-yaml.min.js'],
+      zip: ['vendor/jszip.min.js'],
+      term: ['vendor/xterm.min.css', 'vendor/xterm.min.js']
+    }, loading = {};
+    function loadFile(src) {
+      if (loading[src]) return loading[src];
+      return (loading[src] = new Promise(function (ok, fail) {
+        var css = /\.css$/.test(src), el = document.createElement(css ? 'link' : 'script');
+        if (css) { el.rel = 'stylesheet'; el.href = base + src + V; } else { el.src = base + src + V; el.async = false; }
+        el.onload = function () { ok(); };
+        el.onerror = function () { delete loading[src]; if (el.parentNode) el.parentNode.removeChild(el); fail(new Error('Could not load ' + src)); };
+        head.appendChild(el);
+      }));
+    }
+    window.ODP_NEED = function () {
+      return Promise.all([].map.call(arguments, function (name) {
+        return (LIBS[name] || []).reduce(function (pr, src) { return pr.then(function () { return loadFile(src); }); }, Promise.resolve());
+      }));
+    };
+    window.ODP_PREFETCH = function () {
+      try {
+        if (navigator.connection && navigator.connection.saveData) return;
+        if (sessionStorage.getItem('odp_pf') === V) return;   // once per tab and build
+        sessionStorage.setItem('odp_pf', V);
+      } catch (e) {}
+      var all = [];
+      Object.keys(LIBS).forEach(function (k) { all = all.concat(LIBS[k]); });
+      var next = function () {   // one file at a time, low priority: never competes with the folder list
+        var src = all.shift();
+        if (!src) return;
+        if (loading[src]) return next();
+        fetch(base + src + V, { credentials: 'same-origin', priority: 'low' }).then(function (r) { return r.blob(); }).then(next, next);
+      };
+      var go = function () { (window.requestIdleCallback || function (f) { setTimeout(f, 1200); })(next, { timeout: 4000 }); };
+      if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
+    };
   })();
 </script>
 <!-- Styles: odp-base.css (layout), odp-ui.css (UI layer, same family as AppManager Pro / Home OS), odp-page.css

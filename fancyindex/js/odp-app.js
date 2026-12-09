@@ -64,6 +64,12 @@
   function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
   function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
   function ssDel(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
+  // Libraries on demand (header.html ODP_NEED). A library that fails to load is reported and the tool falls back
+  // to its plain mode (textarea editor, raw Markdown, no YAML check, tar-style listing, plain terminal).
+  function needLibs(names) {
+    if (!window.ODP_NEED) return Promise.resolve();
+    return window.ODP_NEED.apply(null, names).catch(function (e) { showToast((e && e.message) || 'Could not load a library'); });
+  }
   // Safe Markdown rendering: always sanitized, never raw HTML from user files.
   function renderMarkdownSafe(raw) {
     if (window.marked && window.DOMPurify) return DOMPurify.sanitize(marked.parse(raw));
@@ -797,6 +803,8 @@
       if (size > MAX_ARCHIVE_BYTES) throw new Error('archive is ' + fmtBytes(size) + ' — too large to inspect in the browser, download it instead');
       return fetch(archUrl, { credentials: 'same-origin' });
     }).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+      return ext === 'zip' ? needLibs(['zip']).then(function () { return buf; }) : buf;
+    }).then(function (buf) {
       if (ext === 'zip' && window.JSZip) {
         return JSZip.loadAsync(buf).then(function (zip) {
           var items = [];
@@ -888,80 +896,85 @@
     edStatus.textContent = 'Loading...';
     edSave.disabled = true;
 
-    if (isBrandNewFile) {
-      edSave.disabled = false;
-      setEditorContent('', ext);
-      edStatus.textContent = 'UTF-8 • New File';
-      return;
-    }
-
-    function loadEditorText() {
-    var sep = currentEditUrl.indexOf('?') === -1 ? '?' : '&';
-    fetch(currentEditUrl + sep + '_ts=' + Date.now(), {
-      cache: 'no-store',
-      credentials: 'same-origin',
-      headers: { 'Accept': 'text/plain, */*' }
-    }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.text();
-    }).then(function (txt) {
-      edSave.disabled = false;
-      setEditorContent(txt, ext);
-      // Binary guard: decoding binary data as UTF-8 is lossy, so saving would corrupt the file.
-      if (txt.indexOf('\u0000') !== -1 || txt.indexOf('�') !== -1) {
-        edSave.disabled = true; edArea.readOnly = true;
-        if (aceEditor) aceEditor.setReadOnly(true);
-        edStatus.textContent = 'Binary file • read-only';
-        showIosDialog({
-          type: 'warn',
-          title: 'Binary File Detected',
-          message: '<b>' + esc(label) + '</b> does not look like a text file. Saving it from the text editor would corrupt it, so it was opened read-only.',
-          buttons: [
-            { label: 'Hex Inspector', role: 'primary', onClick: function () { openHexViewer(label, href); } },
-            { label: 'Edit Anyway (risky)', role: 'danger', onClick: function () {
-              edSave.disabled = false; edArea.readOnly = false;
-              if (aceEditor) aceEditor.setReadOnly(false);
-              edStatus.textContent = 'Editing binary — save at your own risk';
-            }},
-            { label: 'Close', role: 'cancel', onClick: function () { forceCloseEditor(); } }
-          ]
-        });
+    // Editor libraries first (loaded once, usually already prefetched); ignore if another file was opened meanwhile
+    var myUrl = currentEditUrl;
+    needLibs(['ace', 'yaml'].concat(isMarkdownFile ? ['md'] : [])).then(function () {
+      if (currentEditUrl !== myUrl || !editorModal.classList.contains('show')) return;
+      if (isBrandNewFile) {
+        edSave.disabled = false;
+        setEditorContent('', ext);
+        edStatus.textContent = 'UTF-8 • New File';
         return;
       }
-      var lineCount = txt ? txt.split('\n').length : 1;
-      edStatus.textContent = 'UTF-8 • ' + lineCount + (lineCount === 1 ? ' line' : ' lines') + (txt === '' ? ' (Empty file)' : '');
-      if (isMarkdownFile && txt.trim().length > 0) toggleMarkdownPreview(true);
-    }).catch(function (err) {
-      edSave.disabled = true;
-      edStatus.textContent = 'Load Error';
-      showIosDialog({
-        type: 'danger',
-        title: 'Could Not Load File',
-        message: 'Failed to load <b>' + esc(label) + '</b> (' + esc(err.message) + '). Saving is disabled to protect your existing file.',
-        buttons: [
-          { label: 'Retry Loading', role: 'primary', onClick: function () { openCodeEditor(label, href, ext, false); } },
-          { label: 'Close Editor', role: 'cancel', onClick: function () { forceCloseEditor(); } }
-        ]
+
+      function loadEditorText() {
+      var sep = currentEditUrl.indexOf('?') === -1 ? '?' : '&';
+      fetch(currentEditUrl + sep + '_ts=' + Date.now(), {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'Accept': 'text/plain, */*' }
+      }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      }).then(function (txt) {
+        edSave.disabled = false;
+        setEditorContent(txt, ext);
+        // Binary guard: decoding binary data as UTF-8 is lossy, so saving would corrupt the file.
+        if (txt.indexOf('\u0000') !== -1 || txt.indexOf('�') !== -1) {
+          edSave.disabled = true; edArea.readOnly = true;
+          if (aceEditor) aceEditor.setReadOnly(true);
+          edStatus.textContent = 'Binary file • read-only';
+          showIosDialog({
+            type: 'warn',
+            title: 'Binary File Detected',
+            message: '<b>' + esc(label) + '</b> does not look like a text file. Saving it from the text editor would corrupt it, so it was opened read-only.',
+            buttons: [
+              { label: 'Hex Inspector', role: 'primary', onClick: function () { openHexViewer(label, href); } },
+              { label: 'Edit Anyway (risky)', role: 'danger', onClick: function () {
+                edSave.disabled = false; edArea.readOnly = false;
+                if (aceEditor) aceEditor.setReadOnly(false);
+                edStatus.textContent = 'Editing binary — save at your own risk';
+              }},
+              { label: 'Close', role: 'cancel', onClick: function () { forceCloseEditor(); } }
+            ]
+          });
+          return;
+        }
+        var lineCount = txt ? txt.split('\n').length : 1;
+        edStatus.textContent = 'UTF-8 • ' + lineCount + (lineCount === 1 ? ' line' : ' lines') + (txt === '' ? ' (Empty file)' : '');
+        if (isMarkdownFile && txt.trim().length > 0) toggleMarkdownPreview(true);
+      }).catch(function (err) {
+        edSave.disabled = true;
+        edStatus.textContent = 'Load Error';
+        showIosDialog({
+          type: 'danger',
+          title: 'Could Not Load File',
+          message: 'Failed to load <b>' + esc(label) + '</b> (' + esc(err.message) + '). Saving is disabled to protect your existing file.',
+          buttons: [
+            { label: 'Retry Loading', role: 'primary', onClick: function () { openCodeEditor(label, href, ext, false); } },
+            { label: 'Close Editor', role: 'cancel', onClick: function () { forceCloseEditor(); } }
+          ]
+        });
       });
-    });
-    }
-
-    // Size guard: huge files freeze the browser tab and risk data loss on save.
-    headSize(currentEditUrl).then(function (size) {
-      if (size > MAX_EDIT_BYTES) {
-        edSave.disabled = true; edStatus.textContent = 'Too large to edit';
-        showIosDialog({
-          type: 'warn',
-          title: 'File Too Large to Edit',
-          message: '<b>' + esc(label) + '</b> is ' + fmtBytes(size) + '. Editing files over ' + fmtBytes(MAX_EDIT_BYTES) + ' in the browser can freeze the page or corrupt the file.',
-          buttons: [
-            { label: 'Hex Inspector', role: 'primary', onClick: function () { openHexViewer(label, href); } },
-            { label: 'Close', role: 'cancel', onClick: function () { forceCloseEditor(); } }
-          ]
-        });
-        return;
       }
-      loadEditorText();
+
+      // Size guard: huge files freeze the browser tab and risk data loss on save.
+      headSize(currentEditUrl).then(function (size) {
+        if (size > MAX_EDIT_BYTES) {
+          edSave.disabled = true; edStatus.textContent = 'Too large to edit';
+          showIosDialog({
+            type: 'warn',
+            title: 'File Too Large to Edit',
+            message: '<b>' + esc(label) + '</b> is ' + fmtBytes(size) + '. Editing files over ' + fmtBytes(MAX_EDIT_BYTES) + ' in the browser can freeze the page or corrupt the file.',
+            buttons: [
+              { label: 'Hex Inspector', role: 'primary', onClick: function () { openHexViewer(label, href); } },
+              { label: 'Close', role: 'cancel', onClick: function () { forceCloseEditor(); } }
+            ]
+          });
+          return;
+        }
+        loadEditorText();
+      });
     });
   }
 
@@ -1113,7 +1126,8 @@
   suiteModal.addEventListener('click', function (e) { if (e.target === suiteModal) { suiteModal.classList.remove('show'); suiteBody.innerHTML = ''; } });
 
   // 7A. Web Terminal
-  document.getElementById('btnSysTerm').addEventListener('click', function () {
+  document.getElementById('btnSysTerm').addEventListener('click', function () { needLibs(['term']).then(openWebTerminal); });
+  function openWebTerminal() {
     openSuiteModal(IC_TERM + '<span>Web Terminal</span>',
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">' +
         '<span style="font-size:12.5px;color:var(--muted)">Path: <b style="color:#fff">' + esc(p) + '</b></span>' +
@@ -1167,7 +1181,7 @@
     document.getElementById('btnQuickLs').addEventListener('click', function () { runCmd('ls -la'); });
     document.getElementById('btnQuickGit').addEventListener('click', function () { runCmd('git status'); });
     document.getElementById('btnQuickGitPull').addEventListener('click', function () { runCmd('git pull'); });
-  });
+  }
 
   // 7B. Disk Usage Analytics
   document.getElementById('btnSysDisk').addEventListener('click', function () {
@@ -2578,6 +2592,7 @@
   };
   // The page is built: show it (odp-base.css keeps .container hidden until now, so the raw listing is never painted).
   document.documentElement.classList.add('odp-ready');
+  if (window.ODP_PREFETCH) window.ODP_PREFETCH();
   var setSc = document.createElement('script');
   setSc.src = (window.ODP_BASE || (ingressPrefix + '/.fancyindex/')) + 'odp-settings.js' + (window.ODP_V || '');
   document.body.appendChild(setSc);
