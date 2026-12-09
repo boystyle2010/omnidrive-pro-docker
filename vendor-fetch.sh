@@ -20,7 +20,7 @@ fetch() { # <id> <url> <sha256>
 fetch ace    "$REG/ace-builds/-/ace-builds-1.45.2.tgz"   5260354a14533fa8e94572597b1ff53025b1bb0a9b2e25d50ecf2a01e57aa9e0
 fetch marked "$REG/marked/-/marked-18.4.1.tgz"           1fff39e398ee8031cdb36acf7e9573885641553c69ffc60e40fc100924aeaad0
 fetch purify "$REG/dompurify/-/dompurify-3.5.1.tgz"      a13c474a366d6541480de303d81602ee7c5c2f1f4f343e8ccb0cc004a4e9e7ca
-fetch yaml   "$REG/js-yaml/-/js-yaml-5.5.1.tgz"          80a74a3736d278aad7f31a05d190ecbdba0ef4a5590927a39b8cde372fb74205
+fetch yaml   "$REG/js-yaml/-/js-yaml-5.6.0.tgz"          c4b440830c97caff8ac4c911007693c9bfa5a44595e0fcc24ac446897f7c2e95
 fetch jszip  "$REG/jszip/-/jszip-3.10.2.tgz"             4ee15dcb3f5433b736a41d091bcad37facee4a4aa96f9e21194789da886ac226
 fetch pdfjs  "$REG/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz"  7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa
 fetch xterm  "$REG/@xterm/xterm/-/xterm-6.0.0.tgz"       908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
