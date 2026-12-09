@@ -64,6 +64,13 @@ Chủ repo (iPhone, v1.1.11–1.1.12): **cuộn mượt, chỉ chậm khi mở t
   - `/.fancyindex/` (trừ `login.html`) → `Cache-Control: public, max-age=31536000, immutable` + link `?v=<mã build>` (băm file lúc build image, giống `BUILD_ID` của AppManager); cập nhật image = mã mới = trình duyệt lấy file mới.
   - HTML danh sách: đổi `no-store` → `no-cache, private` (vẫn luôn hỏi lại máy chủ, nhưng Safari được dùng bfcache cho Back / Forward). Kiểm tra: đăng xuất rồi bấm Back KHÔNG được hiện danh sách cũ (nếu Safari vẫn hiện từ bfcache → bắt `pageshow` với `event.persisted` và kiểm tra phiên, sai thì chuyển trang đăng nhập).
   - `open_file_cache max=2000 inactive=20s; open_file_cache_valid 2s;` (chỉ lưu thông tin file, 2 s là đủ đúng cho danh sách; tắt nếu thấy sai lệch với thay đổi qua SMB / SFTP).
+- [x] **T2 (phần 1) — 2026-12-09, nhánh `beta`** (T1 đã phát hành trong 1.1.21 qua PR #6):
+  - `header.html` `<style>` → `odp-base.css`; `footer.html` `<style>` → `odp-page.css`; script footer → `js/odp-app.js` (giữ nguyên 1 khối, chưa chia nhỏ). Nạp bằng `document.write` (đường dẫn phụ thuộc `ODP_BASE`) để CSS chặn lần vẽ đầu như `<style>` cũ và JS chạy đúng chỗ như script cũ; thứ tự CSS giữ nguyên: base → ui → page. Tất cả `?v=<mã build>`.
+  - HTML mỗi thư mục: header + footer 224 KB → 34 KB (chưa nén); mở thư mục thứ 2 (thư mục rỗng, có nén) 58 KB → 9,9 KB.
+  - Click dòng: 1 trình nghe trên `#list tbody` (event delegation) thay vì gắn từng dòng + nút ⋯.
+  - **Hết nháy khi đổi thư mục** (chủ repo báo trên 1.1.21): trước đây trình duyệt vẽ trang thô (bảng fancyindex chưa được JS sửa, tiêu đề "Multi-Protocol Storage Hub", dòng "Parent directory/") rồi mới vẽ trang đúng. Giờ `.container` ẩn tới khi `js/odp-app.js` xong (`html.odp-ready`, lưới an toàn: tự hiện sau 2 s nếu JS lỗi) + `<link rel="expect" href="#odp-end" blocking="render">` (Chromium giữ trang cũ tới khi trang mới xong). Đã quay từng khung (Chromium, CPU ×6): trước 3 trạng thái, sau 1 lần chuyển thẳng.
+  - Đã thử: nginx thật + Playwright (smoke test CI, bấm file mở trình soạn, nút ⋯, chọn nhiều, bấm thư mục, Back / đăng xuất / phiên hết / thư mục đổi). Chưa thử: Safari iPhone (không có `blocking=render`; chỉ dựa vào ẩn tới khi xong), Home OS, Ingress.
+  - Còn lại cho T2/T3: chia `js/odp-app.js` theo phần (trình soạn, xem trước, tải lên, sheet...) để nạp khi cần.
 - [ ] **T2. Tách giao diện ra khỏi HTML danh sách** (= bước 2 "Tách `footer.html`"): `header.html` / `footer.html` chỉ còn khung + `<script src=".../js/*.js?v=">` + `<link rel=stylesheet>`; CSS / JS lưu đệm vĩnh viễn → HTML mỗi thư mục chỉ còn vài KB + các dòng. Dùng **một** trình nghe sự kiện cho cả danh sách (event delegation trên `#list`), không gắn từng dòng → thay danh sách không cần gắn lại.
 - [ ] **T3. Thư viện tải khi cần + tải trước lúc rảnh**: ace, xterm, jszip, marked + purify, js-yaml chỉ nạp khi dùng (`ODP.need('ace')` → Promise, nạp 1 lần); sau khi danh sách hiện, `requestIdleCallback` → `<link rel="prefetch">` để lúc mở trình soạn / terminal đã có sẵn. Sửa `vendor_smoke_test.py` cho đúng cách nạp mới (vẫn kiểm tra đủ file + không lỗi JS khi mở từng công cụ).
 - [ ] **T4. Mở thư mục không tải lại trang (lợi ích lớn nhất)**
@@ -94,6 +101,8 @@ Chủ repo (iPhone, v1.1.11–1.1.12): **cuộn mượt, chỉ chậm khi mở t
 ## Nhánh beta (từ 2026-12-09)
 - Thử nghiệm trên nhánh `beta` cùng repo: mỗi push `beta` → `.github/workflows/docker-beta.yml` build image `ghcr.io/boystyle2010/omnidrive-pro-docker:beta` (+ `:beta-<sha7>`), phiên bản hiện trong app `X.Y.Z-beta.<số lần chạy>`. Không tăng bản, không commit, không Release, không đụng `:latest`.
 - Thử: đổi `image:` trong compose thành `...:beta`, `docker compose pull && docker compose up -d`. Xong thì merge `beta` → `main` để phát hành.
+- Push từ phiên Claude KHÔNG tự chạy workflow (GitHub bỏ qua) → sau khi push `beta`, Claude chạy tay: `gh api -X POST repos/boystyle2010/omnidrive-pro-docker/actions/workflows/docker-beta.yml/dispatches -f ref=beta`. Không tạo PR (PR #6 đã đưa T1 thẳng vào `main` → 1.1.21).
+- `:beta` không phải Release: AppManager / "Kiểm tra cập nhật" chỉ thấy Release trên `main`.
 
 ## Ghi chú kỹ thuật
 - CSS giao diện mới: `fancyindex/odp-ui.css` (nạp sau `<style>` của header, selector có tiền tố `html`).
