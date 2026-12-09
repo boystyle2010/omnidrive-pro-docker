@@ -1258,7 +1258,8 @@
           refreshList();
           return;
         }
-        if (clip.mode === 'MOVE' && !skipped) { ssDel('wpro_clip'); refreshClipBar(); }
+        // Done with the clipboard: a copy is cleared once pasted; a move only when every item went (skipped ones stay to paste elsewhere).
+        if (clip.mode === 'COPY' || !skipped) { ssDel('wpro_clip'); refreshClipBar(); }
         showToast(clip.mode === 'MOVE' ? 'Moved' : 'Pasted');
         refreshList(jobs.length === 1 ? decodeURIComponent(jobs[0].dest.replace(/\/$/, '').split('/').pop()) : null);
       });
