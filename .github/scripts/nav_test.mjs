@@ -146,7 +146,21 @@ for (const base of process.argv.slice(2)) {
     const content = await page.evaluate(() => window.ace && document.querySelector('.ace_editor') ? ace.edit(document.querySelector('.ace_editor')).getValue() : (document.getElementById('edArea') || {}).value || '');
     check(/special content 42/.test(content), 'special names: file opens with its own content', content.slice(0, 40));
 
-    // 11. Session expired: tapping a folder must end on the sign-in page, never show a listing
+    // 11. Tools (js/odp-tools.js): they act on the folder that is open now
+    await goto('Docs/Sub folder/');
+    await page.evaluate(() => document.getElementById('btnSysTerm').click());
+    await page.waitForSelector('#suiteModal.show', { timeout: 10000 }).catch(() => {});
+    const termText = await page.evaluate(() => (document.getElementById('suiteBody') || {}).textContent || '');
+    // (the path is shown URL-encoded, as before the split: "Sub%20folder")
+    check(termText.includes(`/${T}/Docs/Sub%20folder/`), 'terminal: shows the open folder', termText.slice(0, 80));
+    for (const id of ['btnSysDisk', 'btnSysSnap', 'btnSysConnect', 'btnSysAudit']) {
+      await page.evaluate(() => { const m = document.getElementById('suiteModal'); if (m) m.classList.remove('show'); });
+      await page.evaluate((i) => document.getElementById(i).click(), id);
+      await page.waitForTimeout(400);
+      check(await page.evaluate(() => document.getElementById('suiteModal').classList.contains('show')), `tool ${id}: opens`);
+    }
+
+    // 12. Session expired: tapping a folder must end on the sign-in page, never show a listing
     await goto('Docs/');
     await ctx.clearCookies();
     await Promise.all([page.waitForURL(/login\.html/, { timeout: 10000 }).catch(() => {}), tapRow('Other')]);

@@ -166,8 +166,19 @@
 
   <div id="toast" class="toast">Saved successfully</div>
 </div>
-<!-- App code: js/odp-app.js (cached for a year through ?v=<build id>), run here like the inline script it replaces. -->
-<script>document.write('<script src="' + (window.ODP_BASE || '/.fancyindex/') + 'js/odp-app.js' + (window.ODP_V || '') + '"><\/script>');</script>
+<!-- App code (cached for a year through ?v=<build id>), run here, in this order:
+     js/odp-app.js    folder list, navigation, create / upload / ⋯ actions, search, settings bridge
+     js/odp-editor.js file viewer + code editor          (independent of navigation)
+     js/odp-tools.js  terminal, disk, snapshot, devices  (reads the open folder through ODPX.path()) -->
+<script>
+(function () {
+  var b = window.ODP_BASE || '/.fancyindex/', v = window.ODP_V || '';
+  document.write(['js/odp-app.js', 'js/odp-editor.js', 'js/odp-tools.js'].map(function (n) {
+    return '<script src="' + b + n + v + '"><\/script>';
+  }).join(''));
+})();
+</script>
+<script>if (window.ODPX && window.ODPX.done) window.ODPX.done();</script>
 <div id="odp-end" hidden></div>
 </body>
 </html>

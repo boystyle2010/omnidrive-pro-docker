@@ -1,0 +1,687 @@
+/* OmniDrive Pro: system tools (terminal, disk usage, snapshot, connect, devices / audit / share links). Uses window.ODPX from js/odp-app.js; the open folder is X.path(). */
+(function () {
+  var X = window.ODPX;
+  var IC_DISK = X.IC_DISK,
+    IC_GLOBE = X.IC_GLOBE,
+    IC_SHARE = X.IC_SHARE,
+    IC_SHIELD = X.IC_SHIELD,
+    IC_SNAP = X.IC_SNAP,
+    IC_TERM = X.IC_TERM,
+    MORE_DOTS_SVG = X.MORE_DOTS_SVG,
+    apiUrl = X.apiUrl,
+    esc = X.esc,
+    fmtBytes = X.fmtBytes,
+    ingressPrefix = X.ingressPrefix,
+    isHAEnv = X.isHAEnv,
+    needLibs = X.needLibs,
+    openShareItemOptionsModal = X.openShareItemOptionsModal,
+    openSuiteModal = X.openSuiteModal,
+    showIosDialog = X.showIosDialog,
+    showToast = X.showToast,
+    suiteBody = X.suiteBody;
+
+  // 7A. Web Terminal
+  document.getElementById('btnSysTerm').addEventListener('click', function () { needLibs(['term']).then(openWebTerminal); });
+  function openWebTerminal() {
+    openSuiteModal(IC_TERM + '<span>Web Terminal</span>',
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">' +
+        '<span style="font-size:12.5px;color:var(--muted)">Path: <b style="color:#fff">' + esc(X.path()) + '</b></span>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button id="btnQuickDf" class="ed-chip" type="button">df -h</button>' +
+          '<button id="btnQuickLs" class="ed-chip" type="button">ls -la</button>' +
+          '<button id="btnQuickGit" class="ed-chip" type="button">git status</button>' +
+          '<button id="btnQuickGitPull" class="ed-chip" type="button">git pull</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="term-frame">' +
+        '<div id="xtermBox" style="width:100%;height:310px;padding:8px"></div>' +
+        '<form id="termCmdForm" style="display:flex;border-top:1px solid #30363d;background:#0d1117">' +
+          '<span style="padding:9px 10px;color:#30d158;font-family:monospace;font-weight:700">$</span>' +
+          '<input id="termCmdInput" type="text" placeholder="Enter command (e.g. df -h, git pull)..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" style="flex:1;min-width:0;background:transparent;border:0;color:#fff;font-family:monospace;font-size:14px;outline:none">' +
+          '<button type="submit" class="ed-btn save" style="border-radius:0;height:38px">Run</button>' +
+        '</form>' +
+      '</div>'
+    );
+
+    var box = document.getElementById('xtermBox');
+    var term = window.Terminal ? new Terminal({ cursorBlink: true, fontSize: 12.5, rows: 17, theme: { background: '#000000' } }) : null;
+    if (term) {
+      term.open(box);
+      term.writeln('\x1b[1;36mOmniDrive Pro System Shell\x1b[0m');
+      term.writeln('Working directory: \x1b[1;33m' + X.path() + '\x1b[0m');
+    } else {
+      box.style.cssText = 'height:310px;overflow:auto;padding:10px;font-family:monospace;white-space:pre-wrap;color:#e6edf3;font-size:12.5px';
+      box.textContent = 'OmniDrive Pro System Shell\nWorking directory: ' + X.path() + '\n';
+    }
+
+    function runCmd(cmd) {
+      if (!cmd) return;
+      if (term) term.writeln('\r\n\x1b[1;32mroot@omnidrive:' + X.path() + '# \x1b[0m' + cmd);
+      else box.textContent += '\nroot@omnidrive:' + X.path() + '# ' + cmd + '\n';
+      fetch(apiUrl('exec'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: cmd, cwd: X.path() }) })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          var out = (res.output || '(done)\n').replace(/\r?\n/g, '\r\n');
+          if (term) term.write(out);
+          else { box.textContent += res.output || ''; box.scrollTop = box.scrollHeight; }
+        });
+    }
+    document.getElementById('termCmdForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var inp = document.getElementById('termCmdInput');
+      var c = inp.value.trim(); inp.value = '';
+      runCmd(c);
+    });
+    document.getElementById('btnQuickDf').addEventListener('click', function () { runCmd('df -h'); });
+    document.getElementById('btnQuickLs').addEventListener('click', function () { runCmd('ls -la'); });
+    document.getElementById('btnQuickGit').addEventListener('click', function () { runCmd('git status'); });
+    document.getElementById('btnQuickGitPull').addEventListener('click', function () { runCmd('git pull'); });
+  }
+
+  // 7B. Disk Usage Analytics
+  document.getElementById('btnSysDisk').addEventListener('click', function () {
+    openSuiteModal(IC_DISK + '<span>Storage Analytics</span>', '<div style="text-align:center;padding:30px;color:var(--muted)">Calculating folder sizes...</div>');
+    fetch(apiUrl('disk')).then(function (r) { return r.json(); }).then(function (d) {
+      if (d.error) throw new Error(d.error);
+      var palette = ['#0a84ff', '#30d158', '#ff9f0a', '#bf5af2', '#ff453a', '#5ac8fa', '#ffd60a', '#64d2ff'];
+      var folders = (d.folders || []).sort(function (a, b) { return b.bytes - a.bytes; });
+      var R = 70, C = 2 * Math.PI * R, offset = 0;
+      var circles = '', legend = '';
+      var denom = Math.max(d.total || 1, 1);
+
+      folders.forEach(function (f, idx) {
+        var col = palette[idx % palette.length];
+        var frac = Math.max(0, Math.min(1, f.bytes / denom));
+        var dash = frac * C;
+        circles += '<circle r="' + R + '" cx="90" cy="90" fill="transparent" stroke="' + col + '" stroke-width="22" stroke-dasharray="' + dash.toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 90 90)"/>';
+        offset += dash;
+        legend += '<div class="legend-item"><div class="legend-left"><span class="legend-dot" style="background:' + col + '"></span><b>/' + esc(f.name) + '</b></div><span>' + fmtBytes(f.bytes) + '</span></div>';
+      });
+
+      // "Other": space used on the disk that is not inside the listed shares (OS, apps, containers, unlisted folders).
+      // Computed from the disk totals, so no extra scan is needed. Skipped when a folder size is unknown or the shares overlap.
+      var known = 0, unknownSize = false;
+      folders.forEach(function (f) { if (typeof f.bytes === 'number') known += f.bytes; else unknownSize = true; });
+      var otherBytes = (d.used || 0) - known;
+      if (!unknownSize && otherBytes > 0) {
+        var oFrac = Math.max(0, Math.min(1, otherBytes / denom)), oDash = oFrac * C;
+        circles += '<circle r="' + R + '" cx="90" cy="90" fill="transparent" stroke="#8e8e93" stroke-width="22" stroke-dasharray="' + oDash.toFixed(2) + ' ' + C.toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 90 90)"/>';
+        legend += '<div class="legend-item"><div class="legend-left"><span class="legend-dot" style="background:#8e8e93"></span><b>Other</b></div><span>' + fmtBytes(otherBytes) + '</span></div>';
+      }
+
+      var usedPct = Math.round((d.used / denom) * 100);
+      suiteBody.innerHTML =
+        '<div class="disk-sum" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:rgba(38,44,58,.52);padding:12px;border-radius:14px;border:1px solid rgba(255,255,255,.09);margin-bottom:16px;gap:8px;text-align:center">' +
+          '<div><span style="color:var(--muted);font-size:11px;display:block">TOTAL</span><b style="font-size:15px">' + fmtBytes(d.total) + '</b></div>' +
+          '<div><span style="color:var(--muted);font-size:11px;display:block">USED (' + usedPct + '%)</span><b style="font-size:15px;color:var(--orange)">' + fmtBytes(d.used) + '</b></div>' +
+          '<div><span style="color:var(--muted);font-size:11px;display:block">AVAILABLE</span><b style="font-size:15px;color:var(--green)">' + fmtBytes(d.free) + '</b></div>' +
+        '</div>' +
+        '<div class="disk-grid">' +
+          '<div class="donut-box">' +
+            '<svg width="180" height="180" viewBox="0 0 180 180">' +
+              '<circle r="' + R + '" cx="90" cy="90" fill="transparent" stroke="rgba(255,255,255,0.08)" stroke-width="22"/>' +
+              circles +
+            '</svg>' +
+            '<div class="donut-center"><b>' + usedPct + '%</b><span>Used</span></div>' +
+          '</div>' +
+          '<div class="legend-list">' + legend + '</div>' +
+        '</div>';
+    }).catch(function (e) {
+      suiteBody.innerHTML = '<div style="color:var(--red)">Error loading disk analytics: ' + esc(e.message) + '</div>';
+    });
+  });
+
+  // 7C. Quick Snapshot / Backup to Zip
+  document.getElementById('btnSysSnap').addEventListener('click', function () {
+    var isHA = isHAEnv; // Home Assistant hay Docker (kể cả khi mở bằng tên miền Cloudflare, không qua Ingress)
+    var htmlContent = '<p style="margin:0 0 12px;color:var(--muted);font-size:13.5px;line-height:1.45">Create an instant <code>.zip</code> backup directly inside your <code>/backup</code> folder.</p><div class="snap-stack">';
+
+    if (isHA) {
+      htmlContent += 
+        '<button class="snap-card primary" data-target="config" type="button">' +
+          '<div class="snap-ic">' + IC_SNAP + '</div>' +
+          '<div class="snap-txt"><b>Backup Entire /config Folder</b><span>Compresses all YAML, custom_components &amp; storage (excludes heavy DB/logs)</span></div>' +
+        '</button>' +
+        '<button class="snap-card" data-target="automations" type="button">' +
+          '<div class="snap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></div>' +
+          '<div class="snap-txt"><b>Backup Automations &amp; Scripts Only</b><span>Fast lightweight snapshot of automations, scripts, scenes &amp; packages</span></div>' +
+        '</button>';
+    } else {
+      htmlContent += 
+        '<button class="snap-card primary" data-target="storage" type="button">' +
+          '<div class="snap-ic">' + IC_SNAP + '</div>' +
+          '<div class="snap-txt"><b>Backup Entire Storage Folder</b><span>Compresses all files in the /storage directory</span></div>' +
+        '</button>' +
+        '<button class="snap-card" data-target="current" type="button">' +
+          '<div class="snap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>' +
+          '<div class="snap-txt"><b>Backup Current Directory</b><span>Compresses only the folder you are currently viewing: ' + esc(X.path()) + '</span></div>' +
+        '</button>';
+    }
+
+    // Thêm khung trạng thái và 2 nút Cancel / Start Backup
+    htmlContent += 
+      '</div>' +
+      '<div id="snapStatus" style="padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.08);font-family:monospace;font-size:12.5px;color:var(--muted);word-break:break-word;margin-bottom:14px">Ready to create snapshot.</div>' +
+      '<div style="display:flex;gap:8px;">' +
+        '<button id="snapBtnCancel" class="act-btn" type="button" style="flex:1"><span>Cancel</span></button>' +
+        '<button id="snapBtnCreate" class="act-btn" type="button" style="flex:1;background:var(--blue);border-color:var(--blue);color:#fff;box-shadow:0 6px 20px rgba(10,132,255,.38);font-weight:600"><span>Start Backup</span></button>' +
+      '</div>';
+
+    openSuiteModal(IC_SNAP + '<span>Quick Snapshot to Zip</span>', htmlContent);
+
+    var selectedTarget = isHA ? 'config' : 'storage';
+    var cards = [].slice.call(suiteBody.querySelectorAll('.snap-card'));
+
+    // Xử lý khi click chọn thẻ Card
+    cards.forEach(function(card) {
+      card.addEventListener('click', function() {
+        cards.forEach(function(c) { c.classList.remove('primary'); });
+        this.classList.add('primary');
+        selectedTarget = this.getAttribute('data-target');
+        var st = document.getElementById('snapStatus');
+        st.style.color = 'var(--muted)';
+        st.textContent = 'Selected: ' + selectedTarget.toUpperCase() + '. Ready to backup.';
+      });
+    });
+
+    // Nút Hủy
+    document.getElementById('snapBtnCancel').addEventListener('click', function() {
+      document.getElementById('suiteClose').click();
+    });
+
+    // Nút Bắt đầu Backup (Hiển thị bảng xác nhận)
+    document.getElementById('snapBtnCreate').addEventListener('click', function() {
+      var targetName = selectedTarget === 'config' ? '/config Folder' :
+                       selectedTarget === 'automations' ? 'Automations & Scripts' :
+                       selectedTarget === 'storage' ? '/storage Folder' :
+                       'Current Directory (' + X.path() + ')';
+      
+      showIosDialog({
+        type: 'warn',
+        title: 'Confirm Snapshot',
+        message: 'Are you sure you want to compress <b>' + targetName + '</b>? This might take a while depending on the size.',
+        buttons: [
+          { label: 'Start Backup', role: 'primary', onClick: function () { triggerSnap(selectedTarget); } },
+          { label: 'Cancel', role: 'cancel' }
+        ]
+      });
+    });
+
+    function triggerSnap(target) {
+      var st = document.getElementById('snapStatus');
+      st.style.color = '#58a6ff';
+      st.textContent = 'Compressing files into /backup ... Please wait...';
+      
+      fetch(apiUrl('snapshot'), { 
+        method: 'POST', 
+        headers: { 'Content-Type': 'application/json' }, 
+        body: JSON.stringify({ target: target, cwd: X.path() }) 
+      })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.error || 'Snapshot failed');
+        st.style.color = '#30d158';
+        st.innerHTML = '✓ Snapshot saved: <b>' + esc(res.path) + '</b> (' + res.size_kb + ' KB)';
+        showToast('Saved to ' + res.path);
+      }).catch(function (e) {
+        st.style.color = 'var(--red)';
+        st.textContent = 'Error: ' + e.message;
+      });
+    }
+  });
+
+  // 7D. Multi-Protocol Connect Hub
+  document.getElementById('btnSysConnect').addEventListener('click', function () {
+    openSuiteModal(IC_GLOBE + '<span>Connect</span>', '<div style="text-align:center;padding:24px;color:var(--muted)">Loading active protocols...</div>');
+    fetch(apiUrl('protocols')).then(function (r) { return r.json(); }).then(function (info) {
+      var webHost = location.hostname || 'localhost';
+      var lanHost = info.lan_ip || webHost;
+      var smbPort = info.smb_port || 445;
+      var sftpPort = info.sftp_port || 2222;
+      var ftpPort = info.ftp_port || 2121;
+      var extPort = info.ext_port || 8090;
+      var user = info.default_user || 'admin';
+
+      var webdavUrl = info.public_url ? (String(info.public_url).replace(/\/+$/, '') + '/') : ingressPrefix ? (location.protocol + '//' + lanHost + ':' + extPort + '/') : (location.origin + '/');
+      var smbPortStr = (smbPort && smbPort !== 445) ? (':' + smbPort) : '';
+      var smbUrl = 'smb://' + lanHost + smbPortStr + '/OmniDrive';
+      var winUnc = '\\\\' + lanHost + (smbPort !== 445 ? ('@' + smbPort) : '') + '\\OmniDrive';
+      var sftpUrl = 'sftp://' + user + '@' + lanHost + ':' + sftpPort + '/';
+      var ftpUrl = 'ftp://' + user + '@' + lanHost + ':' + ftpPort + '/';
+
+      suiteBody.innerHTML =
+        '<p style="margin:0 0 12px;color:var(--muted);font-size:13px;line-height:1.45">Tap any protocol card below to copy its connection address. Direct TCP protocols (SMB/SFTP/FTP) use your LAN/Tailscale IP (<b>' + esc(lanHost) + '</b>), while WebDAV works over both LAN and Cloudflare Tunnel.</p>' +
+        '<div class="snap-stack">' +
+          '<button class="snap-card primary proto-copy" data-copy="' + esc(smbUrl) + '" type="button">' +
+            '<div class="snap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></div>' +
+            '<div class="snap-txt"><b>SMB / Samba • Port ' + esc(smbPort) + ' (' + (info.smb ? 'Active' : 'Disabled') + ')</b><span>macOS Finder, FE File Explorer &amp; Infuse: <code>' + esc(smbUrl) + '</code><br>Windows Explorer: <code>' + esc(winUnc) + '</code></span></div>' +
+          '</button>' +
+          '<button class="snap-card proto-copy" data-copy="' + esc(sftpUrl) + '" type="button">' +
+            '<div class="snap-ic">' + IC_TERM + '</div>' +
+            '<div class="snap-txt"><b>SFTP (SSH File Transfer) • Port ' + esc(sftpPort) + ' (' + (info.sftp ? 'Active' : 'Disabled') + ')</b><span>Termius, Cyberduck, FileZilla, FE File Explorer: <code>' + esc(sftpUrl) + '</code></span></div>' +
+          '</button>' +
+          '<button class="snap-card proto-copy" data-copy="' + esc(ftpUrl) + '" type="button">' +
+            '<div class="snap-ic">' + IC_SHARE + '</div>' +
+            '<div class="snap-txt"><b>FTP Server • Port ' + esc(ftpPort) + ' (' + (info.ftp ? 'Active' : 'Disabled') + ')</b><span>Standard FTP Clients &amp; Network Scanners: <code>' + esc(ftpUrl) + '</code></span></div>' +
+          '</button>' +
+          '<button class="snap-card proto-copy" data-copy="' + esc(webdavUrl) + '" type="button">' +
+            '<div class="snap-ic">' + IC_GLOBE + '</div>' +
+            '<div class="snap-txt"><b>WebDAV / HTTPS • Remote &amp; LAN (Active)</b><span>Cloudflare Tunnel &amp; WebDAV Clients: <code>' + esc(webdavUrl) + '</code></span></div>' +
+          '</button>' +
+        '</div>';
+
+      [].slice.call(suiteBody.querySelectorAll('.proto-copy')).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var val = this.getAttribute('data-copy');
+          if (navigator.clipboard) navigator.clipboard.writeText(val);
+          showToast('Copied: ' + val);
+        });
+      });
+    });
+  });
+
+  // 7E. Signed-in devices, Audit Log & Active Share Links Manager
+  function deviceLabel(ua) {
+    ua = ua || '';
+    var os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' :
+             /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : 'Unknown device';
+    var br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) || /CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+    return os + (br ? ' \u2022 ' + br : '');
+  }
+  function agoText(ts) {
+    var d = Math.max(0, Math.round(Date.now() / 1000 - (ts || 0)));
+    if (d < 60) return 'just now';
+    if (d < 3600) return Math.floor(d / 60) + 'm ago';
+    if (d < 86400) return Math.floor(d / 3600) + 'h ago';
+    return Math.floor(d / 86400) + 'd ago';
+  }
+  // New-device alert: popup ONLY when a device that never signed in before has logged in
+  // and nobody has confirmed it yet. Nothing is shown in the normal case.
+  var newDevAsked = {};
+  function checkNewDevices() {
+    if (document.hidden) return;
+    var mask = document.getElementById('iosDialogMask');
+    if (mask && mask.classList.contains('show')) return;
+    fetch(apiUrl('sessions'), { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (res) {
+      if (!res || !res.sessions) return;
+      var x = null;
+      for (var i = 0; i < res.sessions.length; i++) {
+        var s = res.sessions[i];
+        if (s.new && !s.ack && !s.current && !newDevAsked[s.sid]) { x = s; break; }
+      }
+      if (!x) return;
+      newDevAsked[x.sid] = true;
+      var post = function (route, body) {
+        return fetch(apiUrl(route), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+      };
+      showIosDialog({
+        type: 'danger',
+        title: 'New device signed in',
+        message: '<b>' + esc(deviceLabel(x.ua)) + '</b> signed in as <b>' + esc(x.user) + '</b> from IP <b>' + esc(x.ip || '?') + '</b> ' + esc(agoText(x.created)) + '.<br>This kind of device has never signed in before. Was it you?',
+        buttons: [
+          { label: 'Not me \u2013 sign it out', role: 'danger', onClick: function () {
+            post('session_revoke', { sid: x.sid }).then(function () { showToast('Device signed out'); });
+          }},
+          { label: "It's me", role: 'primary', onClick: function () {
+            post('session_ack', { sid: x.sid }).then(function () { showToast('Marked as trusted'); });
+          }}
+        ]
+      });
+    }).catch(function () {});
+  }
+  setTimeout(checkNewDevices, 2500);
+  setInterval(checkNewDevices, 60000);
+
+  // Home Assistant only: the API answers needs_restart when the add-on configuration still lists an old password.
+  function askRestartAddon() {
+    showIosDialog({
+      type: 'warn',
+      title: 'Restart the add-on?',
+      message: 'Your new password is <b>already active</b> on every protocol. Home Assistant still shows the old password in the add-on configuration; restarting the add-on cleans that up.',
+      buttons: [
+        { label: 'Restart now', role: 'primary', onClick: restartAddonNow },
+        { label: 'Later', role: 'cancel' }
+      ]
+    });
+  }
+  function restartAddonNow() {
+    fetch(apiUrl('restart_addon'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (!res || !res.ok) { showToast((res && res.error) || 'Restart failed'); return; }
+        showToast('Restarting the add-on...');
+        var sawDown = false, tries = 0;
+        (function poll() {
+          tries++;
+          setTimeout(function () {
+            fetch(apiUrl('protocols'), { credentials: 'same-origin', cache: 'no-store' })
+              .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+              .then(function () {
+                if (sawDown || tries > 20) location.reload(); else poll();
+              })
+              .catch(function () {
+                sawDown = true;
+                if (tries < 90) poll(); else showToast('The add-on is taking long to restart. Reload this page in a moment.');
+              });
+          }, 1500);
+        })();
+      }).catch(function () { showToast('Network Error'); });
+  }
+
+  function openChangePasswordModal() {
+    var lbl = 'display:block;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em';
+    var inp = 'display:block;width:100%;height:42px;margin:5px 0 12px;border-radius:11px;border:1px solid var(--glass-border);background:rgba(0,0,0,.35);color:var(--text);padding:0 12px;font-size:16px;box-sizing:border-box';
+    openSuiteModal(IC_SHIELD + '<span>Change Password</span>',
+      '<p style="margin:0 0 12px;color:var(--muted);font-size:13.5px;line-height:1.45">The new password is hashed immediately and also applied to SMB, SFTP and FTP. Your other devices are signed out.</p>' +
+      '<label style="' + lbl + '">Current password<input id="cpOld" type="password" autocomplete="current-password" maxlength="128" style="' + inp + '"></label>' +
+      '<label style="' + lbl + '">New password (min. 8 characters)<input id="cpNew" type="password" autocomplete="new-password" maxlength="128" style="' + inp + '"></label>' +
+      '<label style="' + lbl + '">Repeat new password<input id="cpNew2" type="password" autocomplete="new-password" maxlength="128" style="' + inp + '"></label>' +
+      '<div id="cpMsg" style="min-height:18px;margin:-2px 0 12px;font-size:13px;color:var(--muted)"></div>' +
+      '<button id="cpGo" class="act-btn primary" type="button" style="width:100%"><span>Change Password</span></button>');
+    var msg = document.getElementById('cpMsg');
+    function fail(t) { msg.style.color = 'var(--red)'; msg.textContent = t; }
+    document.getElementById('cpGo').addEventListener('click', function () {
+      var o = document.getElementById('cpOld').value, n = document.getElementById('cpNew').value, n2 = document.getElementById('cpNew2').value;
+      if (!o) return fail('Enter your current password.');
+      if (n.length < 8) return fail('The new password needs at least 8 characters.');
+      if (n !== n2) return fail('The two new passwords do not match.');
+      msg.style.color = 'var(--muted)'; msg.textContent = 'Changing Password...';
+      fetch(apiUrl('change_password'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old: o, new: n }) })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (!res.ok) return fail(res.error || 'Failed');
+          if (res.env_override || (res.warnings && res.warnings.length)) {
+            msg.style.color = 'var(--text)';
+            msg.innerHTML = 'Password Changed.' +
+              (res.env_override ? '<br><b>Warning:</b> <code>OMNI_PASS</code> is still set in your compose file and will overwrite this password at the next restart. Remove it.' : '') +
+              (res.warnings && res.warnings.length ? '<br><b>Warning:</b> ' + esc(res.warnings.join('; ')) : '');
+          } else { showToast('Password Changed'); openAuditAndSharesModal(); }
+          if (res.needs_restart) askRestartAddon();
+        }).catch(function () { fail('Network Error'); });
+    });
+  }
+
+  function openAuditAndSharesModal() {
+    openSuiteModal(IC_SHIELD + '<span>Security</span>', '<div style="text-align:center;padding:24px;color:var(--muted)">Loading security records...</div>');
+    Promise.all([
+      fetch(apiUrl('shares')).then(function (r) { return r.json(); }),
+      fetch(apiUrl('audit?limit=120')).then(function (r) { return r.json(); }),
+      fetch(apiUrl('sessions')).then(function (r) { return r.json(); }).catch(function () { return { sessions: [] }; }),
+      fetch(apiUrl('tokens')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+      fetch(apiUrl('homeos_link')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+    ]).then(function (results) {
+      var apiTokens = results[3] && results[3].tokens; // null = not an admin (section hidden)
+      var hosLink = results[4]; // null = not an admin or an older server (section hidden)
+      var shares = (results[0] && results[0].shares) || [];
+      var sessions = (results[2] && results[2].sessions) || [];
+      var logs = (results[1] && results[1].logs) || [];
+
+      var sharesRows = shares.length ? shares.map(function (s) {
+        var minsLeft = Math.max(0, Math.round((s.exp - Date.now() / 1000) / 60));
+        var timeStr = minsLeft >= 60 ? (Math.round(minsLeft / 6) / 10) + 'h left' : minsLeft + 'm left';
+        var extUrl = (ingressPrefix ? (location.protocol + '//' + location.hostname + ':8090') : location.origin) + '/s/' + s.token;
+        var ingUrl = location.origin + ingressPrefix + '/s/' + s.token;
+        return '<div class="ios-row">' +
+          '<div class="ios-row-main">' +
+            '<div class="ios-row-top">' +
+              '<span class="badge-m badge-SHARE_CREATE">' + esc(timeStr) + '</span>' +
+              '<span class="ios-row-title">' + esc(s.name) + '</span>' +
+            '</div>' +
+            '<div class="ios-row-sub">' + esc(s.path) + ' \u2022 ' + (s.max_uses ? (s.uses || 0) + '/' + s.max_uses + ' downloads' : (s.uses || 0) + ' downloads') + (s.has_password ? ' \u2022 <svg class="ic-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Password' : '') + '</div>' +
+          '</div>' +
+          '<button class="ios-row-more share-opt-btn" data-name="' + esc(s.name) + '" data-tok="' + esc(s.token) + '" data-ext="' + esc(extUrl) + '" data-ing="' + esc(ingUrl) + '" type="button" title="Share Link Options">' + MORE_DOTS_SVG + '</button>' +
+        '</div>';
+      }).join('') : '<div class="ios-row"><div class="ios-row-sub" style="padding:4px 0">No active share links. Tap <b>⋯</b> on any folder or file to create an expiry link.</div></div>';
+
+      var logsRows = logs.length ? logs.map(function (l) {
+        var m = esc(l.method || 'INFO');
+        var tClean = esc((l.time || '').replace('T', ' ').slice(0, 19));
+        return '<div class="ios-row">' +
+          '<div class="ios-row-main">' +
+            '<div class="ios-row-top">' +
+              '<span class="badge-m badge-' + m + '">' + m + '</span>' +
+              '<span class="ios-row-title">' + esc(l.path || '/') + '</span>' +
+            '</div>' +
+            '<div class="ios-row-sub">' + tClean + ' • ' + esc(l.user || 'ingress') + ' • ' + esc(l.ip || 'local') + '</div>' +
+          '</div>' +
+        '</div>';
+      }).join('') : '<div class="ios-row"><div class="ios-row-sub" style="padding:4px 0">No file modifications or downloads recorded yet.</div></div>';
+
+      var X_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+      var sessRows = sessions.length ? sessions.map(function (x) {
+        var where = (x.last_ip && x.last_ip !== x.ip) ? esc(x.last_ip) + ' (login: ' + esc(x.ip || '?') + ')' : esc(x.ip || '?');
+        return '<div class="ios-row">' +
+          '<div class="ios-row-main">' +
+            '<div class="ios-row-top">' +
+              (x.current ? '<span class="badge-m badge-SHARE_CREATE">This device</span>' : '') +
+              (x.new ? '<span class="badge-m" style="background:rgba(255,159,10,.18);color:#ff9f0a;border:1px solid rgba(255,159,10,.35)">NEW DEVICE</span>' : '') +
+              (x.via === 'homeos' ? '<span class="badge-m badge-SHARE_CREATE">VIA HOME OS</span>' : '') +
+              '<span class="ios-row-title">' + esc(deviceLabel(x.ua)) + '</span>' +
+            '</div>' +
+            '<div class="ios-row-sub">' + esc(x.user) + ' \u2022 ' + where + ' \u2022 active ' + esc(agoText(x.last_seen)) + '</div>' +
+          '</div>' +
+          '<button class="ios-row-more sess-revoke-btn" data-sid="' + esc(x.sid) + '" data-cur="' + (x.current ? '1' : '0') + '" data-label="' + esc(deviceLabel(x.ua)) + '" type="button" title="Sign out this device" style="color:var(--red)">' + X_SVG + '</button>' +
+        '</div>';
+      }).join('') : '<div class="ios-row"><div class="ios-row-sub" style="padding:4px 0">No tracked web sessions. (Logins from WebDAV / file apps using Basic Auth are not listed here.)</div></div>';
+
+      var tokRows = !apiTokens ? '' : (apiTokens.length ? apiTokens.map(function (t) {
+        return '<div class="ios-row">' +
+          '<div class="ios-row-main">' +
+            '<div class="ios-row-top"><span class="ios-row-title">' + esc(t.name) + '</span></div>' +
+            '<div class="ios-row-sub">' + esc(t.user) + ' \u2022 created ' + esc(agoText(t.created)) + ' \u2022 ' + (t.last_used ? 'used ' + esc(agoText(t.last_used)) + (t.last_ip ? ' from ' + esc(t.last_ip) : '') : 'never used') + '</div>' +
+          '</div>' +
+          '<button class="ios-row-more tok-del-btn" data-id="' + esc(t.id) + '" data-name="' + esc(t.name) + '" type="button" title="Delete token" style="color:var(--red)">' + X_SVG + '</button>' +
+        '</div>';
+      }).join('') : '<div class="ios-row"><div class="ios-row-sub" style="padding:4px 0">No API tokens. Create one to show storage and folders in <b>Home OS</b> (read-only: it can never change files, use WebDAV or the terminal).</div></div>');
+
+      suiteBody.innerHTML =
+        (apiTokens ? '<div class="ios-sec-head">' +
+          '<span class="ios-sec-title">API Tokens \u2014 Home OS (' + apiTokens.length + ')</span>' +
+          '<button id="btnNewToken" class="ed-chip" type="button">+ New Token</button>' +
+        '</div>' +
+        '<div class="ios-group-card">' + tokRows + '</div>' : '') +
+        (hosLink ? '<div class="ios-sec-head">' +
+          '<span class="ios-sec-title">Sign-in from Home OS</span>' +
+          '<button id="btnHosLink" class="ed-chip" type="button">' + (hosLink.enabled ? 'New code' : '+ Create code') + '</button>' +
+        '</div>' +
+        '<div class="ios-group-card" data-hos-link><div class="ios-row"><div class="ios-row-main">' +
+          (hosLink.enabled
+            ? '<div class="ios-row-top"><span class="badge-m badge-SHARE_CREATE">On</span><span class="ios-row-title">Signs in as ' + esc(hosLink.account) + '</span></div>' +
+              '<div class="ios-row-sub">Files opens inside Home OS without asking for the password \u2022 code created ' + esc(agoText(hosLink.created)) + '</div>'
+            : '<div class="ios-row-sub" style="padding:4px 0">Off. Create a sign-in code and paste it in <b>Home OS \u2192 Settings \u2192 Server \u2192 OmniDrive Pro</b>: the Files app then opens already signed in as you. Home OS signs a one-time ticket (valid for at most 2 minutes); nothing else is trusted.</div>') +
+        '</div>' +
+        (hosLink.enabled ? '<button class="ios-row-more" id="btnHosLinkOff" type="button" title="Turn off" style="color:var(--red)">' + X_SVG + '</button>' : '') +
+        '</div></div>' : '') +
+        '<div class="ios-sec-head">' +
+          '<span class="ios-sec-title">Signed-in Devices (' + sessions.length + ')</span>' +
+        '</div>' +
+        '<div class="ios-group-card" style="margin-bottom:10px">' + sessRows + '</div>' +
+        '<div class="sec-actions">' +
+          (sessions.length > 1 ? '<button id="btnSignOutOthers" class="ed-chip danger" type="button">Sign out others</button>' : '') +
+          '<button id="btnRotateKey" class="ed-chip danger" type="button">Sign Out All &amp; Rotate Key</button>' +
+        '</div>' +
+        '<div class="ios-sec-head">' +
+          '<span class="ios-sec-title">Active Expiry Share Links (' + shares.length + ')</span>' +
+        '</div>' +
+        '<div class="ios-group-card">' + sharesRows + '</div>' +
+        '<div class="ios-sec-head">' +
+          '<span class="ios-sec-title">Recent Security Audit Log</span>' +
+          '<button id="btnClearAudit" class="ed-chip danger" type="button">Clear Log</button>' +
+        '</div>' +
+        '<div class="ios-group-card" style="max-height:300px;overflow-y:auto;margin-bottom:0">' + logsRows + '</div>' +
+        '<button id="btnChangePw" class="cp-btn-danger" type="button">Change Password</button>';
+
+      [].slice.call(suiteBody.querySelectorAll('.share-opt-btn')).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var name = this.getAttribute('data-name');
+          var tok = this.getAttribute('data-tok');
+          var extU = this.getAttribute('data-ext');
+          var ingU = this.getAttribute('data-ing');
+          openShareItemOptionsModal(name, tok, extU, ingU);
+        });
+      });
+
+      [].slice.call(suiteBody.querySelectorAll('.sess-revoke-btn')).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var sid = this.getAttribute('data-sid'), cur = this.getAttribute('data-cur') === '1', label = this.getAttribute('data-label');
+          showIosDialog({
+            type: 'danger',
+            title: cur ? 'Sign out this device?' : 'Sign out ' + label + '?',
+            message: cur ? 'You will be signed out of this browser right now.' : 'That device is signed out immediately and its login token stops working. It must sign in again with the password.',
+            buttons: [
+              { label: 'Sign out', role: 'danger', onClick: function () {
+                fetch(apiUrl('session_revoke'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid: sid }) })
+                  .then(function (r) { return r.json(); })
+                  .then(function (res) {
+                    if (!res.ok) throw new Error(res.error || 'Failed');
+                    if (cur) { location.reload(); return; }
+                    showToast('Device signed out'); openAuditAndSharesModal();
+                  }).catch(function (e) { showToast('Failed: ' + e.message); });
+              }},
+              { label: 'Cancel', role: 'cancel' }
+            ]
+          });
+        });
+      });
+      var outOthers = document.getElementById('btnSignOutOthers');
+      if (outOthers) outOthers.addEventListener('click', function () {
+        showIosDialog({
+          type: 'danger',
+          title: 'Sign out all other devices?',
+          message: 'Every device except this one is signed out immediately and its login token is revoked.',
+          buttons: [
+            { label: 'Sign out others', role: 'danger', onClick: function () {
+              fetch(apiUrl('session_revoke'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ all_others: true }) })
+                .then(function (r) { return r.json(); })
+                .then(function (res) { showToast('Signed out ' + (res.revoked || 0) + ' device(s)'); openAuditAndSharesModal(); });
+            }},
+            { label: 'Cancel', role: 'cancel' }
+          ]
+        });
+      });
+
+      var hosBtn = document.getElementById('btnHosLink');
+      if (hosBtn) hosBtn.addEventListener('click', function () {
+        showIosDialog({
+          title: hosLink.enabled ? 'New sign-in code?' : 'Sign-in from Home OS',
+          message: (hosLink.enabled ? 'The old code stops working: paste the new one in Home OS. ' : '') +
+            'Home OS will open Files signed in as <b>your account</b> (an admin), without the password.',
+          buttons: [
+            { label: 'Cancel', role: 'cancel' },
+            { label: 'Create', role: 'primary', onClick: function () {
+              fetch(apiUrl('homeos_link_create'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                  if (!res.ok) throw new Error(res.error || 'Failed');
+                  if (navigator.clipboard) navigator.clipboard.writeText(res.code).catch(function () {});
+                  showIosDialog({
+                    title: 'Copy the sign-in code now',
+                    message: 'It is shown only once. Paste it in Home OS \u2192 Settings \u2192 Server \u2192 OmniDrive Pro \u2192 Sign-in code.<br><code data-new-token style="display:block;margin-top:10px;padding:10px;border-radius:12px;background:rgba(127,127,127,.15);word-break:break-all;user-select:all;font-size:13px">' + esc(res.code) + '</code>',
+                    buttons: [{ label: 'Done', role: 'primary', onClick: function () { openAuditAndSharesModal(); } }]
+                  });
+                }).catch(function (e) { showToast('Failed: ' + e.message); });
+            }}
+          ]
+        });
+      });
+      var hosOff = document.getElementById('btnHosLinkOff');
+      if (hosOff) hosOff.addEventListener('click', function () {
+        showIosDialog({
+          type: 'danger',
+          title: 'Turn off sign-in from Home OS?',
+          message: 'The code stops working at once. Files inside Home OS asks for the password again (devices already signed in stay signed in).',
+          buttons: [
+            { label: 'Turn off', role: 'danger', onClick: function () {
+              fetch(apiUrl('homeos_link_off'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+                .then(function (r) { return r.json(); })
+                .then(function (res) { showToast(res.ok ? 'Sign-in from Home OS is off' : 'Failed'); openAuditAndSharesModal(); });
+            }},
+            { label: 'Cancel', role: 'cancel' }
+          ]
+        });
+      });
+
+      var newTok = document.getElementById('btnNewToken');
+      if (newTok) newTok.addEventListener('click', function () {
+        showIosDialog({
+          title: 'New API Token',
+          message: 'A read-only token for Home OS (storage, folder list). It acts as <b>you</b> but can never change files, use WebDAV or the terminal.',
+          input: true, defaultValue: 'Home OS', placeholder: 'Token name',
+          buttons: [
+            { label: 'Cancel', role: 'cancel' },
+            { label: 'Create', role: 'primary', onClick: function (name) {
+              fetch(apiUrl('token_create'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name }) })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                  if (!res.ok) throw new Error(res.error || 'Failed');
+                  if (navigator.clipboard) navigator.clipboard.writeText(res.token).catch(function () {});
+                  showIosDialog({
+                    title: 'Copy your token now',
+                    message: 'It is shown only once. Paste it in Home OS \u2192 Settings \u2192 Server \u2192 OmniDrive Pro.<br><code data-new-token style="display:block;margin-top:10px;padding:10px;border-radius:12px;background:rgba(127,127,127,.15);word-break:break-all;user-select:all;font-size:13px">' + esc(res.token) + '</code>',
+                    buttons: [{ label: 'Done', role: 'primary', onClick: function () { openAuditAndSharesModal(); } }]
+                  });
+                }).catch(function (e) { showToast('Failed: ' + e.message); });
+            }}
+          ]
+        });
+      });
+      [].slice.call(suiteBody.querySelectorAll('.tok-del-btn')).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var id = this.getAttribute('data-id'), name = this.getAttribute('data-name');
+          showIosDialog({
+            type: 'danger',
+            title: 'Delete token "' + name + '"?',
+            message: 'Apps using it (such as Home OS) stop seeing your storage and folders right away.',
+            buttons: [
+              { label: 'Delete', role: 'danger', onClick: function () {
+                fetch(apiUrl('token_delete'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) })
+                  .then(function (r) { return r.json(); })
+                  .then(function (res) { showToast(res.ok ? 'Token deleted' : 'Failed'); openAuditAndSharesModal(); });
+              }},
+              { label: 'Cancel', role: 'cancel' }
+            ]
+          });
+        });
+      });
+
+      var cpBtn = document.getElementById('btnChangePw');
+      if (cpBtn) cpBtn.addEventListener('click', openChangePasswordModal);
+      var rotBtn = document.getElementById('btnRotateKey');
+      if (rotBtn) rotBtn.addEventListener('click', function () {
+        showIosDialog({
+          type: 'danger',
+          title: 'Sign out ALL Devices & Rotate Key?',
+          message: 'Every device, <b>including this one</b>, is signed out and a brand-new session signing key is generated, so no old login token can ever be used again. Use this if you think a token leaked.',
+          buttons: [
+            { label: 'Sign Out All & Rotate', role: 'danger', onClick: function () {
+              fetch(apiUrl('session_revoke'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rotate: true }) })
+                .then(function (r) { return r.json(); })
+                .then(function () { location.href = '/.fancyindex/login.html?rd=' + encodeURIComponent(location.pathname); });
+            }},
+            { label: 'Cancel', role: 'cancel' }
+          ]
+        });
+      });
+
+      var clrBtn = document.getElementById('btnClearAudit');
+      if (clrBtn) clrBtn.addEventListener('click', function () {
+        showIosDialog({
+          type: 'danger',
+          title: 'Clear Audit Log?',
+          message: 'Are you sure you want to permanently clear all security audit log records?',
+          buttons: [
+            { label: 'Clear All Logs', role: 'danger', onClick: function () {
+              fetch(apiUrl('audit_clear'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+                .then(function () { openAuditAndSharesModal(); showToast('Audit log cleared'); });
+            }},
+            { label: 'Cancel', role: 'cancel' }
+          ]
+        });
+      });
+    });
+  }
+
+  document.getElementById('btnSysAudit').addEventListener('click', openAuditAndSharesModal);
+
+  X.openAuditAndSharesModal = openAuditAndSharesModal;
+})();
