@@ -130,9 +130,11 @@ jobs:
             gh release create "$TAG" --target "$GITHUB_SHA" --title "OmniDrive Pro Docker ${TAG}" \
               --notes-file /tmp/beta_notes.md --prerelease --latest=false
           fi
-          # Keep only the 5 newest beta pre-releases (and their tags)
-          gh api "repos/${REPO}/releases?per_page=100" --jq '.[] | select(.prerelease and (.tag_name | test("-beta\\."))) | .tag_name' \
-            | tail -n +6 | while read -r old; do gh release delete "$old" --yes --cleanup-tag || true; done
+          # Keep only the 5 newest beta pre-releases (and their tags). Sorted by creation time: the API list is not
+          # in that order (v1.1.22-beta.9 comes before v1.1.22-beta.13).
+          gh api "repos/${REPO}/releases?per_page=100" \
+            --jq '[.[] | select(.prerelease and (.tag_name | test("-beta\\.")))] | sort_by(.created_at) | reverse | .[5:] | .[].tag_name' \
+            | while read -r old; do [ "$old" != "$TAG" ] && gh release delete "$old" --yes --cleanup-tag || true; done
           cat /tmp/beta_notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: "📊 Summary"
