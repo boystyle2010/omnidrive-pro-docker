@@ -46,12 +46,16 @@ jobs:
         id: meta
         run: |
           APP=$(grep -E '^ARG APP_VERSION=' Dockerfile | cut -d'=' -f2 | tr -d '" \r\n')
+          # Beta = the NEXT patch release (1.1.21 -> 1.1.22-beta.N): AppManager Pro only offers a beta channel whose
+          # version (image label org.opencontainers.image.version) is higher than the stable "latest" one.
+          IFS='.' read -r MA MI PA <<< "$APP"
+          NEXT="${MA}.${MI}.$((PA + 1))"
           SHORT=$(git rev-parse --short=7 HEAD)
           IMAGE="ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
           {
             echo "image=${IMAGE}"
             echo "short=${SHORT}"
-            echo "version=${APP}-beta.${{ github.run_number }}"
+            echo "version=${NEXT}-beta.${{ github.run_number }}"
           } >> "$GITHUB_OUTPUT"
 
       - name: "⚙️ QEMU"
