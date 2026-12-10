@@ -291,12 +291,16 @@
     if (!t || !t.ready) return '';
     var HOW = { pwa: 'Home Screen app', browser: 'browser', homeos: 'inside Home OS', ingress: 'Home Assistant' };
     var ms = function (v) { return v >= 1000 ? (v / 1000).toFixed(2) + ' s' : Math.max(0, v) + ' ms'; };
+    var split = t.conn != null;   // timings kept before the split only have srv / html
     return group('Last app start',
       row({ icon: IC.speed, tone: t.ready > 1500 ? 't-orange' : 't-green', title: 'Ready to use', sub: esc((HOW[t.how] || t.how || '') + ' · ' + agoText(t.at)), val: ms(t.ready) }) +
-      row({ icon: IC.globe, tone: 't-blue', title: 'Server answered', val: ms(t.srv) }) +
-      row({ icon: IC.note, tone: 't-purple', title: 'Page received', val: ms(t.html) }),
-      'Measured on this device, from opening the app until the file list is ready' + (t.splash ? ' (the splash stays a little longer for its animation).' : '.') +
-      ' A slow "Server answered" points at the server or network, the rest at this device.');
+      (split ? row({ icon: IC.globe, tone: 't-blue', title: 'Connection', sub: t.reuse ? 'Reused (no handshake)' : 'DNS + secure handshake', val: ms(t.conn) }) +
+        row({ icon: IC.shield, tone: 't-indigo', title: 'Server', sub: 'Sign-in check + folder list', val: ms(t.wait) })
+        : row({ icon: IC.globe, tone: 't-blue', title: 'Server answered', val: ms(t.srv) })) +
+      row({ icon: IC.note, tone: 't-purple', title: 'Download', val: ms(t.html - t.srv) }) +
+      row({ icon: IC.grid, tone: 't-gray', title: 'This device', sub: 'Building the page', val: ms(t.ready - t.html) }),
+      'Measured on this device when the app was opened' + (t.splash ? ' (the splash stays longer for its animation)' : '') + '. ' +
+      'A slow Connection points at the network path (Cloudflare, VPN, DNS), a slow Server at the server, a slow This device at the phone.');
   }
 
   function pageAbout() {

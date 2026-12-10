@@ -236,6 +236,7 @@
         var n = performance.getEntriesByType('navigation')[0];
         if (n && n.type !== 'back_forward') {
           localStorage.setItem('odp_lt', JSON.stringify({ at: Date.now(), srv: Math.round(n.responseStart), html: Math.round(n.responseEnd),
+            conn: Math.round(n.requestStart || 0), wait: Math.round(n.requestStart ? n.responseStart - n.requestStart : 0), reuse: n.connectStart === n.connectEnd,
             ready: Math.round(ready), splash: !!sp, how: inHomeOS ? 'homeos' : m ? 'ingress' : de.classList.contains('pwa') ? 'pwa' : 'browser' }));
         }
       } catch (e) {}

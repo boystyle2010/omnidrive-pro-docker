@@ -3,6 +3,12 @@
 Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1.3, 2026-12-05).
 Đánh dấu `[x]` khi xong.
 
+## ⏭️ VIỆC TIẾP THEO — 2026-12-11: Tailwind v4 (chủ repo chốt 2026-12-10)
+- 2026-12-10: chủ repo cho gộp `beta` → `main` (T1–T7, splash, số đo mở app). Tốc độ "đã quá tối ưu" theo chủ repo.
+- Ngày mai làm **Tailwind v4** (mục 1 "Việc tuần tới" bên dưới) trên nhánh `beta`: stage `css` trong Dockerfile giống AppManager, `tailwind.input.css` → `tailwind.css` (không commit file build), chuyển dần `odp-base.css` / `odp-ui.css` / `odp-page.css` + `login.html` + các `style=` viết trong JS (~68 chỗ) sang class; giữ `@layer components` cho kính dùng chung. Dòng danh sách do nginx sinh → class cho dòng đặt trong JS (`decorRow`) hoặc giữ CSS thường. Chạy `nav_test` + smoke test sau mỗi bước; chụp so sánh trước / sau (tối + sáng, danh sách + lưới, Cài đặt, splash).
+- Số đo thật của chủ repo (Giới thiệu → Last app start, beta.25): LAN Safari: máy chủ 33 ms, sẵn sàng 139 ms; Cloudflare PWA: máy chủ 370 ms, sẵn sàng 459 ms → máy (iPhone) chỉ ~90 ms, chênh lệch là đường Cloudflare. Từ beta.26 tách: Connection (DNS + bắt tay HTTPS) / Server / Download / This device. Gợi ý cho chủ repo (phía Cloudflare, không phải code): bật HTTP/3 + 0-RTT; không bật cache cho trang danh sách.
+- Sau Tailwind: test WebDAV litmus trên CI → Go (nhánh riêng).
+
 ## Đã có trong v1.1.2 – v1.1.6
 - Giao diện đồng bộ Home OS / AppManager: nền tối `#090f1d` + quầng sáng, thẻ kính, nút gradient theo màu chủ đạo, thanh trên cùng dính đầu trang, nút `+` gom Tạo file / Tạo thư mục / Tải lên.
 - Màn hình Cài đặt (bánh răng): Công cụ, Bảo mật, Giao diện (màu chủ đạo, cỡ chữ, bo góc, nền, mật độ dòng, kiểu xem, hiện file ẩn), Giới thiệu + bản quyền © boystyle2010.
