@@ -379,12 +379,48 @@
     updateBatchUI();
   });
 
-  // Builds the rows of #list (icons, names, ⋯ buttons, item data). Run at start and after refreshList() puts new rows in.
+  // Builds the rows of #list. Run at start and whenever new rows are put in (refresh, folder change).
+  // T7 (large folders): the item data of EVERY row (name, URL, type, size -> rows / rowMapByName / counts) is set up
+  // at once, so search, select all, duplicate-name checks, counts... always see the whole folder. Only the drawing
+  // (icon, name markup, ⋯ button) is done for the first DECOR_NOW rows right away and for the rest in small chunks
+  // right after, while the page is already on screen (rows far down are not visible yet; decorRow() also draws a row
+  // on demand). Cells are reached through tr.cells (no querySelector per row).
+  var DECOR_NOW = 150, DECOR_CHUNK = 250, decorSeq = 0, decorLeft = [];
+  function decorRow(tr) {
+    if (tr._dec || !tr._item) return;
+    tr._dec = 1;
+    var it = tr._item, a = tr._a;
+    a.innerHTML = CHECK_ICON + (it.isDir ? FOLDER : fileIcon(it.name)) + '<span class="nm"><span class="nm-txt">' + esc(it.name) + '</span></span>';
+    var moreBtn = document.createElement('button');
+    moreBtn.type = 'button'; moreBtn.className = 'more-btn';
+    moreBtn.innerHTML = MORE_DOTS_SVG;
+    tr.appendChild(moreBtn);
+  }
+  function decorRest() {   // draws every row not drawn yet (before something that shows or scans all rows)
+    var left = decorLeft; decorLeft = []; ++decorSeq;
+    for (var i = 0; i < left.length; i++) decorRow(left[i]);
+    document.documentElement.classList.remove('odp-decor');
+  }
+  function decorLater(list) {
+    var my = ++decorSeq; decorLeft = list;
+    if (!list.length) { document.documentElement.classList.remove('odp-decor'); return; }
+    document.documentElement.classList.add('odp-decor');   // still drawing (tests wait for it to go)
+    var step = function () {
+      if (my !== decorSeq) return;   // new rows came in, or everything was drawn at once
+      var chunk = decorLeft.splice(0, DECOR_CHUNK);
+      for (var i = 0; i < chunk.length; i++) decorRow(chunk[i]);
+      if (decorLeft.length) setTimeout(step, 0); else document.documentElement.classList.remove('odp-decor');
+    };
+    setTimeout(step, 0);
+  }
+  X.decorRest = decorRest;
   function setupRows() {
-  rows = [].slice.call(document.querySelectorAll('#list tbody tr'));
+  rows = [].slice.call(listBody ? listBody.rows : document.querySelectorAll('#list tbody tr'));
   nd = 0; nf = 0; rowMapByName = {};
+  var drawn = 0, later = [];
   rows.forEach(function (tr) {
-    var a = tr.querySelector('td.link a');
+    var c = tr.cells, link = c && c[0] && c[0].classList.contains('link') ? c[0] : tr.querySelector('td.link');
+    var a = link && link.querySelector('a');
     if (!a) return;
     var href = a.getAttribute('href') || '', name = (a.getAttribute('title') || a.textContent || '').trim();
     if (tr.classList.contains('parent') || href === '../') { tr.classList.add('parent'); return; }
@@ -392,25 +428,22 @@
     if (label === '.fancyindex') { tr.classList.add('sysrow'); return; }   // add-on internal assets, never shown
     if (label.charAt(0) === '.') tr.classList.add('dotrow');
     if (isDir) { tr.classList.add('dir'); nd++; } else { nf++; }
-    a.innerHTML = CHECK_ICON + (isDir ? FOLDER : fileIcon(label)) + '<span class="nm"><span class="nm-txt">' + esc(label) + '</span></span>';
     tr.setAttribute('data-n', label.toLowerCase());
     rowMapByName[label] = tr;
     // Full URL: an item keeps pointing at its own folder even after the page moved to another folder (T4).
     var itemObj = { name: label, href: new URL(href, location.href).href, isDir: isDir, internalPath: p + encodeURIComponent(label) + (isDir ? '/' : '') };
-    tr._item = itemObj;
-    var szCell = tr.querySelector('td.size');
+    tr._item = itemObj; tr._a = a; tr._dec = 0;
+    var szCell = c && c[1] && c[1].classList.contains('size') ? c[1] : tr.querySelector('td.size');
     itemObj.bytes = szCell ? parseSizeText(szCell.textContent) : null;
-
-    var moreBtn = document.createElement('button');
-    moreBtn.type = 'button'; moreBtn.className = 'more-btn';
-    moreBtn.innerHTML = MORE_DOTS_SVG;
-    tr.appendChild(moreBtn);
+    if (drawn < DECOR_NOW) { decorRow(tr); drawn++; } else later.push(tr);
   });
+  decorLater(later);
   }
+  var listBody = document.querySelector('#list tbody');
+  var firstRows = listBody ? listBody.innerHTML : '';   // the page as nginx sent it (T6 cache), before drawing
   setupRows();
 
   // One click listener for the whole list (event delegation): rows can be replaced without re-binding.
-  var listBody = document.querySelector('#list tbody');
   if (listBody) listBody.addEventListener('click', function (e) {
     var tr = e.target.closest ? e.target.closest('tr') : null, itemObj = tr && tr._item;
     if (!itemObj) {   // parent row ("../") opens in place too; system rows: plain links
@@ -456,6 +489,7 @@
     Object.keys(st).forEach(function (fname) {
       var tr = rowMapByName[fname];
       if (!tr) return;
+      decorRow(tr);
       var nmSpan = tr.querySelector('.nm');
       if (!nmSpan || nmSpan.querySelector('.git-dot')) return;
       var dot = document.createElement('span');
@@ -472,9 +506,10 @@
   // rows replace the old ones, search / hidden files / selection are kept, no page reload. Anything unexpected
   // (signed out, error, other build, no list) -> a normal reload, as before.
   var refreshSeq = 0;
-  function refreshList(flashName) {
+  // shownRows: the rows now on screen came from the T6 cache as this HTML -> an identical answer changes nothing.
+  function refreshList(flashName, shownRows) {
     if (navCtl) return Promise.resolve();   // a folder change is loading: it brings the fresh list
-    var my = ++refreshSeq;
+    var my = ++refreshSeq, gen = cacheGen, key = cacheKey(location.href);
     return fetch(location.pathname + location.search, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual', headers: { 'Accept': 'text/html' } })
       .then(function (r) {
         if (r.type === 'opaqueredirect' || r.status !== 200) throw new Error('reload');
@@ -485,8 +520,10 @@
         var doc = new DOMParser().parseFromString(html, 'text/html');
         var nb = doc.querySelector('#list tbody'), bm = doc.querySelector('meta[name="odp-build"]'), cm = document.querySelector('meta[name="odp-build"]');
         if (!nb || !listBody || (bm && cm && bm.content !== cm.content)) throw new Error('reload');
+        var raw = cachePut(key, nb, gen);
+        if (shownRows != null && raw === shownRows) return;   // checked: what is on screen is still right
         var keep = selectMode ? selectedSet.map(function (it) { return it.name; }) : [];
-        listBody.innerHTML = nb.innerHTML;
+        putRows(nb);
         setupRows();
         selectedSet = [];
         keep.forEach(function (n) { var tr = rowMapByName[n]; if (tr && tr._item) { selectedSet.push(tr._item); tr.classList.add('selected'); } });
@@ -495,9 +532,101 @@
         var fl = flashName && rowMapByName[flashName];
         if (fl) { fl.classList.add('odp-flash'); setTimeout(function () { fl.classList.remove('odp-flash'); }, 1400); }
       })
-      .catch(function () { location.reload(); });
+      .catch(function () { location.reload(); })
+      .then(function () { if (my === refreshSeq) document.documentElement.classList.remove('odp-reval'); });
   }
   X.listChanged = function (name) { return refreshList(name); };   // used by js/odp-editor.js after a save
+
+  // ---- T6: folders already seen open at once; touching a folder starts loading it --------------------------------
+  // Cache (in this tab only, in memory, never stored): the rows of the last NAV_MAX folders as nginx sent them.
+  // Opening / Back to a folder seen < NAV_FRESH ago shows those rows AT ONCE, then asks the server again and puts in
+  // the server's answer if anything changed (scroll kept; a thin bar shows while checking; not for a copy < 2 s old,
+  // i.e. the one the touch just loaded); a signed-out answer
+  // reloads -> sign-in page, like before. Older entries are not shown (normal load). ANY change made from this page
+  // (every request that is not GET / HEAD / OPTIONS / PROPFIND, fetch or XHR: create, upload, rename, delete, move,
+  // copy, unzip, chmod, snapshot, terminal command...) empties the whole cache, before and after it runs, and an
+  // answer that left before such a change is not stored (cacheGen). Changes from other devices show on the re-check.
+  // Prefetch: a finger / mouse button going down on a folder (or a mouse resting on it) starts loading that folder;
+  // the tap then uses the request already on its way. At most 2 at once, none with Data Saver, only folder pages (GET).
+  var NAV_MAX = 30, NAV_FRESH = 60000, NAV_JUST = 2000, NAV_ROWS_MAX = 2000;
+  var navCache = {}, navOrder = [], cacheGen = 0, pending = {}, pendingN = 0;
+  function cacheKey(u) { var x = new URL(u, location.href); x.hash = ''; return x.href; }
+  function cacheDrop() { cacheGen++; navCache = {}; navOrder = []; }
+  // Stores a folder's rows (a parsed <tbody> or the raw HTML); returns the raw HTML. Big folders are not kept.
+  function cachePut(key, tbody, gen, touch) {
+    var raw = typeof tbody === 'string' ? tbody : tbody.innerHTML;
+    if (gen !== cacheGen) return raw;   // a change was made while this was loading: may be out of date
+    var n = typeof tbody === 'string' ? -1 : tbody.rows.length;
+    if (n > NAV_ROWS_MAX || (n < 0 && raw.length > NAV_ROWS_MAX * 400)) return raw;
+    if (navCache[key]) navOrder.splice(navOrder.indexOf(key), 1);
+    navCache[key] = { rows: raw, t: Date.now(), touch: !!touch }; navOrder.push(key);
+    while (navOrder.length > NAV_MAX) delete navCache[navOrder.shift()];
+    return raw;
+  }
+  function cacheFresh(key) { var c = navCache[key]; return c && Date.now() - c.t < NAV_FRESH ? c : null; }
+  (function watchWrites() {
+    var SAFE = /^(GET|HEAD|OPTIONS|PROPFIND)$/i;
+    var of = window.fetch;
+    if (of) window.fetch = function (input, init) {
+      var m = (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET';
+      var r = of.apply(window, arguments);
+      if (!SAFE.test(m)) { cacheDrop(); r.then(cacheDrop, cacheDrop); }
+      return r;
+    };
+    var XP = window.XMLHttpRequest && XMLHttpRequest.prototype;
+    if (XP) {
+      var xo = XP.open, xs = XP.send;
+      XP.open = function (m) { this._odpWrite = !SAFE.test(String(m || 'GET')); return xo.apply(this, arguments); };
+      XP.send = function () { if (this._odpWrite) { cacheDrop(); this.addEventListener('loadend', cacheDrop); } return xs.apply(this, arguments); };
+    }
+  })();
+  // GET a folder page -> Promise of {ok, html}. ok false = not a plain 200 page (signed out -> redirect, error...).
+  function getFolder(url, signal) {
+    return fetch(url, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual', headers: { 'Accept': 'text/html' }, signal: signal })
+      .then(function (r) {
+        if (r.type === 'opaqueredirect' || r.status !== 200) return { ok: false };
+        return r.text().then(function (html) { return { ok: true, html: html }; });
+      });
+  }
+  function prefetch(url) {
+    var key;
+    try { key = cacheKey(url); } catch (e) { return; }
+    if (!/\/$/.test(new URL(key).pathname) || key.indexOf(location.origin + '/') !== 0) return;   // folder pages only
+    if (key === cacheKey(location.href) || pending[key] || cacheFresh(key) || pendingN >= 2) return;
+    var cn = navigator.connection; if (cn && cn.saveData) return;
+    var gen = cacheGen, t = Date.now();
+    pendingN++;
+    var pr = getFolder(key).then(function (res) {
+      if (res.ok) {   // keep it for the tap that is probably coming
+        var doc = new DOMParser().parseFromString(res.html, 'text/html'), nb = doc.querySelector('#list tbody');
+        var bm = doc.querySelector('meta[name="odp-build"]'), cm = document.querySelector('meta[name="odp-build"]');
+        if (nb && !(bm && cm && bm.content !== cm.content) && (!bm) === (!cm)) cachePut(key, nb, gen, true);
+      }
+      return res;
+    }, function () { return { ok: false }; });
+    pending[key] = { p: pr, gen: gen, t: t };
+    pr.then(function () { pendingN--; if (pending[key] && pending[key].p === pr) delete pending[key]; });
+  }
+  function folderHref(el) {   // the folder a touched element opens (row, parent row, breadcrumb, back button) or null
+    var tr = el.closest && el.closest('#list tbody tr');
+    if (tr) {
+      if (tr._item) return tr._item.isDir && !selectMode ? tr._item.href : null;
+      var pa = tr.classList.contains('parent') && tr.querySelector('a[href]');
+      return pa ? pa.href : null;
+    }
+    var a = el.closest && (el.closest('#crumbs a[href]') || el.closest('#back'));
+    return a ? a.href : null;
+  }
+  document.addEventListener('pointerdown', function (e) {
+    if (e.button > 0 || e.target.closest('.more-btn')) return;
+    var h = folderHref(e.target); if (h) prefetch(h);
+  }, { passive: true, capture: true });
+  var hoverT = 0;
+  document.addEventListener('pointerover', function (e) {
+    if (e.pointerType !== 'mouse') return;
+    clearTimeout(hoverT);
+    var h = folderHref(e.target); if (h) hoverT = setTimeout(function () { prefetch(h); }, 90);
+  }, { passive: true });
 
   // ---- T4: open folders without reloading the page ---------------------------------------------------------------
   // Tapping a folder / breadcrumb / back fetches the folder's listing (same HTML page nginx sends), swaps the rows,
@@ -530,18 +659,26 @@
     sortSel.selectedIndex = si;
     [].forEach.call(document.querySelectorAll('.sort-menu button'), function (b) { b.classList.toggle('cur', b.getAttribute('data-v') === sortSel.options[si].value); });
   }
+  // New rows into #list: a <tbody> of a parsed page (its rows are moved over: no second HTML parse) or an HTML string.
+  function putRows(src) {
+    if (typeof src === 'string') { listBody.innerHTML = src; return; }
+    var frag = document.createDocumentFragment();
+    while (src.firstChild) frag.appendChild(src.firstChild);
+    listBody.textContent = '';
+    listBody.appendChild(frag);
+  }
   // Puts the folder now in the URL on screen: rows from the fetched page, path, title, stats, git, sort.
-  function showFolder(tbodyHtml, y) {
+  function showFolder(tbody, y) {
     if (selectMode) btnSelectMode.click();   // leave select mode (selection belonged to the old folder)
     if (qInput.value) { qInput.value = ''; }
     readPath(); renderPath();
-    listBody.innerHTML = tbodyHtml;
+    putRows(tbody);
     setupRows();
     applyHidden(false);   // summary, batch bar, search filter
     syncSort();
     loadGitStatus();
     window.scrollTo(0, y || 0);
-    scrollCrumbs();
+    requestAnimationFrame(scrollCrumbs);   // reading the width now would lay out every new row at once (slow in big folders)
     // header.html checks pages shown from a cache against this time (sign-out guard), per URL
     try { sessionStorage.setItem('odp_t:' + location.pathname, String(Date.now())); } catch (e) {}
   }
@@ -552,25 +689,39 @@
     if (target.origin !== location.origin || !listBody || !window.history || !history.pushState) { location.href = target.href; return; }
     if (push && target.href === location.href && !navCtl) { refreshList(); return; }   // same folder: refresh only
     if (navCtl) navCtl.abort();
+    ++refreshSeq;   // a refresh of the old folder still on its way is dropped
+    document.documentElement.classList.remove('odp-reval');
+    var key = cacheKey(target.href), hit = cacheFresh(key), pend = pending[key];
+    if (hit && !(pend && pend.gen === cacheGen && pend.t > hit.t)) {   // seen a moment ago: show now, then check (T6)
+      if (navCtl) navEnd();
+      if (push) { saveScroll(); history.pushState({ odp: 1, y: 0 }, '', target.href); }
+      showFolder(hit.rows, y);
+      document.documentElement.setAttribute('data-odp-from', 'cache');   // where the rows came from (tests read it)
+      if (hit.touch && Date.now() - hit.t < NAV_JUST) return;   // loaded by the touch that led to this tap: no re-check
+      document.documentElement.classList.add('odp-reval');
+      refreshList(null, hit.rows);
+      return;
+    }
     var ctl = window.AbortController ? new AbortController() : { abort: function () {}, signal: undefined };
     navCtl = ctl;
-    ++refreshSeq;   // a refresh of the old folder still on its way is dropped
     clearTimeout(navSlow);
     document.documentElement.classList.add('odp-nav');   // loading a folder (tests wait for it to go); the visible bar comes after 150 ms
     navSlow = setTimeout(function () { if (navCtl === ctl) document.documentElement.classList.add('odp-nav-busy'); }, 150);
-    fetch(target.href, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual', headers: { 'Accept': 'text/html' }, signal: ctl.signal })
-      .then(function (r) {
-        if (r.type === 'opaqueredirect' || r.status !== 200) throw new Error('full');
-        return r.text();
-      })
-      .then(function (html) {
+    var gen = cacheGen;
+    // a load started by the touch (prefetch) and no change made since -> use it; otherwise a new request
+    var load = pend && pend.gen === cacheGen ? pend.p : getFolder(target.href, ctl.signal);
+    load
+      .then(function (res) {
+        if (!res.ok) throw new Error('full');
         if (navCtl !== ctl) return;   // a newer tap won
-        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var doc = new DOMParser().parseFromString(res.html, 'text/html');
         var nb = doc.querySelector('#list tbody'), bm = doc.querySelector('meta[name="odp-build"]'), cm = document.querySelector('meta[name="odp-build"]');
         if (!nb || (bm && cm && bm.content !== cm.content) || (!bm) !== (!cm)) throw new Error('full');
+        if (load !== (pend && pend.p)) cachePut(key, nb, gen);
         if (push) { saveScroll(); history.pushState({ odp: 1, y: 0 }, '', target.href); }
         navEnd();
-        showFolder(nb.innerHTML, y);
+        showFolder(nb, y);
+        document.documentElement.setAttribute('data-odp-from', load === (pend && pend.p) ? 'touch' : 'net');
       })
       .catch(function (e) {
         if (navCtl !== ctl) return;   // cancelled by a newer tap
@@ -578,6 +729,8 @@
         if (push) location.href = target.href; else location.reload();
       });
   }
+  if (listBody) cachePut(cacheKey(location.href), firstRows, cacheGen);
+  firstRows = null;
   window.addEventListener('popstate', function (e) {
     if (overlayOpen()) { location.reload(); return; }
     navigate(location.href, false, e.state && e.state.y);
@@ -1378,6 +1531,7 @@
   var qInput = document.getElementById('q'), clearBtn = document.getElementById('clearBtn'), emptyEl = document.getElementById('empty');
   function filterRows() {
     var v = qInput.value.trim().toLowerCase(); clearBtn.classList.toggle('show', v.length > 0); var c = 0;
+    if (v && decorLeft.length) decorRest();   // matches far down the folder show at once, drawn
     rows.forEach(function (tr) { var n = tr.getAttribute('data-n'); if (n === null) return; if (!showHidden && tr.classList.contains('dotrow')) return; var m = !v || n.indexOf(v) !== -1; tr.style.display = m ? '' : 'none'; if (m) c++; });
     emptyEl.classList.toggle('show', c === 0 && rows.some(rowVisible));
   }

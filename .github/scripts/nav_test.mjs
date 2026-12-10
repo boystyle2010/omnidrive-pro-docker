@@ -14,6 +14,7 @@ const check = (ok, msg, extra) => {
   if (!ok) failures.push(msg);
 };
 const SPECIAL = 'Đặc biệt #?%& 😀';
+const BIG = 3000;
 
 function seed(root) {
   fs.rmSync(root, { recursive: true, force: true });
@@ -21,6 +22,8 @@ function seed(root) {
   fs.mkdirSync(path.join(root, 'Docs', 'Other'), { recursive: true });
   fs.mkdirSync(path.join(root, 'Docs', SPECIAL), { recursive: true });
   for (let i = 1; i <= 25; i++) fs.writeFileSync(path.join(root, 'Docs', `file_${i}.txt`), `file ${i}\n`);
+  fs.mkdirSync(path.join(root, 'Big'), { recursive: true });   // T7: large folder
+  for (let i = 0; i < BIG; i++) fs.writeFileSync(path.join(root, 'Big', `img_${String(i).padStart(5, '0')}.jpg`), '');
   fs.writeFileSync(path.join(root, 'Docs', 'Sub folder', 'inside.txt'), 'inside\n');
   fs.writeFileSync(path.join(root, 'Docs', 'Other', 'other.txt'), 'other\n');
   fs.writeFileSync(path.join(root, 'Docs', SPECIAL, 'tên file #1 & 😀.txt'), 'special content 42\n');
@@ -63,11 +66,12 @@ for (const base of process.argv.slice(2)) {
     await page.evaluate(() => { window.__odpNoReload = 1; });
     await fn();
     await page.waitForFunction((end) => decodeURIComponent(location.pathname).endsWith(end) &&
-      !document.documentElement.classList.contains('odp-nav'), pathEnd, { timeout: 10000 });
+      !document.documentElement.classList.contains('odp-nav') && !document.documentElement.classList.contains('odp-reval'), pathEnd, { timeout: 10000 });
     await page.waitForTimeout(150);
     return page.evaluate(() => window.__odpNoReload === 1);
   };
   const onDisk = (rel) => fs.existsSync(path.join(root, rel));
+  const from = () => page.evaluate(() => document.documentElement.getAttribute('data-odp-from'));
   // Create / upload / rename / delete must update the list in place: no page load, the marker survives.
   const inPlace = async (fn, pred, arg) => {
     await page.evaluate(() => { window.__odpNoReload = 1; });
@@ -137,7 +141,7 @@ for (const base of process.argv.slice(2)) {
     await goto('Docs/');
     await page.evaluate(([a, b]) => { document.querySelector(a).click(); document.querySelector(b).click(); },
       [rowSel('Sub folder') + ' .nm', rowSel('Other') + ' .nm']);
-    await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith('/Docs/Other/') && !document.documentElement.classList.contains('odp-nav'), null, { timeout: 10000 }).catch(() => {});
+    await page.waitForFunction(() => decodeURIComponent(location.pathname).endsWith('/Docs/Other/') && !document.documentElement.classList.contains('odp-nav') && !document.documentElement.classList.contains('odp-reval'), null, { timeout: 10000 }).catch(() => {});
     await page.waitForTimeout(800);
     s = await state();
     check(s.path.endsWith('/Docs/Other/') && s.names.join() === 'other.txt', 'two quick taps: the folder tapped last is shown', s);
@@ -217,7 +221,56 @@ for (const base of process.argv.slice(2)) {
     fs.writeFileSync(path.join(root, 'Docs', 'from-smb.txt'), 'x');
     await navInPlace(() => page.goBack(), `/${T}/Docs/`);
     s = await state();
-    check(s.names.includes('from-smb.txt'), 'Back after a change on another device: new file shown', s.names.length);
+    check(await from() === 'cache', 'Back to a folder seen a moment ago: shown from memory (T6)', await from());
+    check(s.names.includes('from-smb.txt'), 'Back after a change on another device: new file shown (re-check after the memory copy)', s.names.length);
+
+    // 9b. T6: a change made HERE empties the memory: Back is then loaded from the server, never the old copy
+    await goto('Docs/');
+    await navInPlace(() => tapRow('Other'), '/Docs/Other/');
+    await page.click('#btnAdd'); await page.click('#btnNewDir');
+    await inPlace(() => dialogInput('t6dir', 'Create Folder'), has, 't6dir');
+    await navInPlace(() => page.goBack(), `/${T}/Docs/`);
+    check(await from() === 'net', 'after a change here: Back loads from the server (memory emptied)', await from());
+    // ...and a folder deleted here is not shown again from memory
+    await navInPlace(() => tapRow('Other'), '/Docs/Other/');
+    check((await state()).names.includes('t6dir'), 'after a change here: the changed folder shows the change', await from());
+
+    // 9c. T6: touching a folder starts loading it; the tap uses that same request (one request for the folder)
+    await goto('Docs/');
+    let reqs = 0;
+    const onReq = (r) => { if (decodeURIComponent(r.url()).endsWith('/Docs/Sub folder/')) reqs++; };
+    page.on('request', onReq);
+    const box = await page.locator(rowSel('Sub folder') + ' .nm').boundingBox();
+    await page.mouse.move(box.x + 5, box.y + 5); await page.mouse.down();
+    await page.waitForTimeout(250);
+    await navInPlace(async () => { await page.mouse.up(); }, '/Docs/Sub folder/');
+    page.off('request', onReq);
+    check(reqs === 1 && ['touch', 'cache'].includes(await from()), 'touch: loading starts on touch, the tap reuses it (1 request)', [reqs, await from()]);
+    s = await state();
+    check(s.names.includes('inside.txt') && s.path.endsWith('/Docs/Sub folder/'), 'touch: right folder shown', s);
+
+    // 9d. T6: entries older than 60 s are not shown from memory
+    await page.evaluate(() => { const t0 = Date.now(); Date.now = () => t0 + 61000; });
+    await navInPlace(() => page.goBack(), `/${T}/Docs/`);
+    check(await from() === 'net', 'memory copy older than 60 s: loaded from the server', await from());
+
+    // 9e. T7: large folder: every item is known at once, drawing finishes, search finds the last one
+    await goto('');
+    await navInPlace(() => tapRow('Big'), '/Big/');
+    const nItems = await page.evaluate(() => [...document.querySelectorAll('#list tbody tr')].filter(r => r._item).length);
+    check(nItems === BIG, `large folder: all ${BIG} items known right away`, nItems);
+    check(new RegExp(`${BIG} files`).test((await state()).stat), 'large folder: stats count everything', (await state()).stat);
+    const last = `img_${String(BIG - 1).padStart(5, '0')}.jpg`;
+    await page.fill('#q', last.slice(0, 9));
+    const found = await page.evaluate((sel) => { const tr = document.querySelector(sel); return !!tr && tr.style.display !== 'none' && !!tr.querySelector('.nm') && !!tr.querySelector('.more-btn'); }, rowSel(last));
+    check(found, 'large folder: search finds an item at the very end, drawn with its ⋯ button');
+    await page.fill('#q', '');
+    await page.waitForFunction(() => !document.documentElement.classList.contains('odp-decor'), null, { timeout: 15000 }).catch(() => {});
+    const undrawn = await page.evaluate(() => [...document.querySelectorAll('#list tbody tr')].filter(r => r._item && !r.querySelector('.more-btn')).length);
+    check(undrawn === 0, 'large folder: every row drawn shortly after', undrawn);
+    await page.click('#btnSelectMode'); await page.click('#btnBatchAll');
+    check(await page.evaluate(() => document.querySelectorAll('#list tbody tr.selected').length) === BIG, 'large folder: Select All selects every item');
+    await page.click('#btnSelectMode');
 
     // 10. Special names: open the folder and the file (content must be the right file)
     await goto('Docs/');

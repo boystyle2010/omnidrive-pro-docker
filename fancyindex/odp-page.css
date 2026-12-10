@@ -354,3 +354,10 @@ html body.grid-mode #list tr.odp-tap { box-shadow: inset 0 0 0 999px rgba(var(--
 html #odpNavBar { position: fixed; top: 0; left: 0; height: 2.5px; width: 0; opacity: 0; z-index: 400; pointer-events: none;
   background: linear-gradient(90deg, rgba(var(--acc-a, 14,165,233), 1), rgba(var(--acc-b, 79,70,229), 1)); border-radius: 0 2px 2px 0; }
 html.odp-nav-busy #odpNavBar { opacity: 1; width: 82%; transition: width 6s cubic-bezier(.08,.8,.2,1), opacity .15s; }
+
+/* T7 (large folders): rows outside the screen are not laid out / painted until scrolled near (sizes are estimates,
+   "auto" remembers a row's real size once it was drawn). Containment does not clip a row's own shadow / tint. */
+html #list tbody tr { content-visibility: auto; contain-intrinsic-size: auto 76px; }
+html body.grid-mode #list tbody tr { contain-intrinsic-size: auto 132px; }
+/* T6: a folder shown from memory is being checked with the server: the top bar, faint, no waiting look */
+html.odp-reval:not(.odp-nav-busy) #odpNavBar { opacity: .45; width: 60%; transition: width 1.2s ease-out, opacity .2s .1s; }
