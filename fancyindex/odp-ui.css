@@ -479,6 +479,12 @@ html[data-theme="light"] .snap-ic { background: rgba(var(--acc-rgb), .1) !import
 html[data-theme="light"] #snapStatus { color: var(--text-secondary) !important; }
 html[data-theme="light"] .donut-box circle[stroke="rgba(255,255,255,.08)"], html[data-theme="light"] .donut-box circle:first-child { stroke: rgba(15, 23, 42, .08); }
 html[data-theme="light"] .ed-chip:not(.danger) { color: var(--text-primary); }
+/* the editor / viewers stay dark in light mode: their buttons and chips keep the dark tokens (Done, toolbar chips and
+   the hex "Force Open" chip were dark text on the dark bar) */
+html[data-theme="light"] .editor-modal { --text-primary: #f8fafc; --text-secondary: #94a3b8; --glass-surface: rgba(255, 255, 255, .055);
+  --glass-surface-hover: rgba(255, 255, 255, .11); --glass-border: rgba(255, 255, 255, .12); }
+/* light mode: plain (non-primary) buttons in the tool windows had light grey text on the white glass */
+html[data-theme="light"] .suite-box .act-btn:not(.primary) { color: var(--text-primary); }
 html[data-theme="light"] .suite-box .ed-chip { background: rgba(15, 23, 42, .05); }
 html[data-theme="light"] .ios-row-more { background: rgba(15, 23, 42, .05) !important; border-color: var(--glass-border) !important; }
 html[data-theme="light"] .share-opt-btn { color: var(--acc-l) !important; }

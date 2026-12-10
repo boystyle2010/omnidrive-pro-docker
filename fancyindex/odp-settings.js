@@ -111,7 +111,7 @@
     back: svg('<path d="M15 5l-7 7 7 7"/>', ' stroke-width="2.4"')
   };
   var CHEV = '<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg>';
-  var EXT = '<svg class="chev" style="width:13px;height:13px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg>';
+  var EXT = '<svg class="chev w-[13px] h-[13px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg>';
   var BADGE = (function () { var b = document.querySelector('.topbar .app-badge'); return b ? b.outerHTML : ''; })();
 
   // ---- Row helpers ----------------------------------------------------------------------------------------
@@ -199,9 +199,9 @@
     var running = hos.phase === 'running', failed = hos.phase === 'failed', done = hos.phase === 'done';
     var color = failed ? 'var(--odp-bad,#ff453a)' : done ? 'var(--odp-ok,#30d158)' : 'inherit';
     return '<div class="odp-block" data-hos-progress><div style="display:flex;align-items:center;gap:8px;font-weight:600;color:' + color + '">' +
-      (running ? '<span class="odp-spin"></span>' : '') + '<span style="flex:1">' + esc(hos.label || (done ? 'Update complete' : failed ? 'Update failed' : 'Updating…')) + '</span>' +
-      (running ? '<span style="opacity:.7;font-variant-numeric:tabular-nums">' + (hos.percent || 0) + '%</span>' : '') + '</div>' +
-      (running ? '<div style="margin-top:8px;height:5px;border-radius:99px;overflow:hidden;background:color-mix(in srgb,currentColor 14%,transparent)">' +
+      (running ? '<span class="odp-spin"></span>' : '') + '<span class="flex-1">' + esc(hos.label || (done ? 'Update complete' : failed ? 'Update failed' : 'Updating…')) + '</span>' +
+      (running ? '<span class="opacity-70 tabular-nums">' + (hos.percent || 0) + '%</span>' : '') + '</div>' +
+      (running ? '<div class="mt-2 h-[5px] rounded-[99px] overflow-hidden [background:color-mix(in_srgb,currentColor_14%,transparent)]">' +
         '<div style="height:100%;border-radius:99px;transition:width .7s ease;width:' + Math.max(4, hos.percent || 0) + '%;background:' + (hos.stage === 'rollback' ? '#ff9f0a' : 'var(--accent,#0a84ff)') + '"></div></div>' : '') +
       ((hos.error || hos.note) ? '<small style="display:block;margin-top:6px;' + (failed ? 'color:var(--odp-bad,#ff453a);opacity:1' : '') + '">' + esc(hos.error || hos.note) + '</small>' : '') + '</div>';
   }
@@ -217,7 +217,7 @@
   var TITLES = { home: 'Settings', appearance: 'Appearance', about: 'About' };
 
   function pageHome() {
-    var h = '<div class="odp-hero tap" data-act="page:about" role="button" aria-label="About">' + BADGE + '<div style="min-width:0"><b>' + esc(ODP.appTitle) + '</b><span>' +
+    var h = '<div class="odp-hero tap" data-act="page:about" role="button" aria-label="About">' + BADGE + '<div class="min-w-0"><b>' + esc(ODP.appTitle) + '</b><span>' +
       (ODP.appTitle !== 'OmniDrive Pro' ? 'OmniDrive Pro · ' : '') + 'Files, WebDAV, SMB, SFTP &amp; FTP' +
       (info.version ? ' · v' + esc(info.version) : '') + '</span></div></div>';
     var tools = row({ act: 'tool:btnSysDisk', icon: IC.disk, tone: 't-purple', title: 'Storage', sub: 'Disk use and the biggest folders' }) +
@@ -268,7 +268,7 @@
     h += '<div class="odp-label">Glass material</div><div class="odp-group"><div class="odp-block">' +
       '<div class="odp-glass-prev" aria-hidden="true"><i></i></div>' +
       slider('blur', 'Glass Blur', 0, 64, 'px', +ui.blur) + slider('opacity', 'Surface Opacity', 4, 30, '%', +ui.opacity) +
-      '<small style="margin-top:12px">' + (glassFollows ? 'Inside Home OS the glass follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'The same glass as Home OS: more blur is softer, more opacity is easier to read.') + '</small></div></div>';
+      '<small class="mt-3">' + (glassFollows ? 'Inside Home OS the glass follows Home OS. Your choice is used when OmniDrive is opened on its own.' : 'The same glass as Home OS: more blur is softer, more opacity is easier to read.') + '</small></div></div>';
     h += '<div class="odp-label">File list</div><div class="odp-group">' +
       '<div class="odp-block"><b>View</b><small>Also with the button next to Sort.</small>' + seg('view', [{ id: 'list', name: 'List' }, { id: 'grid', name: 'Grid' }], ODP.getView()) + '</div>' +
       '<div class="odp-block"><b>Row spacing</b><small>Compact shows more files on a phone.</small>' + seg('density', OPTIONS.density, ui.density) + '</div>' +
@@ -305,16 +305,16 @@
 
   function pageAbout() {
     var year = Math.max(2026, new Date().getFullYear());
-    var h = '<div class="odp-hero" style="flex-direction:column;text-align:center;padding:22px 16px">' + BADGE +
-      '<div><b style="font-size:21px">OmniDrive Pro</b><span>Multi-protocol storage hub and file manager' +
-      (ODP.inHomeOS ? '<br>Shown as <b style="display:inline;font-size:inherit">File Manager</b> inside Home OS' : '') + '</span></div>@@VER@@</div>';
+    var h = '<div class="odp-hero flex-col text-center [padding:22px_16px]">' + BADGE +
+      '<div><b class="text-[21px]">OmniDrive Pro</b><span>Multi-protocol storage hub and file manager' +
+      (ODP.inHomeOS ? '<br>Shown as <b class="inline [font-size:inherit]">File Manager</b> inside Home OS' : '') + '</span></div>@@VER@@</div>';
     var st = updState();
     var chip = st === 'new' ? '<span class="odp-chip warn">Update available</span>'
       : st === 'ok' ? '<span class="odp-chip ok">Up to date</span>'
       : st === 'checking' ? '<span class="odp-chip">Checking…</span>'
       : st === 'error' ? '<span class="odp-chip err">Check failed</span>' : '';
     h = h.replace('@@VER@@', '<div class="odp-verline"><span class="odp-chip ver">' + (info.version ? 'v' + esc(info.version) : '…') + '</span>' + chip + '</div>' +
-      '<div class="odp-imgline"><span style="white-space:nowrap">ghcr.io/boystyle2010/</span><wbr><span style="white-space:nowrap">omnidrive-pro-docker:latest</span></div>');
+      '<div class="odp-imgline"><span class="whitespace-nowrap">ghcr.io/boystyle2010/</span><wbr><span class="whitespace-nowrap">omnidrive-pro-docker:latest</span></div>');
     var canHos = hos.available && (st === 'new' || hos.hasUpdate);
     var updSub = st === 'new' ? 'v' + esc(upd.latest) + ' is out · ' + (canHos ? 'tap Update now below' : 'update the container (AppManager Pro or docker compose pull)')
       : st === 'ok' ? 'Latest release v' + esc(upd.latest) + ' · checked ' + agoText(upd.checked)

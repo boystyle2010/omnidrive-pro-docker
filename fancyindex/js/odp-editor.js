@@ -252,10 +252,10 @@
         '<button id="pdfZoomOut" class="ed-chip" type="button">−</button>' +
         '<button id="pdfZoomIn" class="ed-chip" type="button">＋</button>' +
       '</div>' +
-      '<div style="overflow:auto;max-width:100%;max-height:78vh;display:grid;place-items:center"><canvas id="pdfCanvas"></canvas></div>';
+      '<div class="overflow-auto max-w-full max-h-[78vh] grid place-items-center"><canvas id="pdfCanvas"></canvas></div>';
 
     function pdfFallback() {
-      edPreview.innerHTML = '<iframe src="' + esc(fullUrl) + '" style="width:100%;height:82vh;border:0;border-radius:8px;background:#fff"></iframe>';
+      edPreview.innerHTML = '<iframe class="w-full h-[82vh] [border:0] rounded-[8px] [background:#fff]" src="' + esc(fullUrl) + '"></iframe>';
     }
     var pdfCanvasEl = document.getElementById('pdfCanvas');
     loadPdfJs().then(function (pdfjsLib) {
@@ -308,7 +308,7 @@
     aceContainer.style.display = 'none'; minimapWrap.classList.remove('show'); edArea.style.display = 'none'; mdView.style.display = 'none';
     edSubbar.style.display = 'none'; edSave.style.display = 'none'; edMdToggle.style.display = 'none'; yamlAlert.classList.remove('show');
     edPreview.style.display = 'flex';
-    edPreview.innerHTML = '<div style="color:#8b949e">Reading binary stream...</div>';
+    edPreview.innerHTML = '<div class="text-[#8b949e]">Reading binary stream...</div>';
 
     var fullUrl = buildWebdavUrl(href);
     fetch(fullUrl, { headers: { 'Range': 'bytes=0-16383' }, credentials: 'same-origin' }).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
@@ -329,12 +329,12 @@
         }
         rowsHtml.push('<div class="hex-row"><span class="hex-off">' + offHex + '</span><span class="hex-bytes">' + hexPart.join(' ') + '</span><span class="hex-ascii">' + asciiPart + '</span></div>');
       }
-      var headNote = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;color:#8b949e;font-size:12px;flex-wrap:wrap;gap:8px"><span>Showing first ' + fmtBytes(maxLen) + ' (Total: ' + fmtBytes(bytes.length) + ')</span><button id="btnForceTextEdit" class="ed-chip" type="button">Force Open in Text Editor</button></div>';
+      var headNote = '<div class="flex justify-between items-center mb-2.5 text-[#8b949e] text-[12px] flex-wrap gap-2"><span>Showing first ' + fmtBytes(maxLen) + ' (Total: ' + fmtBytes(bytes.length) + ')</span><button id="btnForceTextEdit" class="ed-chip" type="button">Force Open in Text Editor</button></div>';
       edPreview.innerHTML = '<div class="hex-wrap">' + headNote + (rowsHtml.join('') || '<div>Empty file (0 bytes)</div>') + '</div>';
       var forceBtn = document.getElementById('btnForceTextEdit');
       if (forceBtn) forceBtn.addEventListener('click', function () { openCodeEditor(label, href, 'txt'); });
     }).catch(function (e) {
-      edPreview.innerHTML = '<div style="color:var(--red)">Failed to read binary file: ' + esc(e.message) + '</div>';
+      edPreview.innerHTML = '<div class="text-(color:--red)">Failed to read binary file: ' + esc(e.message) + '</div>';
     });
   }
 
@@ -344,7 +344,7 @@
     editorModal.classList.add('show');
     aceContainer.style.display = 'none'; minimapWrap.classList.remove('show'); edArea.style.display = 'none'; mdView.style.display = 'none';
     edSubbar.style.display = 'none'; edSave.style.display = 'none'; edMdToggle.style.display = 'none'; yamlAlert.classList.remove('show');
-    edPreview.style.display = 'flex'; edPreview.innerHTML = '<div style="color:#8b949e">Reading archive contents...</div>';
+    edPreview.style.display = 'flex'; edPreview.innerHTML = '<div class="text-[#8b949e]">Reading archive contents...</div>';
 
     var archUrl = buildWebdavUrl(href);
     headSize(archUrl).then(function (size) {
@@ -373,7 +373,7 @@
         }
         edPreview.innerHTML = '<div class="arch-list">' + (items.join('') || '<div class="arch-item">Compressed TAR archive — Download to extract</div>') + '</div>';
       }
-    }).catch(function (e) { edPreview.innerHTML = '<div style="color:var(--red)">Could not inspect archive: ' + esc(e.message) + '</div>'; });
+    }).catch(function (e) { edPreview.innerHTML = '<div class="text-(color:--red)">Could not inspect archive: ' + esc(e.message) + '</div>'; });
   }
 
   function openMediaModal(label, href, type, ext) {
@@ -405,7 +405,7 @@
         '<div class="media-row">' +
           '<button id="medBack10" class="ed-chip" type="button">↺ -10s</button>' +
           '<button id="medFwd10" class="ed-chip" type="button">↻ +10s</button>' +
-          '<button id="medBgPlay" class="ed-chip" style="border-color:var(--blue);color:#58a6ff" type="button">Play in Background</button>' +
+          '<button id="medBgPlay" class="ed-chip [border-color:var(--blue)] text-[#58a6ff]" type="button">Play in Background</button>' +
         '</div>' +
       '</div>';
     edPreview.innerHTML = mediaBox + ctrlBar;
