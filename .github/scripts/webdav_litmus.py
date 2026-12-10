@@ -102,7 +102,7 @@ def main():
         time.sleep(1)
         url = "http://127.0.0.1:%d/dav/" % N.SITE_PORT
         env = dict(os.environ, TESTS="basic copymove props locks http")
-        p = subprocess.run(["litmus", "-k", url, USER, PASSWORD], capture_output=True, text=True, env=env, timeout=300,
+        p = subprocess.run(["litmus", "-k", url, USER, PASSWORD], capture_output=True, text=True, errors="replace", env=env, timeout=300,
                            cwd=site)   # litmus writes debug.log / child.log in its folder
         out = p.stdout + p.stderr
         print(out)
