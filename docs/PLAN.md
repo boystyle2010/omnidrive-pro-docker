@@ -7,7 +7,7 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 - 2026-12-10: chủ repo cho gộp `beta` → `main` (T1–T7, splash, số đo mở app). Tốc độ "đã quá tối ưu" theo chủ repo.
 - Ngày mai làm **Tailwind v4** (mục 1 "Việc tuần tới" bên dưới) trên nhánh `beta`: stage `css` trong Dockerfile giống AppManager, `tailwind.input.css` → `tailwind.css` (không commit file build), chuyển dần `odp-base.css` / `odp-ui.css` / `odp-page.css` + `login.html` + các `style=` viết trong JS (~68 chỗ) sang class; giữ `@layer components` cho kính dùng chung. Dòng danh sách do nginx sinh → class cho dòng đặt trong JS (`decorRow`) hoặc giữ CSS thường. Chạy `nav_test` + smoke test sau mỗi bước; chụp so sánh trước / sau (tối + sáng, danh sách + lưới, Cài đặt, splash).
 - Số đo thật của chủ repo (Giới thiệu → Last app start, beta.25): LAN Safari: máy chủ 33 ms, sẵn sàng 139 ms; Cloudflare PWA: máy chủ 370 ms, sẵn sàng 459 ms → máy (iPhone) chỉ ~90 ms, chênh lệch là đường Cloudflare. Từ beta.26 tách: Connection (DNS + bắt tay HTTPS) / Server / Download / This device. Gợi ý cho chủ repo (phía Cloudflare, không phải code): bật HTTP/3 + 0-RTT; không bật cache cho trang danh sách.
-- Sau Tailwind: test WebDAV litmus trên CI → Go (nhánh riêng).
+- Sau Tailwind: test WebDAV litmus trên CI (xong 2026-12-11, xem dưới) → Go (nhánh riêng).
 
 ### [x] Tailwind v4 — bước 1 (2026-12-11, nhánh `beta`)
 - Build: stage `css` trong Dockerfile (node:lts-slim, tailwindcss 4.3.5, như AppManager) → `tailwind.css`, trang chỉ nạp 1 file CSS (trước 3). `tailwind-build.sh` cho CI / máy local, `tailwind_check.py` (CI) chặn tên class cũ trùng tiện ích Tailwind (hiện có `container`, `static` → `@source not inline`). Không preflight; 3 file CSS cũ vào cùng layer `components` → giao diện **giống hệt từng điểm ảnh** (so 34 ảnh Playwright trước / sau: tối + sáng, danh sách + lưới, menu +, menu ⋯, chọn nhiều, Cài đặt 4 trang, trình soạn, markdown, 5 cửa sổ Công cụ, chia sẻ link, hex).
@@ -23,7 +23,20 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 - Kiểm chứng: so **giá trị CSS tính toán của từng phần tử (+ ::before / ::after / placeholder / thanh cuộn)** trước / sau ở 165 trạng thái × 5 biến thể Giao diện (tối, sáng, tím + tròn + chữ lớn + gọn, cam + sắc + nền đen sáng, nền trơn + công cụ + kính 0 / 30 %): 124.320 phần tử giống hệt (chỉ khác độ rộng chữ số đo thời gian ở Giới thiệu = nội dung đổi mỗi lần). Trạng thái: danh sách, lưới, menu +, menu sắp xếp, tìm kiếm (có / không kết quả), file ẩn, chọn nhiều, menu ⋯, thanh dán, Cài đặt (4 trang + thanh chưa lưu), trình soạn, markdown, ảnh, video, nhạc, zip, yaml, chia sẻ link, hex, đổi tên, xoá, quyền, 5 cửa sổ Công cụ.
 - CSS: 103 KB / 21,3 KB nén → 96 KB / 20,1 KB nén. CI chạy `css_dead.mjs`: thêm CSS bị ghi đè mới → lỗi.
 - `login.html`: giữ CSS trong trang (1 request, `no-store`, không có lợi khi chuyển).
-- Bước sau (khi cần): gộp các rule thiết kế cũ còn lại của odp-base / odp-page vào odp-ui.css theo từng phần (mỗi lần kiểm chứng bằng cùng bộ so sánh giá trị tính toán).
+- Bước sau (khi cần): gộp các rule thiết kế cũ còn lại của odp-base / odp-page vào odp-ui.css theo từng phần (mỗi lần kiểm chứng bằng cùng bộ so sánh giá trị tính toán). → xong ở bước 3.
+
+### [x] Tailwind v4 — bước 3: gộp hẳn CSS cũ (2026-12-11, nhánh `beta`, chủ repo yêu cầu)
+- `odp-base.css` + `odp-page.css` → **xoá**, mọi CSS viết tay giờ ở 1 file `odp-ui.css` (3 phần: bố cục gốc / lớp UI / sheet + trình soạn + hộp thoại). Rule cũ nào tô CÙNG phần tử với 1 rule `html …` của lớp UI → khai báo chuyển vào rule đó (134 khai báo, 12 rule cũ hết sạch), chỉ khi không có rule nào khác cho cùng thuộc tính chen giữa thứ hạng cũ / mới; phần còn lại giữ chỗ trong thứ tự cascade.
+- Kiểm chứng: cùng bộ so sánh giá trị CSS tính toán như bước 2 (165 trạng thái × 5 biến thể, 124.320 phần tử): **giống hệt** (chỉ khác độ rộng chữ số đo ở Giới thiệu). tailwind_check + css_dead + smoke test + nav_test qua.
+- tailwind.css: 95,7 KB / 20,0 KB nén.
+
+### [x] WebDAV litmus trên CI (2026-12-11, nhánh `beta`)
+- `.github/scripts/webdav_litmus.py`: nginx thật, cấu hình y như entrypoint.sh (auth_request, giới hạn tốc độ nâng riêng trong test vì litmus gửi ~300 request liền), bộ `basic copymove props locks http`. CI beta chạy sau nav_test.
+- Kết quả: 38 qua, 3 cảnh báo, 9 lỗi đã biết do module nginx (không phải cấu hình OmniDrive):
+  - `DAV: 2` (dav-ext không ghi `1, 2`) → litmus coi như không phải máy chủ WebDAV, **bỏ qua toàn bộ test khoá (LOCK)**. App file đang dùng vẫn chạy được.
+  - Không PROPPATCH (thuộc tính tuỳ ý) → 405; COPY / MOVE ghi đè lên thư mục có sẵn → 409; PROPFIND không kiểm tra namespace XML.
+  - Cảnh báo: COPY / MOVE tới file mới trả 204 thay vì 201; COPY vào thư mục cha không tồn tại trả 500 thay vì 409; DELETE chấp nhận URL có `#`.
+- Hướng sửa nếu cần (chưa làm, chờ chủ repo): ghi đè header `DAV: 1, 2` (cần module headers-more hoặc proxy nhỏ) để litmus chạy được test khoá; 500 → 409 cho COPY vào thư mục thiếu.
 
 ## Đã có trong v1.1.2 – v1.1.6
 - Giao diện đồng bộ Home OS / AppManager: nền tối `#090f1d` + quầng sáng, thẻ kính, nút gradient theo màu chủ đạo, thanh trên cùng dính đầu trang, nút `+` gom Tạo file / Tạo thư mục / Tải lên.
