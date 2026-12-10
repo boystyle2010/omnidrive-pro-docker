@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.23
+_Released: 2026-12-10_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.22` ➡️ **`v1.1.23`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Nginx Engine:** `1.30.8-r4`
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.11-r0`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.23` (`sha256:5d8b6b2ce83fb9ea8d9b4bd6b44da60b3cc025b6999a17674da994692ca5a2cb`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** feat: app start timings split into connection, server, download and device
+
+---
+
 ## 1.1.21
 _Released: 2026-12-09_
 
@@ -75,22 +94,3 @@ _Released: 2026-12-05_
 
 ### 🚀 What's Changed
 - **Update:** UI: inside Home OS also hide the page's root scrollbar
-
----
-
-## 1.1.16
-_Released: 2026-12-05_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.15` ➡️ **`v1.1.16`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r3`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.16` (`sha256:e03943a764ab69c5d2a656f18537f0fde36943202aca4e7aed72f6e9f3f183d3`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** UI: no scrollbars inside Home OS (iOS drew the framed page's scrollbar fixed at the right edge)
