@@ -11,7 +11,8 @@ KNOWN lists the tests that may fail because of how nginx's dav + dav-ext modules
 work. litmus versions differ (Ubuntu 24.04's has more tests than older ones), so a known test that passes is only
 noted. Any other failure fails the check.
 """
-import base64, os, re, shutil, subprocess, sys, tempfile, threading, time
+import base64, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nav_test as N
@@ -73,6 +74,38 @@ def parse(out):
     return res
 
 
+def folder_copy(url, n=300, workers=8):
+    """What a file app does when a folder of n small files is copied in: MKCOL, then PUT + PROPFIND per file, 8 at a
+    time. Every request must succeed (no 503 / 429 from the request limits). Returns the failures."""
+    def req(method, path, body=None, depth=None):
+        r = urllib.request.Request(url + path, data=body, method=method, headers={"Authorization": BASIC})
+        if depth is not None:
+            r.add_header("Depth", depth)
+        try:
+            with urllib.request.urlopen(r, timeout=30) as resp:
+                return resp.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    bad = []
+    st = req("MKCOL", "copy/")
+    if st != 201:
+        bad.append("MKCOL copy/ -> %s" % st)
+    def one(i):
+        name = "copy/photo_%03d.jpg" % i
+        for m, b, d, ok in (("PUT", b"x" * 2048, None, (201, 204)), ("PROPFIND", None, "0", (207,))):
+            st = req(m, name, b, d)
+            if st not in ok:
+                return "%s %s -> %s" % (m, name, st)
+    t0 = time.time()
+    with ThreadPoolExecutor(workers) as ex:
+        bad += [r for r in ex.map(one, range(n)) if r]
+    st = req("PROPFIND", "copy/", None, "1")
+    if st != 207:
+        bad.append("PROPFIND copy/ -> %s" % st)
+    print("folder copy: %d files, %d requests in %.1f s, %d failed" % (n, 2 * n + 2, time.time() - t0, len(bad)))
+    return bad
+
+
 def main():
     if not shutil.which("litmus"):
         sys.exit("litmus not found (apt-get install litmus)")
@@ -90,9 +123,9 @@ def main():
         threading.Thread(target=api.serve_forever, daemon=True).start()
         conf = os.path.join(site, "nginx.conf")
         text = N.nginx_conf(site, www, api.server_address[1], ingress=False)
-        # litmus sends ~300 requests as fast as it can: the per-IP limit for wrong passwords (20/s, burst 40) would
-        # answer 503 to some. Raise it here only; real clients are slower and the limit stays in the container.
-        text = text.replace("rate=20r/s", "rate=2000r/s")
+        # The request limits stay as in the container: litmus sends a few hundred requests as fast as it can, like a
+        # file app copying a folder, so a limit that is too tight (503) fails here.
+        assert "zone=files_limit" in text, "entrypoint.sh: location / has no files_limit"
         open(conf, "w").write(text)
         t = subprocess.run(["nginx", "-t", "-c", conf, "-p", site], capture_output=True, text=True)
         if t.returncode:
@@ -119,7 +152,10 @@ def main():
             print("UNEXPECTED FAIL:", k)
         for k in fixed:
             print("note: known failure passes with this litmus / nginx:", k)
-        if bad:
+        copy_bad = folder_copy(url)
+        for k in copy_bad[:10]:
+            print("FOLDER COPY FAILED:", k)
+        if bad or copy_bad:
             return 1
         print("WebDAV litmus test PASSED")
         return 0

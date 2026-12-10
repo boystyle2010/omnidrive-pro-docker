@@ -2390,6 +2390,11 @@ http {
 
     dav_ext_lock_zone zone=davlock:10m;
     limit_req_zone \$binary_remote_addr zone=dav_auth_limit:10m rate=20r/s;
+    # Files (folder pages + WebDAV): file apps send hundreds of requests at once when they copy a folder (each file:
+    # PUT + PROPFIND, often LOCK / UNLOCK), so this limit is wide and a burst is slowed down rather than refused (503
+    # only past 1000 queued requests). Wrong passwords are stopped by the API itself
+    # (locked per IP + user after repeated failures); sign-in pages keep the strict dav_auth_limit above.
+    limit_req_zone \$binary_remote_addr zone=files_limit:10m rate=100r/s;
     limit_req_zone \$binary_remote_addr zone=share_limit:10m rate=5r/s;
 
     server {
@@ -2432,7 +2437,7 @@ ${REAL_IP_CONF}
         ${DOTFILES_RULE}
 
         location / {
-            limit_req zone=dav_auth_limit burst=40 nodelay;
+            limit_req zone=files_limit burst=1000 delay=400;   # past 400 extra: slowed to the rate, not refused
             auth_request /__wpro_auth_check;
             error_page 401 = @login_or_basic;
 

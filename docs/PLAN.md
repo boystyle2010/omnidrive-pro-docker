@@ -37,6 +37,7 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
   - Không PROPPATCH (thuộc tính tuỳ ý) → 405; COPY / MOVE ghi đè lên thư mục có sẵn → 409; PROPFIND không kiểm tra namespace XML.
   - Bản litmus mới (Ubuntu 24.04 trên CI) có thêm test: PUT / MKCOL vào thư mục chưa có vẫn thành công (cố ý: `create_full_put_path on` để tải lên tạo thư mục con), COPY thư mục với `Depth: 0` vẫn chép cả nội dung (nginx dav). Bản litmus khác nhau → test đã biết mà qua chỉ ghi chú, không làm CI lỗi.
   - Cảnh báo: COPY / MOVE tới file mới trả 204 thay vì 201; COPY vào thư mục cha không tồn tại trả 500 thay vì 409; DELETE chấp nhận URL có `#`.
+- **Giới hạn tốc độ (sửa 2026-12-11, chủ repo đồng ý):** trước đây `location /` (danh sách + WebDAV) dùng chung giới hạn đăng nhập 20 request/giây/IP, vượt 40 → 503: litmus và app chép thư mục nhiều file bị 503 giữa chừng (đã tái hiện). Giờ zone riêng `files_limit` 100 r/s, `burst=1000 delay=400` (đợt lớn được làm chậm, chỉ từ chối khi quá 1000 request chờ). Đăng nhập / SSO / API v1 giữ 20 r/s; mật khẩu sai vẫn bị API khoá theo IP + tài khoản. Test: litmus chạy với giới hạn thật + chép 300 file 8 luồng (602 request ~3,2 s, 0 lỗi).
 - Hướng sửa nếu cần (chưa làm, chờ chủ repo): ghi đè header `DAV: 1, 2` (cần module headers-more hoặc proxy nhỏ) để litmus chạy được test khoá; 500 → 409 cho COPY vào thư mục thiếu.
 
 ## Đã có trong v1.1.2 – v1.1.6
