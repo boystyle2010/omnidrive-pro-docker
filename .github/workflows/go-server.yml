@@ -1,0 +1,63 @@
+name: OmniDrive Pro - Go web server tests (WebDAV litmus + UI)
+
+# Go migration, wave 1: the Go web server (server/) must behave like the nginx of the image before it can be used.
+#   - go vet + unit tests + build
+#   - webdav_test.py: litmus (basic, copymove, props, locks, http) on nginx AND on Go, Go may not fail more;
+#     folder listings byte for byte the same as nginx fancyindex; sign-in, dotfiles, cache, uploads...
+#   - nav_test.py --go: the real UI in Chromium (open / Back / upload / rename / Ingress...) served by Go
+# Tests only: no image, no release, no version change.
+
+on:
+  push:
+    branches: [ "beta", "main", "claude/**" ]
+    paths:
+      - "server/**"
+      - "entrypoint.sh"
+      - "fancyindex/**"
+      - ".github/scripts/webdav_test.py"
+      - ".github/scripts/nav_test.*"
+      - ".github/workflows/go-server.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omnidrive-go-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: "🧪 Go web server vs nginx"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: "📥 Checkout"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: "🔨 Go: vet, unit tests, build"
+        working-directory: server
+        run: |
+          set -e
+          go version
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt needed"; exit 1; }
+          go vet ./...
+          go test ./...
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/omnidrive-web" .
+
+      - name: "🧰 nginx (fancyindex + dav-ext), litmus, Playwright"
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nginx libnginx-mod-http-fancyindex libnginx-mod-http-dav-ext litmus >/dev/null
+          sudo systemctl stop nginx 2>/dev/null || true
+          WORK="$RUNNER_TEMP/work"
+          bash vendor-fetch.sh "$WORK/vendor"
+          npm install --silent --no-save --prefix "$WORK/pw" playwright@1.65.1 >/dev/null
+          (cd "$WORK/pw" && npx --yes playwright install --with-deps chromium >/dev/null)
+
+      - name: "📂 WebDAV litmus + listings: nginx vs Go"
+        run: PATH="$PATH:/usr/sbin" python3 .github/scripts/webdav_test.py "$RUNNER_TEMP/work/vendor" --go "$RUNNER_TEMP/omnidrive-web"
+
+      - name: "🖥️ UI navigation test served by Go"
+        run: PATH="$PATH:/usr/sbin" NODE_PATH="$RUNNER_TEMP/work/pw/node_modules" python3 .github/scripts/nav_test.py "$RUNNER_TEMP/work/vendor" --go "$RUNNER_TEMP/omnidrive-web"

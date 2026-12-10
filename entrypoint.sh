@@ -2461,6 +2461,31 @@ ${ROOT_LOCK_RULES}
 EOF
 chmod 600 "$NGINX_CONF"
 
+# 12a. Go web server (server/, Go migration wave 1): WEB_SERVER=go runs it instead of nginx, same port and rules
+# (WebDAV, listings, UI files, API proxy + sign-in check, audit log, root lock, real IP, TLS). Default: nginx.
+if [ "${WEB_SERVER:-nginx}" = "go" ] && [ -x /usr/local/bin/omnidrive-web ]; then
+    GO_ARGS=(-listen ":${WEBDAV_PORT}" -root "${ROOT_DIR}" -ui /usr/share/nginx/fancyindex
+             -api "127.0.0.1:${API_PORT}" -audit "${WPRO_DATA}/audit.jsonl" -max-upload "${MAX_UPLOAD}"
+             -user "${RUN_USER}" -group "${RUN_GROUP}")
+    is_true "$SHOW_DOTFILES" && GO_ARGS+=(-show-dotfiles)
+    is_true "$FANCY_UI" || GO_ARGS+=(-fancy=false)
+    is_true "$LOCK_ROOT_VAL" && GO_ARGS+=(-lock-root)
+    is_true "$SSL" && GO_ARGS+=(-tls-cert "/ssl/${CERTFILE}" -tls-key "/ssl/${KEYFILE}")
+    if [ -n "$TRUSTED_PROXIES" ] && [ "${TRUSTED_PROXIES,,}" != "none" ] && [[ "$REAL_IP_HEADER" =~ ^[A-Za-z0-9-]+$ ]]; then
+        GO_ARGS+=(-trusted-proxies "${TRUSTED_PROXIES}" -real-ip-header "${REAL_IP_HEADER}")
+    fi
+    if ! /usr/local/bin/omnidrive-web "${GO_ARGS[@]}" -check; then
+        exit_nok "Stopping container due to a web server configuration error."
+    fi
+    log_info "OmniDrive Pro v${APP_VERSION} is ready on port ${WEBDAV_PORT}! (web server: Go)"
+    /usr/local/bin/omnidrive-web "${GO_ARGS[@]}" &
+    NGINX_PID=$!
+    wait "${NGINX_PID}"
+    exit $?
+elif [ "${WEB_SERVER:-nginx}" = "go" ]; then
+    log_warn "WEB_SERVER=go but this image has no Go web server; using nginx."
+fi
+
 # 12. Kiểm tra cú pháp Nginx & chạy với Graceful Shutdown
 log_info "Checking Nginx configuration syntax..."
 if ! nginx -t 2>&1; then

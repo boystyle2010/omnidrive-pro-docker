@@ -1,0 +1,308 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+
+	"golang.org/x/net/webdav"
+)
+
+// serveDAV handles everything under / once signed in: folder listings and file downloads for GET / HEAD,
+// WebDAV (golang.org/x/net/webdav) for the rest.
+func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
+	full := filepath.Join(s.c.Root, filepath.FromSlash(p))
+	switch r.Method {
+	case "GET", "HEAD":
+		s.serveGet(w, r, p, full)
+		return
+	case "PROPFIND":
+		// Finite depth only: "infinity" (also the default without a Depth header) would walk every share
+		if d := r.Header.Get("Depth"); d != "0" && d != "1" {
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `<?xml version="1.0" encoding="utf-8"?>`+"\n"+`<D:error xmlns:D="DAV:"><D:propfind-finite-depth/></D:error>`)
+			return
+		}
+	case "PUT", "MKCOL", "DELETE", "COPY", "MOVE", "LOCK", "UNLOCK", "OPTIONS", "PROPPATCH":
+	default:
+		errorPage(w, http.StatusMethodNotAllowed)
+		return
+	}
+	if (r.Method == "DELETE" || r.Method == "MOVE") && p == "/" {
+		errorPage(w, http.StatusForbidden)
+		return
+	}
+	// Destination: nginx only looks at its path (the host may be a proxy's: Home OS, Ingress, Cloudflare)
+	if d := r.Header.Get("Destination"); d != "" {
+		u, err := url.Parse(d)
+		if err != nil || u.Path == "" {
+			errorPage(w, http.StatusBadRequest)
+			return
+		}
+		dp, ok := cleanPath(u.Path)
+		if !ok {
+			errorPage(w, http.StatusBadRequest)
+			return
+		}
+		if !s.c.ShowDotfiles && reIgnoreDot.MatchString(dp) {
+			errorPage(w, http.StatusForbidden)
+			return
+		}
+		if dp == "/" {
+			errorPage(w, http.StatusForbidden)
+			return
+		}
+		r.Header.Set("Destination", (&url.URL{Path: dp}).EscapedPath())
+	}
+	// RFC 4918: no Overwrite header means "T" (x/net/webdav reads it as "F" for MOVE; nginx follows the RFC)
+	if r.Method == "MOVE" && r.Header.Get("Overwrite") == "" {
+		r.Header.Set("Overwrite", "T")
+	}
+	st := &bodyState{put: r.Method == "PUT"}
+	if st.put {
+		if s.c.MaxUpload > 0 && r.ContentLength > s.c.MaxUpload {
+			errorPage(w, http.StatusRequestEntityTooLarge)
+			return
+		}
+		body := r.Body
+		if s.c.MaxUpload > 0 {
+			body = http.MaxBytesReader(w, body, s.c.MaxUpload)
+		}
+		r.Body = &trackedBody{ReadCloser: body, st: st}
+	}
+	h := &webdav.Handler{FileSystem: &davFS{s: s, st: st}, LockSystem: s.locks}
+	r.URL.Path = p
+	h.ServeHTTP(w, r)
+}
+
+func (s *server) serveGet(w http.ResponseWriter, r *http.Request, p, full string) {
+	st, err := os.Stat(full)
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			errorPage(w, http.StatusForbidden)
+		} else {
+			errorPage(w, http.StatusNotFound)
+		}
+		return
+	}
+	if st.IsDir() {
+		uri := p
+		if !strings.HasSuffix(uri, "/") {
+			uri += "/" // nginx rewrites a folder without the final slash, no redirect
+			w.Header().Set("Cache-Control", davCache(uri))
+		}
+		s.serveListing(w, r, full, uri)
+		return
+	}
+	if strings.HasSuffix(p, "/") {
+		errorPage(w, http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		errorPage(w, http.StatusForbidden)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", contentType(p))
+	http.ServeContent(w, r, "", st.ModTime(), f)
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Upload body: a PUT whose body did not arrive whole must not replace the file.
+
+type bodyState struct {
+	put    bool
+	failed atomic.Bool
+}
+
+type trackedBody struct {
+	io.ReadCloser
+	st *bodyState
+}
+
+func (t *trackedBody) Read(p []byte) (int, error) {
+	n, err := t.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		t.st.failed.Store(true)
+	}
+	return n, err
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// FileSystem for x/net/webdav: the root folder, links followed (shares are links), uploads written to a
+// temporary file and renamed (nginx dav does the same), file mode 0664 / folders 0775 (dav_access
+// user:rw group:rw all:r), missing parent folders of a PUT created (create_full_put_path on).
+
+type davFS struct {
+	s  *server
+	st *bodyState
+}
+
+func (d *davFS) resolve(name string) (string, error) {
+	if strings.IndexByte(name, 0) >= 0 {
+		return "", os.ErrInvalid
+	}
+	return filepath.Join(d.s.c.Root, filepath.FromSlash(path.Clean("/"+name))), nil
+}
+
+func (d *davFS) Mkdir(_ context.Context, name string, _ os.FileMode) error {
+	p, err := d.resolve(name)
+	if err != nil {
+		return err
+	}
+	return os.Mkdir(p, 0o775)
+}
+
+func (d *davFS) OpenFile(_ context.Context, name string, flag int, _ os.FileMode) (webdav.File, error) {
+	p, err := d.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	if flag&os.O_CREATE != 0 && flag&os.O_TRUNC != 0 && flag&(os.O_WRONLY|os.O_RDWR) != 0 {
+		return d.newUpload(p)
+	}
+	f, err := os.OpenFile(p, flag, 0o664)
+	if err != nil {
+		return nil, err
+	}
+	return &davFile{File: f, fs: d, dir: p}, nil
+}
+
+func (d *davFS) RemoveAll(_ context.Context, name string) error {
+	p, err := d.resolve(name)
+	if err != nil {
+		return err
+	}
+	if p == filepath.Clean(d.s.c.Root) {
+		return os.ErrPermission
+	}
+	return os.RemoveAll(p)
+}
+
+func (d *davFS) Rename(_ context.Context, oldName, newName string) error {
+	o, err := d.resolve(oldName)
+	if err != nil {
+		return err
+	}
+	n, err := d.resolve(newName)
+	if err != nil {
+		return err
+	}
+	return os.Rename(o, n)
+}
+
+func (d *davFS) Stat(_ context.Context, name string) (os.FileInfo, error) {
+	p, err := d.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	return davInfo{fi}, nil
+}
+
+// davInfo gives the content type from the name: webdav would otherwise open every file to sniff it.
+type davInfo struct{ os.FileInfo }
+
+func (i davInfo) ContentType(context.Context) (string, error) {
+	if i.IsDir() {
+		return "", webdav.ErrNotImplemented
+	}
+	return contentType(i.Name()), nil
+}
+
+type davFile struct {
+	*os.File
+	fs  *davFS
+	dir string
+}
+
+// Readdir follows links (shares at the root are links to folders) and hides what the listing hides.
+func (f *davFile) Readdir(count int) ([]os.FileInfo, error) {
+	names, err := f.File.Readdirnames(count)
+	if err != nil && (err != io.EOF || len(names) == 0) {
+		return nil, err
+	}
+	out := make([]os.FileInfo, 0, len(names))
+	for _, n := range names {
+		if n[0] == '.' && (!f.fs.s.c.ShowDotfiles || strings.HasPrefix(n, uploadTemp)) {
+			continue
+		}
+		fi, err := os.Stat(filepath.Join(f.dir, n))
+		if err != nil {
+			continue
+		}
+		out = append(out, davInfo{fi})
+	}
+	return out, nil
+}
+
+func (f *davFile) Stat() (os.FileInfo, error) {
+	fi, err := f.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return davInfo{fi}, nil
+}
+
+// upload: a new file's content goes to a temporary file next to it, renamed into place on Close.
+type upload struct {
+	*os.File
+	target string
+	st     *bodyState
+	closed bool
+}
+
+func (d *davFS) newUpload(target string) (webdav.File, error) {
+	if fi, err := os.Stat(target); err == nil && fi.IsDir() {
+		return nil, &os.PathError{Op: "open", Path: target, Err: syscall.EISDIR}
+	}
+	dir := filepath.Dir(target)
+	if d.st != nil && d.st.put { // PUT creates missing parent folders; COPY must not
+		if err := os.MkdirAll(dir, 0o775); err != nil {
+			return nil, err
+		}
+	}
+	f, err := os.CreateTemp(dir, uploadTemp+"*")
+	if err != nil {
+		return nil, err
+	}
+	return &upload{File: f, target: target, st: d.st}, nil
+}
+
+func (u *upload) Readdir(int) ([]os.FileInfo, error) { return nil, os.ErrInvalid }
+
+func (u *upload) Close() error {
+	if u.closed {
+		return nil
+	}
+	u.closed = true
+	tmp := u.File.Name()
+	err := u.File.Close()
+	if err == nil && u.st != nil && u.st.failed.Load() {
+		err = io.ErrUnexpectedEOF
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o664)
+	}
+	if err == nil {
+		err = os.Rename(tmp, u.target)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}

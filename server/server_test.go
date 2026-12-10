@@ -1,0 +1,75 @@
+package main
+
+import (
+	"net/http/httptest"
+	"testing"
+)
+
+func TestHumanSize(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 B", 1023: "1023 B", 1024: "1.0 KiB", 1536: "1.5 KiB",
+		10239: "10.0 KiB", 1048576 + 52429: "1.1 MiB", 5<<30 + 7: "5.0 GiB"} {
+		if got := humanSize(n); got != want {
+			t.Errorf("humanSize(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestCleanPath(t *testing.T) {
+	for in, want := range map[string]string{"/": "/", "/a//b/": "/a/b/", "/a/./b": "/a/b", "/a/../b/": "/b/", "/a/b/..": "/a/"} {
+		if got, ok := cleanPath(in); !ok || got != want {
+			t.Errorf("cleanPath(%q) = %q %v, want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"/../etc/passwd", "/a/../../b", "a", "/x\x00"} {
+		if _, ok := cleanPath(in); ok {
+			t.Errorf("cleanPath(%q) accepted", in)
+		}
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]int64{"0": 0, "": 0, "1024": 1024, "500k": 500 << 10, "100m": 100 << 20, "10G": 10 << 30} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d %v", in, got, err)
+		}
+	}
+	if _, err := parseSize("abc"); err == nil {
+		t.Error("parseSize(abc) accepted")
+	}
+}
+
+func TestRootLock(t *testing.T) {
+	cases := []struct {
+		method, path, dest string
+		blocked            bool
+	}{
+		{"PUT", "/file.txt", "", true}, {"MKCOL", "/New/", "", true}, {"DELETE", "/Share", "", true},
+		{"PUT", "/Share/file.txt", "", false}, {"GET", "/file.txt", "", false},
+		{"COPY", "/Share/a", "http://h/b", true}, {"MOVE", "/Share/a", "/Share/b", false}, {"COPY", "/Share/a", "/b/", true},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(c.method, c.path, nil)
+		if c.dest != "" {
+			r.Header.Set("Destination", c.dest)
+		}
+		if got := rootLock(r, c.path) != ""; got != c.blocked {
+			t.Errorf("%s %s -> %s: blocked %v, want %v", c.method, c.path, c.dest, got, c.blocked)
+		}
+	}
+}
+
+func TestLimiter(t *testing.T) {
+	l := newLimiter(20)
+	ok := 0
+	for i := 0; i < 100; i++ {
+		if l.allow("1.2.3.4", 40) {
+			ok++
+		}
+	}
+	if ok < 40 || ok > 42 {
+		t.Errorf("burst of 40: %d allowed", ok)
+	}
+	if !l.allow("5.6.7.8", 40) {
+		t.Error("other client refused")
+	}
+}

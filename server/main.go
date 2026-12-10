@@ -1,0 +1,167 @@
+// omnidrive-web: the OmniDrive Pro web server in one Go binary (Go migration, wave 1).
+//
+// It takes over nginx's job and keeps the Python API as it is:
+//   - WebDAV on / (PROPFIND, PUT, MKCOL, COPY, MOVE, DELETE, LOCK, UNLOCK, OPTIONS)
+//   - folder listings in the exact HTML nginx fancyindex writes (header.html + table + footer.html)
+//   - the UI files under /.fancyindex/ (gzip, one-year cache for ?v=<build id>)
+//   - /__wpro_api/* and /s/* proxied to the Python API, sign-in checked by the API's
+//     /__wpro_api/auth_check exactly like nginx auth_request did
+//   - audit log (audit.jsonl), rate limits, root lock, hidden dotfiles, real client IP, TLS
+//
+// The behaviour follows the nginx configuration written by entrypoint.sh; webdav_test.py runs litmus and
+// compares listings against the real nginx.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type config struct {
+	Listen       string
+	Root         string
+	UIDir        string
+	API          string
+	AuditFile    string
+	AccessLog    bool
+	MaxUpload    int64
+	ShowDotfiles bool
+	Fancy        bool
+	LockRoot     bool
+	TLSCert      string
+	TLSKey       string
+	TrustedProxy string
+	RealIPHeader string
+	User         string
+	Group        string
+	DavRate      float64
+}
+
+func main() {
+	c := config{}
+	var maxUp string
+	flag.StringVar(&c.Listen, "listen", ":8090", "address to listen on")
+	flag.StringVar(&c.Root, "root", "/var/webdav_root", "folder served over WebDAV")
+	flag.StringVar(&c.UIDir, "ui", "/usr/share/nginx/fancyindex", "UI files served at /.fancyindex/")
+	flag.StringVar(&c.API, "api", "127.0.0.1:8098", "Python API address")
+	flag.StringVar(&c.AuditFile, "audit", "", "audit log (JSON lines); empty = off")
+	flag.BoolVar(&c.AccessLog, "access-log", true, "access log on stdout")
+	flag.StringVar(&maxUp, "max-upload", "0", "largest request body (nginx size: 0 = no limit, 500m, 10g)")
+	flag.BoolVar(&c.ShowDotfiles, "show-dotfiles", false, "list and serve names starting with a dot")
+	flag.BoolVar(&c.Fancy, "fancy", true, "OmniDrive listing (false = plain index)")
+	flag.BoolVar(&c.LockRoot, "lock-root", false, "no create / rename / delete directly at the root")
+	flag.StringVar(&c.TLSCert, "tls-cert", "", "TLS certificate (HTTPS when set)")
+	flag.StringVar(&c.TLSKey, "tls-key", "", "TLS key")
+	flag.StringVar(&c.TrustedProxy, "trusted-proxies", "", "comma separated IPs / CIDRs allowed to set the client IP header")
+	flag.StringVar(&c.RealIPHeader, "real-ip-header", "X-Forwarded-For", "client IP header from trusted proxies")
+	flag.StringVar(&c.User, "user", "", "user to run as after listening (name or uid)")
+	flag.StringVar(&c.Group, "group", "", "group to run as (name or gid)")
+	flag.Float64Var(&c.DavRate, "dav-rate", 20, "requests a second per client IP on / (nginx limit_req; 0 = no limit)")
+	check := flag.Bool("check", false, "check the settings and exit (like nginx -t)")
+	flag.Parse()
+
+	n, err := parseSize(maxUp)
+	if err != nil {
+		log.Fatalf("max-upload: %v", err)
+	}
+	c.MaxUpload = n
+
+	srv, err := newServer(c)
+	if err != nil {
+		log.Fatalf("settings: %v", err)
+	}
+	if *check {
+		fmt.Println("omnidrive-web: settings are valid")
+		return
+	}
+
+	ln, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		log.Fatalf("listen: %v", err)
+	}
+	if c.TLSCert != "" {
+		cert, err := tls.LoadX509KeyPair(c.TLSCert, c.TLSKey)
+		if err != nil {
+			log.Fatalf("tls: %v", err)
+		}
+		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12,
+			NextProtos: []string{"h2", "http/1.1"}})
+	}
+	// Log files and the TLS key are opened as root (like the nginx master), then the user is switched
+	if err := srv.openLogs(); err != nil {
+		log.Fatalf("audit log: %v", err)
+	}
+	if err := dropPrivileges(c.User, c.Group); err != nil {
+		log.Fatalf("user: %v", err)
+	}
+
+	hs := &http.Server{
+		Handler:           srv,
+		ReadHeaderTimeout: 60 * time.Second,
+		IdleTimeout:       65 * time.Second, // nginx keepalive_timeout 65
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          log.New(quietErrors{}, "", 0),
+	}
+	done := make(chan struct{})
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
+		<-sig
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(ctx)
+		close(done)
+	}()
+	log.Printf("omnidrive-web listening on %s (root %s, api %s)", c.Listen, c.Root, c.API)
+	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("serve: %v", err)
+	}
+	<-done
+}
+
+// parseSize reads an nginx size: "0", "1024", "500k", "100m", "10g".
+func parseSize(s string) (int64, error) {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" {
+		return 0, nil
+	}
+	mult := int64(1)
+	switch s[len(s)-1] {
+	case 'k':
+		mult = 1 << 10
+	case 'm':
+		mult = 1 << 20
+	case 'g':
+		mult = 1 << 30
+	}
+	if mult != 1 {
+		s = s[:len(s)-1]
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	return n * mult, nil
+}
+
+// quietErrors drops the http.Server noise nginx would not print (TLS handshake errors from scanners...).
+type quietErrors struct{}
+
+func (quietErrors) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "TLS handshake error") {
+		return len(p), nil
+	}
+	return os.Stderr.Write(p)
+}

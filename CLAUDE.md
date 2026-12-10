@@ -22,6 +22,7 @@ Ghi chú bàn giao cho phiên Claude mới. **Đọc `docs/PLAN.md` trước** (
 - Đường dẫn gốc: Home Assistant Ingress `/api/hassio_ingress/<tok>`, Home OS `/proxy/<id>/` (shim `window.__homeosShim`) → `window.ODP_BASE`. Trong Home OS: tiêu đề "File Manager", màu theo `--accent` của Home OS, `html.in-homeos{--sat:0}` (Home OS tự đệm vùng trên).
 - Mở app (beta, sau T5): splash 1 lần mỗi lần mở app (`odp_ui.splash`, `sessionStorage.odp_sp`, không trong Home OS) hoặc khung `#odpBoot`; `ODPX.done()` → `ODP_BOOT_DONE()` (header.html) đóng chúng + lưu số đo `odp_lt` (Giới thiệu → Last app start). Không còn `blocking=render`.
 - PWA: thanh trạng thái đặc `black` (không dùng `black-translucent`), `manifest.json`, icon `icon.svg` → `icon.png` 512.
+- Go (đợt 1, `docs/PLAN.md` → "Chuyển sang Go"): `server/` = máy chủ web Go thay nginx (WebDAV, danh sách giống từng byte fancyindex, file tĩnh, proxy + `auth_check` tới API Python). Bật bằng `WEB_SERVER=go` (entrypoint bước 12a), mặc định vẫn nginx → sửa cấu hình nginx trong entrypoint thì sửa cả `server/server.go` cho khớp (và ngược lại); `webdav_test.py` so sánh hai bên.
 
 ## Kiểm tra trước khi push
 ```bash
@@ -29,6 +30,9 @@ node --check fancyindex/odp-settings.js
 bash vendor-fetch.sh <thư mục vendor>   # một lần
 NODE_PATH=$(npm root -g) python3 .github/scripts/vendor_smoke_test.py <thư mục vendor>   # CI chạy đúng test này
 NODE_PATH=$(npm root -g) python3 .github/scripts/nav_test.py <thư mục vendor>   # điều hướng trên nginx thật (cần nginx + libnginx-mod-http-fancyindex + dav-ext)
+(cd server && gofmt -l . && go vet ./... && go test ./... && CGO_ENABLED=0 go build -o /tmp/omnidrive-web .)   # sửa server/
+python3 .github/scripts/webdav_test.py <thư mục vendor> --go /tmp/omnidrive-web   # cần nginx + mods + litmus
+NODE_PATH=$(npm root -g) python3 .github/scripts/nav_test.py <thư mục vendor> --go /tmp/omnidrive-web
 ```
 Không build được image trong sandbox (apk Alpine bị chặn) → giao diện thử bằng server giả phục vụ header + bảng fancyindex giả + footer.
 

@@ -1,4 +1,16 @@
 ARG ALPINE_VERSION=3.25
+
+# Go web server (server/, Go migration wave 1): built on the build machine for each target architecture (no QEMU).
+# Off by default: WEB_SERVER=go in the container settings uses it instead of nginx.
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS web
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY server/go.mod server/go.sum ./
+RUN go mod download
+COPY server/ ./
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/omnidrive-web .
+
 FROM alpine:${ALPINE_VERSION}
 
 ARG NGINX_VERSION=1.30.9-r0
@@ -59,12 +71,14 @@ RUN ODP_BUILD=$(cd /usr/share/nginx/fancyindex && find . -type f | sort | xargs 
     && sed -i "s/__ODP_BUILD__/${ODP_BUILD}/g" /usr/share/nginx/fancyindex/header.html /usr/share/nginx/fancyindex/footer.html \
     && grep -q "content=\"${ODP_BUILD}\"" /usr/share/nginx/fancyindex/header.html && echo "UI build id: ${ODP_BUILD}"
 
+COPY --from=web /out/omnidrive-web /usr/local/bin/omnidrive-web
+
 # Copy script khởi chạy và làm sạch ký tự xuống dòng
 COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-    CMD pgrep nginx >/dev/null && pgrep -f wpro_api.py >/dev/null || exit 1
+    CMD (pgrep nginx >/dev/null || pgrep -x omnidrive-web >/dev/null) && pgrep -f wpro_api.py >/dev/null || exit 1
 
 EXPOSE 8090 445 2222 2121 21000-21002
 

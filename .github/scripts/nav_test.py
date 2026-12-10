@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Navigation test of the OmniDrive file screen on a REAL nginx (fancyindex + WebDAV), as in the image.
 
-  nav_test.py <vendor_dir>
+  nav_test.py <vendor_dir> [--go BIN]
+
+--go BIN: the Go web server (server/, Go migration) serves the site instead of nginx; nginx only plays Ingress.
 
 Needs nginx with the fancyindex and dav-ext modules (Debian/Ubuntu: nginx libnginx-mod-http-fancyindex
 libnginx-mod-http-dav-ext), node + Playwright. The nginx configuration is the one entrypoint.sh writes (same
@@ -108,6 +110,27 @@ def nginx_conf(site, www_root, api_port, ingress):
     return conf[:-1] + ingress_srv if ingress else conf
 
 
+def ingress_only_conf(site):
+    """nginx config with only the Ingress stand-in (the site itself is served by the Go server)."""
+    return """pid %s/nginx-ingress.pid;
+error_log %s/error.log warn;
+events { worker_connections 256; }
+http {
+    access_log off;
+    client_body_temp_path %s/tmp;
+    server {
+        listen 127.0.0.1:%d;
+        client_max_body_size 0;
+        location /api/hassio_ingress/tok/ {
+            proxy_pass http://127.0.0.1:%d/;
+            proxy_set_header Host $host;
+            proxy_redirect / /api/hassio_ingress/tok/;
+        }
+    }
+}
+""" % (site, site, site, INGRESS_PORT, SITE_PORT)
+
+
 def build_site(vendor, site):
     fi = os.path.join(site, "fancyindex")
     shutil.copytree(os.path.join(ROOT, "fancyindex"), fi)
@@ -130,15 +153,22 @@ def build_site(vendor, site):
 
 def main():
     vendor = os.path.abspath(sys.argv[1])
+    go_bin = sys.argv[sys.argv.index("--go") + 1] if "--go" in sys.argv else None
     site = tempfile.mkdtemp(prefix="omni-nav-")
     os.chmod(site, 0o755)
-    nginx = None
+    nginx = gosrv = None
     try:
         www = build_site(vendor, site)
         api = QuietServer(("127.0.0.1", 0), FakeApi)
         threading.Thread(target=api.serve_forever, daemon=True).start()
         conf = os.path.join(site, "nginx.conf")
-        open(conf, "w").write(nginx_conf(site, www, api.server_address[1], ingress=True))
+        if go_bin:
+            open(conf, "w").write(ingress_only_conf(site))
+            gosrv = subprocess.Popen([os.path.abspath(go_bin), "-listen", "127.0.0.1:%d" % SITE_PORT, "-root", www,
+                                      "-ui", os.path.join(site, "fancyindex"), "-api", "127.0.0.1:%d" % api.server_address[1],
+                                      "-access-log=false"])
+        else:
+            open(conf, "w").write(nginx_conf(site, www, api.server_address[1], ingress=True))
         t = subprocess.run(["nginx", "-t", "-c", conf, "-p", site], capture_output=True, text=True)
         if t.returncode:
             print(t.stderr); return 1
@@ -151,8 +181,9 @@ def main():
             print("--- nginx error.log (tail)"); print(open(os.path.join(site, "error.log")).read()[-3000:])
         return rc
     finally:
-        if nginx:
-            nginx.terminate(); nginx.wait(10)
+        for p in (nginx, gosrv):
+            if p:
+                p.terminate(); p.wait(10)
         shutil.rmtree(site, ignore_errors=True)
 
 

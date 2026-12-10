@@ -1,0 +1,547 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/webdav"
+)
+
+const noStore = "no-store, no-cache, must-revalidate, max-age=0"
+
+type server struct {
+	c        config
+	proxy    *httputil.ReverseProxy
+	authHTTP *http.Client
+	locks    webdav.LockSystem
+	trusted  []*net.IPNet
+	ui       *staticFiles
+
+	davLimit   *limiter // nginx zone dav_auth_limit: 20 r/s per IP
+	shareLimit *limiter // nginx zone share_limit: 5 r/s per IP
+
+	logMu   sync.Mutex
+	audit   *os.File
+	logOut  *bufio.Writer
+	logTick *time.Ticker
+}
+
+func newServer(c config) (*server, error) {
+	st, err := os.Stat(c.Root)
+	if err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("root %s is not a folder", c.Root)
+	}
+	if st, err := os.Stat(c.UIDir); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("ui %s is not a folder", c.UIDir)
+	}
+	if (c.TLSCert == "") != (c.TLSKey == "") {
+		return nil, fmt.Errorf("tls-cert and tls-key go together")
+	}
+	s := &server{c: c, locks: webdav.NewMemLS(), ui: newStaticFiles(c.UIDir)}
+	for _, p := range strings.Split(c.TrustedProxy, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" || strings.EqualFold(p, "none") {
+			continue
+		}
+		if !strings.Contains(p, "/") {
+			if strings.Contains(p, ":") {
+				p += "/128"
+			} else {
+				p += "/32"
+			}
+		}
+		_, n, err := net.ParseCIDR(p)
+		if err != nil {
+			return nil, fmt.Errorf("trusted proxy %q: %v", p, err)
+		}
+		s.trusted = append(s.trusted, n)
+	}
+	api := &url.URL{Scheme: "http", Host: c.API}
+	tr := &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 60 * time.Second, DisableCompression: true,
+		ResponseHeaderTimeout: 600 * time.Second}
+	s.authHTTP = &http.Client{Transport: tr, Timeout: 30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	s.proxy = &httputil.ReverseProxy{
+		Transport:     tr,
+		FlushInterval: -1,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(api)
+			pr.Out.Host = pr.In.Host // proxy_set_header Host $host
+			pr.Out.Header.Set("X-Real-IP", clientIP(pr.In))
+			// nginx passes the client's forwarding headers through unchanged (the API reads X-Forwarded-Proto)
+			for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded"} {
+				if v, ok := pr.In.Header[h]; ok {
+					pr.Out.Header[h] = v
+				}
+			}
+		},
+		ModifyResponse: func(r *http.Response) error {
+			r.Header.Add("Cache-Control", noStore) // server-level add_header of the nginx config
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() == nil {
+				log.Printf("api: %s %s: %v", r.Method, r.URL.Path, err)
+			}
+			errorPage(w, http.StatusBadGateway)
+		},
+	}
+	s.davLimit = newLimiter(c.DavRate)
+	s.shareLimit = newLimiter(5)
+	return s, nil
+}
+
+func (s *server) openLogs() error {
+	if s.c.AccessLog {
+		s.logOut = bufio.NewWriterSize(os.Stdout, 32<<10)
+		s.logTick = time.NewTicker(time.Second)
+		go func() {
+			for range s.logTick.C {
+				s.logMu.Lock()
+				_ = s.logOut.Flush()
+				s.logMu.Unlock()
+			}
+		}()
+	}
+	if s.c.AuditFile == "" {
+		return nil
+	}
+	f, err := os.OpenFile(s.c.AuditFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	s.audit = f
+	return nil
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Routing (same order and rules as the nginx server block in entrypoint.sh)
+
+var reIgnoreDot = regexp.MustCompile(`/\.`)
+
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	rec := &recorder{ResponseWriter: w, status: 200}
+	r = s.withClientIP(r)
+	logAccess, user := true, ""
+	defer func() {
+		if logAccess {
+			s.logRequest(r, rec, user, start)
+		}
+	}()
+
+	p, ok := cleanPath(r.URL.Path)
+	if !ok {
+		errorPage(rec, http.StatusBadRequest)
+		return
+	}
+	h := rec.Header()
+	switch {
+	case strings.HasPrefix(p, "/.fancyindex/vendor/"):
+		logAccess = false
+		s.ui.serve(rec, r, strings.TrimPrefix(p, "/.fancyindex/"), vendorCache(r))
+		return
+	case p == "/.fancyindex/login.html":
+		logAccess = false
+		h.Set("Cache-Control", noStore)
+		s.ui.serve(rec, r, "login.html", "")
+		return
+	case strings.HasPrefix(p, "/.fancyindex/"):
+		logAccess = false
+		s.ui.serve(rec, r, strings.TrimPrefix(p, "/.fancyindex/"), staticCache(r))
+		return
+	case p == "/__wpro_api/login":
+		logAccess = false
+		if !s.davLimit.allow(clientIP(r), 15) {
+			errorPage(rec, http.StatusServiceUnavailable)
+			return
+		}
+		s.proxyAPI(rec, r, 16<<10)
+		return
+	case p == "/__wpro_api/logout":
+		logAccess = false
+		s.proxyAPI(rec, r, 16<<10)
+		return
+	case strings.HasPrefix(p, "/s/"):
+		if !s.shareLimit.allow(clientIP(r), 15) {
+			errorPage(rec, http.StatusTooManyRequests)
+			return
+		}
+		s.proxyAPI(rec, r, 16<<10)
+		user = rec.Header().Get("X-Wpro-User")
+		return
+	case p == "/__wpro_api/homeos_sso":
+		logAccess = false
+		if !s.davLimit.allow(clientIP(r), 15) {
+			errorPage(rec, http.StatusTooManyRequests)
+			return
+		}
+		s.proxyAPI(rec, r, 16<<10)
+		return
+	case strings.HasPrefix(p, "/__wpro_api/v1/"):
+		logAccess = false
+		if !s.davLimit.allow(clientIP(r), 20) {
+			errorPage(rec, http.StatusTooManyRequests)
+			return
+		}
+		s.proxyAPI(rec, r, 21<<20)
+		return
+	case strings.HasPrefix(p, "/__wpro_api/"):
+		logAccess = false
+		if _, ok := s.authorize(rec, r); !ok {
+			return
+		}
+		s.proxyAPI(rec, r, 1<<20)
+		return
+	}
+	if !s.c.ShowDotfiles && reIgnoreDot.MatchString(p) {
+		h.Set("Cache-Control", noStore)
+		errorPage(rec, http.StatusForbidden)
+		return
+	}
+
+	// location / : headers first (nginx "always"), then root lock (rewrite phase), rate limit, sign-in check
+	h.Set("Cache-Control", davCache(p))
+	h.Set("X-Content-Type-Options", "nosniff")
+	if forceDownload(p) {
+		h.Set("Content-Disposition", "attachment")
+	}
+	if s.c.LockRoot {
+		if msg := rootLock(r, p); msg != "" {
+			textError(rec, http.StatusForbidden, msg)
+			return
+		}
+	}
+	if !s.davLimit.allow(clientIP(r), 40) {
+		errorPage(rec, http.StatusServiceUnavailable)
+		return
+	}
+	u, ok := s.authorize(rec, r)
+	if !ok {
+		return
+	}
+	user = u
+	s.serveDAV(rec, r, p)
+}
+
+// cleanPath decodes and normalises like nginx $uri: merges slashes, resolves . and .., keeps the final slash.
+func cleanPath(p string) (string, bool) {
+	if p == "" || p[0] != '/' || strings.IndexByte(p, 0) >= 0 {
+		return "", false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			// nginx refuses a path that climbs above the root
+			depth := 0
+			for _, s := range strings.Split(p, "/") {
+				switch s {
+				case "", ".":
+				case "..":
+					depth--
+					if depth < 0 {
+						return "", false
+					}
+				default:
+					depth++
+				}
+			}
+			break
+		}
+	}
+	c := path.Clean(p)
+	if strings.HasSuffix(p, "/") && c != "/" {
+		c += "/"
+	} else if (strings.HasSuffix(p, "/.") || strings.HasSuffix(p, "/..")) && c != "/" {
+		c += "/"
+	}
+	return c, true
+}
+
+func vendorCache(r *http.Request) string {
+	if r.URL.Query().Get("v") != "" {
+		return "public, max-age=31536000, immutable"
+	}
+	return "public, max-age=604800"
+}
+
+func staticCache(r *http.Request) string {
+	if r.URL.Query().Get("v") != "" {
+		return "public, max-age=31536000, immutable"
+	}
+	return "no-cache"
+}
+
+// davCache: folder listings may be kept to revalidate and for Back / Forward; user files are never stored.
+func davCache(p string) string {
+	if strings.HasSuffix(p, "/") {
+		return "no-cache, private"
+	}
+	return noStore
+}
+
+var reForceDL = regexp.MustCompile(`(?i)\.(html?|xht|xhtml|shtml|svgz?|xml|xsl|xslt|js|mjs)$`)
+
+// forceDownload: files people upload may hold scripts; they are downloaded, never shown on the UI's origin.
+func forceDownload(p string) bool { return reForceDL.MatchString(p) }
+
+var (
+	reRootItem = regexp.MustCompile(`^/[^/]+/?$`)
+	reRootDest = regexp.MustCompile(`^(https?://[^/]+)?/[^/]+/?$`)
+)
+
+// rootLock mirrors ROOT_LOCK_RULES: nothing is created, renamed or deleted directly at the root.
+func rootLock(r *http.Request, p string) string {
+	switch r.Method {
+	case "PUT", "MKCOL", "DELETE", "MOVE":
+		if reRootItem.MatchString(p) {
+			return "Blocked: files and folders cannot be created, renamed or deleted directly at Root. Open a folder first."
+		}
+	}
+	switch r.Method {
+	case "COPY", "MOVE":
+		if reRootDest.MatchString(r.Header.Get("Destination")) {
+			return "Blocked: the destination is directly at Root. Choose a folder."
+		}
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Sign-in check: the Python API decides (nginx auth_request /__wpro_auth_check)
+
+func (s *server) authorize(w http.ResponseWriter, r *http.Request) (string, bool) {
+	req, _ := http.NewRequestWithContext(r.Context(), "GET", "http://"+s.c.API+"/__wpro_api/auth_check", nil)
+	req.Host = r.Host
+	req.Header.Set("X-Real-IP", clientIP(r))
+	req.Header.Set("X-Original-URI", r.RequestURI)
+	req.Header.Set("X-Original-Method", r.Method)
+	if v := r.Header.Get("Destination"); v != "" {
+		req.Header.Set("X-Original-Destination", v)
+	}
+	if v := r.Header.Get("Cookie"); v != "" {
+		req.Header.Set("Cookie", v)
+	}
+	if v := r.Header.Get("Authorization"); v != "" {
+		req.Header.Set("Authorization", v)
+	}
+	for _, h := range []string{"X-Forwarded-Proto", "X-Forwarded-For"} {
+		if v, ok := r.Header[h]; ok {
+			req.Header[h] = v
+		}
+	}
+	res, err := s.authHTTP.Do(req)
+	if err != nil {
+		if r.Context().Err() == nil {
+			log.Printf("auth_check: %v", err)
+		}
+		errorPage(w, http.StatusInternalServerError)
+		return "", false
+	}
+	io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
+	res.Body.Close()
+	switch {
+	case res.StatusCode >= 200 && res.StatusCode < 300:
+		return res.Header.Get("X-Wpro-User"), true
+	case res.StatusCode == http.StatusUnauthorized:
+		loginOrBasic(w, r)
+	case res.StatusCode == http.StatusForbidden:
+		errorPage(w, http.StatusForbidden)
+	default:
+		errorPage(w, http.StatusInternalServerError)
+	}
+	return "", false
+}
+
+// loginOrBasic: browsers go to the sign-in page, WebDAV clients get a Basic challenge (@login_or_basic).
+func loginOrBasic(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	for _, k := range []string{"Cache-Control", "X-Content-Type-Options", "Content-Disposition"} {
+		h.Del(k)
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
+		h.Set("Location", "/.fancyindex/login.html?rd="+r.RequestURI)
+		errorPage(w, http.StatusFound)
+		return
+	}
+	h.Set("WWW-Authenticate", `Basic realm="OmniDrive Pro WebDAV"`)
+	textError(w, http.StatusUnauthorized, "Authentication required")
+}
+
+func (s *server) proxyAPI(w http.ResponseWriter, r *http.Request, maxBody int64) {
+	if r.ContentLength > maxBody {
+		errorPage(w, http.StatusRequestEntityTooLarge)
+		return
+	}
+	if r.Body != nil && r.ContentLength < 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	}
+	s.proxy.ServeHTTP(w, r)
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Client IP (nginx realip: set_real_ip_from <trusted>, real_ip_header, real_ip_recursive on)
+
+type ipKey struct{}
+
+func (s *server) withClientIP(r *http.Request) *http.Request {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := host
+	if len(s.trusted) > 0 && s.isTrusted(host) {
+		if v := r.Header.Get(s.c.RealIPHeader); v != "" {
+			parts := strings.Split(v, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				cand := strings.TrimSpace(parts[i])
+				if net.ParseIP(cand) == nil {
+					break
+				}
+				ip = cand
+				if !s.isTrusted(cand) {
+					break
+				}
+			}
+		}
+	}
+	return r.WithContext(context.WithValue(r.Context(), ipKey{}, ip))
+}
+
+func (s *server) isTrusted(ip string) bool {
+	a := net.ParseIP(ip)
+	if a == nil {
+		return false
+	}
+	for _, n := range s.trusted {
+		if n.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func clientIP(r *http.Request) string {
+	if v, ok := r.Context().Value(ipKey{}).(string); ok {
+		return v
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Logs: stdout (nginx "combined") + audit.jsonl for PUT DELETE MKCOL COPY MOVE GET (format wpro_audit)
+
+func (s *server) logRequest(r *http.Request, rec *recorder, user string, start time.Time) {
+	if s.logOut == nil && s.audit == nil {
+		return
+	}
+	now := time.Now()
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	if s.logOut != nil {
+		fmt.Fprintf(s.logOut, "%s - %s [%s] %q %d %d %q %q\n", clientIP(r), dash(user),
+			now.Format("02/Jan/2006:15:04:05 -0700"), r.Method+" "+r.RequestURI+" "+r.Proto, rec.status, rec.bytes,
+			dash(r.Referer()), dash(r.UserAgent()))
+	}
+	if s.audit != nil {
+		switch r.Method {
+		case "PUT", "DELETE", "MKCOL", "COPY", "MOVE", "GET":
+			p, _ := cleanPath(r.URL.Path)
+			b, _ := json.Marshal(struct {
+				Time   string `json:"time"`
+				User   string `json:"user"`
+				IP     string `json:"ip"`
+				Method string `json:"method"`
+				Path   string `json:"path"`
+				Status int    `json:"status"`
+			}{now.Format("2006-01-02T15:04:05-07:00"), user, clientIP(r), r.Method, p, rec.status})
+			s.audit.Write(append(b, '\n'))
+		}
+	}
+	_ = start
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Response helpers
+
+type recorder struct {
+	http.ResponseWriter
+	status      int
+	bytes       int64
+	wroteHeader bool
+}
+
+func (r *recorder) WriteHeader(code int) {
+	if !r.wroteHeader {
+		r.status, r.wroteHeader = code, true
+	}
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *recorder) Write(b []byte) (int, error) {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += int64(n)
+	return n, err
+}
+
+func (r *recorder) ReadFrom(src io.Reader) (int64, error) {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+	n, err := io.Copy(r.ResponseWriter, src) // uses sendfile when the connection allows it
+	r.bytes += n
+	return n, err
+}
+
+func (r *recorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// errorPage writes nginx's small HTML error page.
+func errorPage(w http.ResponseWriter, code int) {
+	text := fmt.Sprintf("%d %s", code, http.StatusText(code))
+	body := "<html>\r\n<head><title>" + text + "</title></head>\r\n<body>\r\n<center><h1>" + text +
+		"</h1></center>\r\n<hr><center>OmniDrive</center>\r\n</body>\r\n</html>\r\n"
+	h := w.Header()
+	h.Del("Content-Disposition")
+	h.Set("Content-Type", "text/html")
+	h.Set("Content-Length", fmt.Sprint(len(body)))
+	w.WriteHeader(code)
+	io.WriteString(w, body)
+}
+
+func textError(w http.ResponseWriter, code int, msg string) {
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream") // nginx "return <code> text" uses default_type
+	h.Set("Content-Length", fmt.Sprint(len(msg)))
+	w.WriteHeader(code)
+	io.WriteString(w, msg)
+}
