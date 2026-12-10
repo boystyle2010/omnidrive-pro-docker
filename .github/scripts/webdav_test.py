@@ -30,7 +30,10 @@ LITMUS_KNOWN = {
     "nginx": None,   # the reference: its results are only printed (today: no DAV header on OPTIONS, COPY / MOVE
                      # over a folder refused, no PROPPATCH)
     # x/net/webdav keeps no dead properties (PROPPATCH) and has no shared locks: the same gaps as nginx dav-ext
-    "go": {"props": {"propfind_invalid2", "propget", "propmanyns", "propset"},
+    # put_no_parent / mkcol_no_parent (newer litmus): PUT creates missing parent folders on purpose (nginx
+    # create_full_put_path on; the UI uploads folders this way), so the later MKCOL finds its parent too.
+    "go": {"basic": {"put_no_parent", "mkcol_no_parent"},
+           "props": {"propfind_invalid2", "propget", "propmanyns", "propset"},
            "locks": {"lock_shared", "owner_modify"}},
 }
 
