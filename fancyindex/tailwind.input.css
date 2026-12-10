@@ -4,9 +4,9 @@
  * (header.html, ?v=<build id>). The output is a build product: never commit it (.gitignore).
  *
  * Layers (low -> high): theme, base, components, utilities.
- *  - No Tailwind preflight: the hand-written base rules (odp-base.css) stay the reset, so nothing moves.
- *  - odp-base.css, odp-ui.css, odp-page.css keep their order inside ONE layer (components), so their cascade among
- *    themselves (specificity, !important, source order) is exactly what it was as three <link> files.
+ *  - No Tailwind preflight: the hand-written base rules (part 1 of odp-ui.css) stay the reset, so nothing moves.
+ *  - odp-ui.css (all hand-written CSS: base layout, UI layer, page components) is ONE layer (components), so its
+ *    cascade (specificity, !important, source order) is exactly what it was as plain <link> files.
  *  - Utilities come last, so a utility class on an element always wins over the components rules.
  *  - Vendor CSS added at run time (xterm) is unlayered, so it beats every layer here: style its elements with
  *    higher-level wrappers, not by overriding its own selectors.
@@ -31,9 +31,7 @@
 /* Registered custom property of the splash iris: must stay at the top level (not inside a layer). */
 @property --sp-iris { syntax: '<length>'; inherits: false; initial-value: 0px; }
 
-@import "./odp-base.css" layer(components);
 @import "./odp-ui.css" layer(components);
-@import "./odp-page.css" layer(components);
 
 /* Dark is the default; light mode is html[data-theme="light"] (header.html ODP_THEME). */
 @custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));

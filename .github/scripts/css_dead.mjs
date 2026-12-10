@@ -1,4 +1,4 @@
-// CSS dead-declaration check for odp-base.css -> odp-ui.css -> odp-page.css (one Tailwind layer, in this order).
+// CSS dead-declaration check for odp-ui.css (all hand-written CSS, one Tailwind layer).
 //   node css_dead.mjs            report declarations that can never apply; exit 1 if there are any
 //   node css_dead.mjs --fix      remove them (and rules left empty) in place
 // A declaration is dead when another rule for the same elements (same selector, or the same with a leading "html ")
@@ -12,7 +12,7 @@ const require = createRequire(path.join(TW, 'node_modules') + '/');
 const postcss = require('postcss'); const sp = require('postcss-selector-parser');
 const FIX = process.argv.includes('--fix');
 const inDir = new URL('../../fancyindex/', import.meta.url).pathname, outDir = inDir;
-const FILES = ['odp-base.css', 'odp-ui.css', 'odp-page.css'];
+const FILES = ['odp-ui.css'];
 const roots = FILES.map(f => postcss.parse(fs.readFileSync(path.join(inDir, f), 'utf8'), { from: f }));
 function spec(sel) {
   let a = 0, b = 0, c = 0;

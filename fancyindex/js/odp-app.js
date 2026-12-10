@@ -1653,7 +1653,7 @@
   var setSc = document.createElement('script');
   setSc.src = (window.ODP_BASE || (ingressPrefix + '/.fancyindex/')) + 'odp-settings.js' + (window.ODP_V || '');
   // Called by footer.html once js/odp-editor.js and js/odp-tools.js have run too: the page is built, show it
-  // (odp-base.css keeps .container hidden until now, so the raw listing is never painted).
+  // (odp-ui.css keeps .container hidden until now, so the raw listing is never painted).
   var started = false;
   X.done = function () {
     if (started) return;

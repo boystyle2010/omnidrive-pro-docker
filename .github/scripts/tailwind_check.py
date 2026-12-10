@@ -3,7 +3,7 @@
 
   tailwind_check.py            (run after tailwind-build.sh; uses the tailwindcss it installed: TW_DIR or the default)
 
-Every class in a selector of odp-base / odp-ui / odp-page.css, in a class="..." / className / classList call of the
+Every class in a selector of odp-ui.css, in a class="..." / className / classList call of the
 UI files, is offered to Tailwind. A name that makes a utility would restyle elements that use it for something else
 (".container" = the page). Known ones are listed in tailwind.input.css (@source not inline(...)); a new one fails here.
 Exit 0 = no new collision.
@@ -18,7 +18,7 @@ TW = os.environ.get("TW_DIR") or os.path.join(os.environ.get("TMPDIR", "/tmp"), 
 
 def legacy_names():
     names = set()
-    for f in ("odp-base.css", "odp-ui.css", "odp-page.css"):
+    for f in ("odp-ui.css",):
         t = re.sub(r"/\*.*?\*/", "", open(os.path.join(FI, f), encoding="utf-8").read(), flags=re.S)
         t = re.sub(r"url\([^)]*\)", "", t)
         names |= set(re.findall(r"\.([A-Za-z_][A-Za-z0-9_-]*)", t))
