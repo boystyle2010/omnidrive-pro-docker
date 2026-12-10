@@ -24,6 +24,8 @@ ensure_playwright() {
     export NODE_PATH="$WORK/pw/node_modules"
     PW_READY=1
 }
+# The smoke test serves fancyindex/ as it is: build its stylesheet (Tailwind v4) once, like the image does.
+if [ ! -s fancyindex/tailwind.css ]; then TW_DIR="$WORK/tw" sh tailwind-build.sh || echo "::warning::Tailwind build failed"; fi
 
 # try <policy>: 0 = cập nhật đạt, 1 = trượt (đã khôi phục file), 2 = không có gì mới
 try_policy() {

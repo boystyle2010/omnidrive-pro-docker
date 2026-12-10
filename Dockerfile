@@ -1,4 +1,16 @@
 ARG ALPINE_VERSION=3.25
+
+# Tailwind CSS v4: compiled once on the build machine (same CSS for every architecture). fancyindex/tailwind.input.css
+# (+ odp-base / odp-ui / odp-page.css it imports) -> tailwind.css, the one stylesheet of the file screen.
+FROM --platform=$BUILDPLATFORM node:lts-slim AS css
+ARG TAILWIND_VERSION=4.3.5
+WORKDIR /src
+RUN npm init -y >/dev/null \
+    && npm install --no-audit --no-fund --loglevel=error tailwindcss@${TAILWIND_VERSION} @tailwindcss/cli@${TAILWIND_VERSION}
+COPY fancyindex ./fancyindex
+RUN npx @tailwindcss/cli -i fancyindex/tailwind.input.css -o /out/tailwind.css --minify \
+    && test -s /out/tailwind.css
+
 FROM alpine:${ALPINE_VERSION}
 
 ARG NGINX_VERSION=1.30.8-r4
@@ -48,6 +60,9 @@ RUN sh /tmp/vendor-fetch.sh /usr/share/nginx/fancyindex/vendor && rm -f /tmp/ven
 
 # Copy FancyIndex UI & Login page
 COPY fancyindex/ /usr/share/nginx/fancyindex/
+# Built stylesheet in place of its sources (they are only inputs of the css stage)
+COPY --from=css /out/tailwind.css /usr/share/nginx/fancyindex/tailwind.css
+RUN cd /usr/share/nginx/fancyindex && rm -f tailwind.input.css odp-base.css odp-ui.css odp-page.css
 
 # Copy icon.png vào làm Favicon và iOS Homescreen Icon
 COPY icon.png /usr/share/nginx/fancyindex/icon.png

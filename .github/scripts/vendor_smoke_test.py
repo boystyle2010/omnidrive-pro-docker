@@ -34,6 +34,8 @@ def make_pdf(path):
 
 
 def build_site(vendor, site):
+    if not os.path.exists(os.path.join(ROOT, "fancyindex", "tailwind.css")):
+        sys.exit("fancyindex/tailwind.css is missing: run  sh tailwind-build.sh  first (Tailwind v4 build)")
     fi = os.path.join(site, ".fancyindex")
     shutil.copytree(FANCY, fi)
     shutil.copytree(vendor, os.path.join(fi, "vendor"))

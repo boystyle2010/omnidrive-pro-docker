@@ -743,7 +743,6 @@ html.in-homeos::-webkit-scrollbar, html.in-homeos ::-webkit-scrollbar { display:
    shine and the tagline settles. Exit: the tile zooms toward the viewer while the screen opens from its centre
    (iris) on the page rising in. Safety net: gone after 7 s even if the app code failed. Skeleton (other full
    loads): fades in only after 150 ms, so a fast load never flashes it. */
-@property --sp-iris { syntax: '<length>'; inherits: false; initial-value: 0px; }
 html .odp-splash-scr {
   position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; overflow: hidden;
   background: var(--bg-base); visibility: visible; -webkit-user-select: none; user-select: none; --sp-ease: cubic-bezier(.22, 1, .36, 1);

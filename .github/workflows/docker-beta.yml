@@ -40,9 +40,14 @@ jobs:
           set -e
           node --check fancyindex/odp-settings.js
           node --check fancyindex/js/odp-app.js
+          node --check fancyindex/js/odp-editor.js
+          node --check fancyindex/js/odp-tools.js
           bash -n entrypoint.sh
           WORK="$(mktemp -d)"
           bash vendor-fetch.sh "$WORK/vendor"
+          # Tailwind v4: fancyindex/tailwind.css as the image builds it (the tests serve fancyindex/ as it is)
+          TW_DIR="$WORK/tw" sh tailwind-build.sh
+          TW_DIR="$WORK/tw" python3 .github/scripts/tailwind_check.py
           npm install --silent --no-save --prefix "$WORK/pw" playwright@1.65.1 >/dev/null
           (cd "$WORK/pw" && npx --yes playwright install --with-deps chromium >/dev/null)
           NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/vendor_smoke_test.py "$WORK/vendor"
