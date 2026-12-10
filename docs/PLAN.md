@@ -35,6 +35,7 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 - Kết quả: 38 qua, 3 cảnh báo, 9 lỗi đã biết do module nginx (không phải cấu hình OmniDrive):
   - `DAV: 2` (dav-ext không ghi `1, 2`) → litmus coi như không phải máy chủ WebDAV, **bỏ qua toàn bộ test khoá (LOCK)**. App file đang dùng vẫn chạy được.
   - Không PROPPATCH (thuộc tính tuỳ ý) → 405; COPY / MOVE ghi đè lên thư mục có sẵn → 409; PROPFIND không kiểm tra namespace XML.
+  - Bản litmus mới (Ubuntu 24.04 trên CI) có thêm test: PUT / MKCOL vào thư mục chưa có vẫn thành công (cố ý: `create_full_put_path on` để tải lên tạo thư mục con), COPY thư mục với `Depth: 0` vẫn chép cả nội dung (nginx dav). Bản litmus khác nhau → test đã biết mà qua chỉ ghi chú, không làm CI lỗi.
   - Cảnh báo: COPY / MOVE tới file mới trả 204 thay vì 201; COPY vào thư mục cha không tồn tại trả 500 thay vì 409; DELETE chấp nhận URL có `#`.
 - Hướng sửa nếu cần (chưa làm, chờ chủ repo): ghi đè header `DAV: 1, 2` (cần module headers-more hoặc proxy nhỏ) để litmus chạy được test khoá; 500 → 409 cho COPY vào thư mục thiếu.
 

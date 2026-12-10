@@ -7,8 +7,9 @@ Windows, rclone...) would send it.
 
   python3 .github/scripts/webdav_litmus.py            # runs every litmus suite, fails on an unexpected result
 
-KNOWN lists the tests that fail because of how nginx's dav + dav-ext modules work (not of the OmniDrive config);
-a test that starts passing is reported too, so the list stays true.
+KNOWN lists the tests that may fail because of how nginx's dav + dav-ext modules (or one deliberate OmniDrive setting)
+work. litmus versions differ (Ubuntu 24.04's has more tests than older ones), so a known test that passes is only
+noted. Any other failure fails the check.
 """
 import base64, os, re, shutil, subprocess, sys, tempfile, threading, time
 
@@ -21,19 +22,25 @@ BASIC = "Basic " + base64.b64encode(("%s:%s" % (USER, PASSWORD)).encode()).decod
 
 # Tests nginx (dav + dav-ext) does not pass, with the reason. Keyed "suite:test name".
 KNOWN = {
+    # OmniDrive config: "create_full_put_path on" (an upload into a new sub folder creates it), so PUT / MKCOL into a
+    # missing folder succeed where RFC 4918 wants 409 (newer litmus only)
+    "basic:put_no_parent": "config: create_full_put_path on",
+    "basic:mkcol_no_parent": "config: create_full_put_path on",
     # dav-ext sends "DAV: 2" when locks are on, without "1": litmus then thinks it is no WebDAV server and skips the
     # lock tests. File apps used with OmniDrive so far (Files app, Finder, rclone) work with it.
-    "basic:2.options": "dav-ext: DAV header is '2', not '1, 2'",
-    "locks:2.options": "dav-ext: DAV header is '2', not '1, 2'",
+    "basic:options": "dav-ext: DAV header is '2', not '1, 2'",
+    "locks:options": "dav-ext: DAV header is '2', not '1, 2'",
     # nginx dav: COPY / MOVE with Overwrite: T onto an existing folder (or a folder onto a file) answers 409
-    "copymove:4.copy_overwrite": "nginx dav: no overwrite of a collection",
-    "copymove:9.move": "nginx dav: no overwrite of a collection",
-    "copymove:10.move_coll": "nginx dav: no overwrite of a collection",
+    "copymove:copy_overwrite": "nginx dav: no overwrite of a collection",
+    "copymove:move": "nginx dav: no overwrite of a collection",
+    "copymove:move_coll": "nginx dav: no overwrite of a collection",
+    # nginx dav: COPY of a folder with Depth: 0 copies its content too (newer litmus only)
+    "copymove:copy_shallow": "nginx dav: Depth 0 COPY copies the content",
     # dav-ext does not check XML namespaces in a PROPFIND body, and has no PROPPATCH (dead properties)
-    "props:3.propfind_invalid2": "dav-ext: no namespace check in PROPFIND body",
-    "props:6.propset": "dav-ext: no PROPPATCH",
-    "props:26.propmanyns": "dav-ext: no PROPPATCH",
-    "props:27.propget": "dav-ext: no PROPPATCH, so the property is not there",
+    "props:propfind_invalid2": "dav-ext: no namespace check in PROPFIND body",
+    "props:propset": "dav-ext: no PROPPATCH",
+    "props:propmanyns": "dav-ext: no PROPPATCH",
+    "props:propget": "dav-ext: no PROPPATCH, so the property is not there",
 }
 
 
@@ -47,7 +54,8 @@ class Api(N.FakeApi):
 
 
 def parse(out):
-    """litmus output -> {"suite:N.name": "pass" | "FAIL" | "WARNING" | "SKIPPED"} (a later FAIL line of the same test wins)"""
+    """litmus output -> {"suite:name": "pass" | "FAIL" | "WARNING" | "SKIPPED"}. Keyed by name, not number: litmus
+    versions number tests differently. A name that runs twice (propget) is FAIL if any run fails."""
     res, suite, last = {}, "", None
     for line in out.splitlines():
         m = re.match(r"-> running `([^']+)':", line)
@@ -57,7 +65,7 @@ def parse(out):
         found = re.findall(r"(\d+)\.\s+([A-Za-z0-9_]+)\.*\s*(pass|FAIL|SKIPPED|WARNING)?", line)
         if found:
             n, name, r = found[-1]
-            last = "%s:%s.%s" % (suite, n, name)
+            last = "%s:%s" % (suite, name)
             if r and res.get(last) != "FAIL":
                 res[last] = r
         elif last and re.match(r"\s+\.+\s*FAIL", line):
@@ -110,8 +118,8 @@ def main():
         for k in bad:
             print("UNEXPECTED FAIL:", k)
         for k in fixed:
-            print("NOW PASSES (remove from KNOWN):", k)
-        if bad or fixed:
+            print("note: known failure passes with this litmus / nginx:", k)
+        if bad:
             return 1
         print("WebDAV litmus test PASSED")
         return 0
