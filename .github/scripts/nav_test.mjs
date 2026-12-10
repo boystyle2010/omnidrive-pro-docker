@@ -257,9 +257,9 @@ for (const base of process.argv.slice(2)) {
     // 9e. T7: large folder: every item is known at once, drawing finishes, search finds the last one
     await goto('');
     await navInPlace(() => tapRow('Big'), '/Big/');
-    const nItems = await page.evaluate(() => [...document.querySelectorAll('#list tbody tr')].filter(r => r._item).length);
-    check(nItems === BIG, `large folder: all ${BIG} items known right away`, nItems);
-    check(new RegExp(`${BIG} files`).test((await state()).stat), 'large folder: stats count everything', (await state()).stat);
+    const inPage = await page.evaluate(() => +document.documentElement.getAttribute('data-odp-first'));
+    check(new RegExp(`${BIG} files`).test((await state()).stat), `large folder: all ${BIG} items counted right away`, (await state()).stat);
+    check(inPage > 0 && inPage <= 400, 'large folder: shown with the first rows only, the rest added after', inPage);
     const last = `img_${String(BIG - 1).padStart(5, '0')}.jpg`;
     await page.fill('#q', last.slice(0, 9));
     const found = await page.evaluate((sel) => { const tr = document.querySelector(sel); return !!tr && tr.style.display !== 'none' && !!tr.querySelector('.nm') && !!tr.querySelector('.more-btn'); }, rowSel(last));
@@ -268,9 +268,25 @@ for (const base of process.argv.slice(2)) {
     await page.waitForFunction(() => !document.documentElement.classList.contains('odp-decor'), null, { timeout: 15000 }).catch(() => {});
     const undrawn = await page.evaluate(() => [...document.querySelectorAll('#list tbody tr')].filter(r => r._item && !r.querySelector('.more-btn')).length);
     check(undrawn === 0, 'large folder: every row drawn shortly after', undrawn);
+    const nItems = await page.evaluate(() => [...document.querySelectorAll('#list tbody tr')].filter(r => r._item).length);
+    check(nItems === BIG, `large folder: all ${BIG} rows in the page shortly after`, nItems);
+    const order = await page.evaluate(() => { const n = [...document.querySelectorAll('#list tbody tr')].filter(r => r._item).map(r => r._item.name); return n.every((x, i) => i === 0 || n[i - 1] < x); });
+    check(order, 'large folder: rows in the same order as the server page');
     await page.click('#btnSelectMode'); await page.click('#btnBatchAll');
     check(await page.evaluate(() => document.querySelectorAll('#list tbody tr.selected').length) === BIG, 'large folder: Select All selects every item');
     await page.click('#btnSelectMode');
+    // Back to a position far down a large folder: the rows down there are put in first
+    await page.evaluate(() => window.scrollTo(0, 60000)); await page.waitForTimeout(400);
+    const yBig = await page.evaluate(() => window.scrollY);
+    await navInPlace(() => page.evaluate(() => document.getElementById('back').click()), `/${T}/`);
+    await navInPlace(() => page.goBack(), '/Big/');
+    await page.waitForTimeout(200);
+    const yBack = await page.evaluate(() => window.scrollY);
+    check(yBig > 40000 && Math.abs(yBack - yBig) < 5, 'large folder: Back returns to the same place far down the list', [yBig, yBack]);
+    await page.goto(url('Big/')); await ready();
+    check(await page.evaluate(() => +document.documentElement.getAttribute('data-odp-first')) <= 400, 'large folder opened directly: page shows with the first rows only');
+    await page.waitForFunction(() => !document.documentElement.classList.contains('odp-decor'), null, { timeout: 15000 }).catch(() => {});
+    check(await page.evaluate(() => [...document.querySelectorAll('#list tbody tr')].filter(r => r._item && r.querySelector('.more-btn')).length) === BIG, 'large folder opened directly: every row added and drawn after');
 
     // 10. Special names: open the folder and the file (content must be the right file)
     await goto('Docs/');

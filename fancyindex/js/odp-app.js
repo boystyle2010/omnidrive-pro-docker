@@ -380,44 +380,69 @@
   });
 
   // Builds the rows of #list. Run at start and whenever new rows are put in (refresh, folder change).
-  // T7 (large folders): the item data of EVERY row (name, URL, type, size -> rows / rowMapByName / counts) is set up
-  // at once, so search, select all, duplicate-name checks, counts... always see the whole folder. Only the drawing
-  // (icon, name markup, ⋯ button) is done for the first DECOR_NOW rows right away and for the rest in small chunks
-  // right after, while the page is already on screen (rows far down are not visible yet; decorRow() also draws a row
-  // on demand). Cells are reached through tr.cells (no querySelector per row).
-  var DECOR_NOW = 150, DECOR_CHUNK = 250, decorSeq = 0, decorLeft = [];
+  // T7 + T5 (large folders): the item data of EVERY row (name, URL, type, size -> rows / rowMapByName / counts) is set
+  // up at once, so search, select all, duplicate-name checks, counts... always see the whole folder. But only the
+  // first ROWS_NOW rows are in the page (drawn: icon, name, ⋯ button) when it shows; the others wait outside the page
+  // (waitRows, in order) and are drawn + added in chunks right after, while the list is already on screen. Something
+  // that needs every row on screen first calls attachRest() (search) / attachUntil(y) (Back to a scroll position).
+  // The rows always come from the folder page nginx sends (fancyindex): the one true listing, nothing re-made here.
+  var ROWS_NOW = 200, ROWS_DEFER = 300, ROWS_CHUNK = 250, attachSeq = 0, waitRows = [];
+  // Icons are parsed once per kind and cloned for each row (parsing the SVG markup for every row was the slow part).
+  var tplCache = {};
+  function tpl(html) {
+    var t = tplCache[html];
+    if (!t) { t = document.createElement('template'); t.innerHTML = html; tplCache[html] = t; }
+    return t.content.cloneNode(true);
+  }
   function decorRow(tr) {
     if (tr._dec || !tr._item) return;
     tr._dec = 1;
     var it = tr._item, a = tr._a;
-    a.innerHTML = CHECK_ICON + (it.isDir ? FOLDER : fileIcon(it.name)) + '<span class="nm"><span class="nm-txt">' + esc(it.name) + '</span></span>';
-    var moreBtn = document.createElement('button');
-    moreBtn.type = 'button'; moreBtn.className = 'more-btn';
-    moreBtn.innerHTML = MORE_DOTS_SVG;
+    a.textContent = '';
+    a.appendChild(tpl(CHECK_ICON));
+    a.appendChild(tpl(it.isDir ? FOLDER : fileIcon(it.name)));
+    var nm = document.createElement('span'), nt = document.createElement('span');
+    nm.className = 'nm'; nt.className = 'nm-txt'; nt.textContent = it.name;
+    nm.appendChild(nt); a.appendChild(nm);
+    var moreBtn = tpl('<button type="button" class="more-btn">' + MORE_DOTS_SVG + '</button>');
     tr.appendChild(moreBtn);
   }
-  function decorRest() {   // draws every row not drawn yet (before something that shows or scans all rows)
-    var left = decorLeft; decorLeft = []; ++decorSeq;
-    for (var i = 0; i < left.length; i++) decorRow(left[i]);
-    document.documentElement.classList.remove('odp-decor');
+  function attachChunk(n) {   // draws and adds the next n waiting rows to the page
+    var chunk = waitRows.splice(0, n), frag = document.createDocumentFragment();
+    for (var i = 0; i < chunk.length; i++) { decorRow(chunk[i]); frag.appendChild(chunk[i]); }
+    listBody.appendChild(frag);
+    if (!waitRows.length) document.documentElement.classList.remove('odp-decor');
   }
-  function decorLater(list) {
-    var my = ++decorSeq; decorLeft = list;
-    if (!list.length) { document.documentElement.classList.remove('odp-decor'); return; }
-    document.documentElement.classList.add('odp-decor');   // still drawing (tests wait for it to go)
+  function attachRest() { ++attachSeq; if (waitRows.length) attachChunk(waitRows.length); }
+  function attachUntil(y) {   // enough rows in the page to scroll to y
+    var need = y + window.innerHeight + 200;
+    while (waitRows.length && document.documentElement.scrollHeight < need) attachChunk(ROWS_CHUNK);
+  }
+  function attachLater() {
+    var my = ++attachSeq;
+    if (!waitRows.length) { document.documentElement.classList.remove('odp-decor'); return; }
+    document.documentElement.classList.add('odp-decor');   // rows still being added (tests wait for it to go)
+    // each chunk after the browser has drawn a frame: the first rows are on screen before anything else is added
+    var later = function (fn) { if (window.requestAnimationFrame) requestAnimationFrame(function () { setTimeout(fn, 0); }); else setTimeout(fn, 16); };
+    var n = ROWS_CHUNK;   // chunks grow (250, 500, 1000): the first ones keep the screen responsive, then fewer frames
     var step = function () {
-      if (my !== decorSeq) return;   // new rows came in, or everything was drawn at once
-      var chunk = decorLeft.splice(0, DECOR_CHUNK);
-      for (var i = 0; i < chunk.length; i++) decorRow(chunk[i]);
-      if (decorLeft.length) setTimeout(step, 0); else document.documentElement.classList.remove('odp-decor');
+      if (my !== attachSeq || !waitRows.length) return;   // new rows came in, or everything was added at once
+      if (!document.documentElement.classList.contains('odp-ready')) { later(step); return; }   // page first (the other scripts still loading)
+      attachChunk(n); n = Math.min(n * 2, 1000);
+      if (waitRows.length) later(step);
     };
-    setTimeout(step, 0);
+    later(step);
   }
-  X.decorRest = decorRest;
+  X.decorRest = attachRest;
+  // Resolves the row links (relative names fancyindex writes, "a%20b/") against the folder URL without new URL() per row.
+  var dirHref = '';
+  // Fast path only for characters the URL parser keeps as they are (no scheme, no dot segments); anything else: new URL().
+  var SAFE_HREF = /^[A-Za-z0-9_~!$&'()*+,;=@%-][A-Za-z0-9._~!$&'()*+,;=@%\/-]*$/;
+  function rowHref(h) { return SAFE_HREF.test(h) && !/(^|\/)\.\.?(\/|$)/.test(h) ? dirHref + h : new URL(h, location.href).href; }
   function setupRows() {
-  rows = [].slice.call(listBody ? listBody.rows : document.querySelectorAll('#list tbody tr'));
+  rows = [].slice.call(listBody ? listBody.rows : document.querySelectorAll('#list tbody tr')).concat(waitRows);
   nd = 0; nf = 0; rowMapByName = {};
-  var drawn = 0, later = [];
+  var d = new URL(location.href); d.hash = ''; d.search = ''; dirHref = d.href.replace(/[^\/]*$/, '');
   rows.forEach(function (tr) {
     var c = tr.cells, link = c && c[0] && c[0].classList.contains('link') ? c[0] : tr.querySelector('td.link');
     var a = link && link.querySelector('a');
@@ -431,16 +456,21 @@
     tr.setAttribute('data-n', label.toLowerCase());
     rowMapByName[label] = tr;
     // Full URL: an item keeps pointing at its own folder even after the page moved to another folder (T4).
-    var itemObj = { name: label, href: new URL(href, location.href).href, isDir: isDir, internalPath: p + encodeURIComponent(label) + (isDir ? '/' : '') };
+    var itemObj = { name: label, href: rowHref(href), isDir: isDir, internalPath: p + encodeURIComponent(label) + (isDir ? '/' : '') };
     tr._item = itemObj; tr._a = a; tr._dec = 0;
     var szCell = c && c[1] && c[1].classList.contains('size') ? c[1] : tr.querySelector('td.size');
     itemObj.bytes = szCell ? parseSizeText(szCell.textContent) : null;
-    if (drawn < DECOR_NOW) { decorRow(tr); drawn++; } else later.push(tr);
+    if (tr.parentNode === listBody) decorRow(tr);
   });
-  decorLater(later);
+  attachLater();
   }
   var listBody = document.querySelector('#list tbody');
   var firstRows = listBody ? listBody.innerHTML : '';   // the page as nginx sent it (T6 cache), before drawing
+  if (listBody && listBody.rows.length > ROWS_DEFER) {   // big folder opened directly: the page shows with ROWS_NOW rows
+    waitRows = [].slice.call(listBody.rows, ROWS_NOW);
+    waitRows.forEach(function (tr) { listBody.removeChild(tr); });
+  }
+  if (listBody) document.documentElement.setAttribute('data-odp-first', String(listBody.rows.length));   // rows in the page when it shows (tests)
   setupRows();
 
   // One click listener for the whole list (event delegation): rows can be replaced without re-binding.
@@ -660,12 +690,17 @@
     [].forEach.call(document.querySelectorAll('.sort-menu button'), function (b) { b.classList.toggle('cur', b.getAttribute('data-v') === sortSel.options[si].value); });
   }
   // New rows into #list: a <tbody> of a parsed page (its rows are moved over: no second HTML parse) or an HTML string.
+  // (the first ROWS_NOW rows go in now; with more than ROWS_DEFER the others wait, see setupRows / attachLater)
   function putRows(src) {
-    if (typeof src === 'string') { listBody.innerHTML = src; return; }
+    if (typeof src === 'string') { var t = document.createElement('template'); t.innerHTML = '<table><tbody>' + src + '</tbody></table>'; src = t.content.querySelector('tbody'); }
+    var all = [].slice.call(src.rows), now = all.length > ROWS_DEFER ? all.slice(0, ROWS_NOW) : all;
+    ++attachSeq;
+    waitRows = all.length > ROWS_DEFER ? all.slice(ROWS_NOW) : [];
     var frag = document.createDocumentFragment();
-    while (src.firstChild) frag.appendChild(src.firstChild);
+    for (var i = 0; i < now.length; i++) frag.appendChild(now[i]);
     listBody.textContent = '';
     listBody.appendChild(frag);
+    document.documentElement.setAttribute('data-odp-first', String(now.length));
   }
   // Puts the folder now in the URL on screen: rows from the fetched page, path, title, stats, git, sort.
   function showFolder(tbody, y) {
@@ -677,6 +712,7 @@
     applyHidden(false);   // summary, batch bar, search filter
     syncSort();
     loadGitStatus();
+    if (y) attachUntil(y);   // Back: the rows down to the saved position must be in the page
     window.scrollTo(0, y || 0);
     requestAnimationFrame(scrollCrumbs);   // reading the width now would lay out every new row at once (slow in big folders)
     // header.html checks pages shown from a cache against this time (sign-out guard), per URL
@@ -1531,7 +1567,7 @@
   var qInput = document.getElementById('q'), clearBtn = document.getElementById('clearBtn'), emptyEl = document.getElementById('empty');
   function filterRows() {
     var v = qInput.value.trim().toLowerCase(); clearBtn.classList.toggle('show', v.length > 0); var c = 0;
-    if (v && decorLeft.length) decorRest();   // matches far down the folder show at once, drawn
+    if (v && waitRows.length) attachRest();   // matches far down the folder show at once, drawn
     rows.forEach(function (tr) { var n = tr.getAttribute('data-n'); if (n === null) return; if (!showHidden && tr.classList.contains('dotrow')) return; var m = !v || n.indexOf(v) !== -1; tr.style.display = m ? '' : 'none'; if (m) c++; });
     emptyEl.classList.toggle('show', c === 0 && rows.some(rowVisible));
   }
