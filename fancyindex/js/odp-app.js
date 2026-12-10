@@ -448,6 +448,9 @@
     var a = link && link.querySelector('a');
     if (!a) return;
     var href = a.getAttribute('href') || '', name = (a.getAttribute('title') || a.textContent || '').trim();
+    // with a sort other than the default, fancyindex adds it to folder links ("B/?C=M&O=D", "../?C=M&O=D"): the item is
+    // the path without it (otherwise folders looked like files and "Parent directory" like an item)
+    var qi = href.indexOf('?'); if (qi !== -1) href = href.slice(0, qi);
     if (tr.classList.contains('parent') || href === '../') { tr.classList.add('parent'); return; }
     var isDir = /\/$/.test(href), label = name.replace(/\/$/, '');
     if (label === '.fancyindex') { tr.classList.add('sysrow'); return; }   // add-on internal assets, never shown
@@ -1568,7 +1571,7 @@
   function filterRows() {
     var v = qInput.value.trim().toLowerCase(); clearBtn.classList.toggle('show', v.length > 0); var c = 0;
     if (v && waitRows.length) attachRest();   // matches far down the folder show at once, drawn
-    rows.forEach(function (tr) { var n = tr.getAttribute('data-n'); if (n === null) return; if (!showHidden && tr.classList.contains('dotrow')) return; var m = !v || n.indexOf(v) !== -1; tr.style.display = m ? '' : 'none'; if (m) c++; });
+    rows.forEach(function (tr) { var n = tr.getAttribute('data-n'); if (n === null) return; if (!showHidden && tr.classList.contains('dotrow')) return; var m = !v || n.indexOf(v) !== -1; if (tr._off !== !m) { tr._off = !m; tr.style.display = m ? '' : 'none'; } if (m) c++; });   // only rows that change are touched (no style work for 3000 rows per key)
     emptyEl.classList.toggle('show', c === 0 && rows.some(rowVisible));
   }
   qInput.addEventListener('input', filterRows);
@@ -1576,7 +1579,9 @@
 
   var s = document.getElementById('sort'), cur = location.search.replace(/^\?/, '');
   if (cur) for (var i = 0; i < s.options.length; i++) if (s.options[i].value === cur) s.selectedIndex = i;
-  s.addEventListener('change', function () { location.search = '?' + this.value; });
+  // Sort = the same folder with fancyindex's sort query, opened in place like any folder (no page reload)
+  function sortTo(v) { navigate(location.pathname + '?' + v, true); }
+  s.addEventListener('change', function () { sortTo(this.value); });
   sortSel = s;
 
   var viewBtn = document.getElementById('viewBtn'), viewIcon = document.getElementById('viewIcon');
@@ -1615,7 +1620,7 @@
     var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-v', o.value);
     b.innerHTML = '<span>' + esc(o.textContent) + '</span>' + tick;
     if (o.selected) b.className = 'cur';
-    b.addEventListener('click', function () { closeSortMenu(); location.search = '?' + o.value; });
+    b.addEventListener('click', function () { closeSortMenu(); sortTo(o.value); });
     sortMenu.appendChild(b);
   });
   sortBtn.parentNode.appendChild(sortMenu);

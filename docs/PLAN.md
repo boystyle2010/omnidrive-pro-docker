@@ -9,6 +9,15 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 - Số đo thật của chủ repo (Giới thiệu → Last app start, beta.25): LAN Safari: máy chủ 33 ms, sẵn sàng 139 ms; Cloudflare PWA: máy chủ 370 ms, sẵn sàng 459 ms → máy (iPhone) chỉ ~90 ms, chênh lệch là đường Cloudflare. Từ beta.26 tách: Connection (DNS + bắt tay HTTPS) / Server / Download / This device. Gợi ý cho chủ repo (phía Cloudflare, không phải code): bật HTTP/3 + 0-RTT; không bật cache cho trang danh sách.
 - Sau Tailwind: test WebDAV litmus trên CI → Go (nhánh riêng).
 
+### [x] Tailwind v4 — bước 1 (2026-12-11, nhánh `beta`)
+- Build: stage `css` trong Dockerfile (node:lts-slim, tailwindcss 4.3.5, như AppManager) → `tailwind.css`, trang chỉ nạp 1 file CSS (trước 3). `tailwind-build.sh` cho CI / máy local, `tailwind_check.py` (CI) chặn tên class cũ trùng tiện ích Tailwind (hiện có `container`, `static` → `@source not inline`). Không preflight; 3 file CSS cũ vào cùng layer `components` → giao diện **giống hệt từng điểm ảnh** (so 34 ảnh Playwright trước / sau: tối + sáng, danh sách + lưới, menu +, menu ⋯, chọn nhiều, Cài đặt 4 trang, trình soạn, markdown, 5 cửa sổ Công cụ, chia sẻ link, hex).
+- CSS: 116 KB / 26,1 KB nén (3 request) → 103 KB / 21,3 KB nén (1 request).
+- Mọi `style="…"` cố định trong JS → class Tailwind (odp-tools / odp-app / odp-editor / odp-settings); còn `style=` động + `display:none` JS bật tắt.
+- Rà hiệu suất / mượt (chủ repo yêu cầu 2026-12-11): thanh tiến trình mở thư mục chạy bằng `transform` (GPU, không khựng khi JS bận dựng thư mục lớn); tìm kiếm chỉ đổi dòng thay đổi trạng thái (không ghi style 3000 dòng mỗi phím); toast / nút đổi mật khẩu bỏ `transition: all`.
+- Sửa lỗi cũ phát hiện khi test: **đổi sắp xếp** tải lại cả trang → giờ mở tại chỗ như thư mục; với kiểu sắp xếp khác mặc định fancyindex gắn `?C=…` vào link → thư mục bị coi là file + dòng "Parent directory" hiện như 1 mục → đã sửa (nav_test có bài sort). Chế độ sáng: nút thường trong cửa sổ Công cụ (Cancel, 1 Hour…) chữ trắng trên nền trắng, ô nhập chia sẻ link / đổi mật khẩu xám đậm, đường dẫn terminal trắng, nút Done + chip trong trình soạn / hex không thấy → đã sửa.
+- Không làm (đổi thiết kế, chờ chủ repo quyết): bỏ làm mờ nền (backdrop-filter) riêng từng ô ở chế độ Lưới — nhẹ GPU hơn khi cuộn nhưng ô ở chế độ sáng bớt ánh màu (khác ~4 %).
+- Bước sau: chuyển dần chính 3 file CSS + `login.html` sang tiện ích / `@layer components` gọn hơn.
+
 ## Đã có trong v1.1.2 – v1.1.6
 - Giao diện đồng bộ Home OS / AppManager: nền tối `#090f1d` + quầng sáng, thẻ kính, nút gradient theo màu chủ đạo, thanh trên cùng dính đầu trang, nút `+` gom Tạo file / Tạo thư mục / Tải lên.
 - Màn hình Cài đặt (bánh răng): Công cụ, Bảo mật, Giao diện (màu chủ đạo, cỡ chữ, bo góc, nền, mật độ dòng, kiểu xem, hiện file ẩn), Giới thiệu + bản quyền © boystyle2010.

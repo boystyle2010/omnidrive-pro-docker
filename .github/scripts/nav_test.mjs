@@ -114,6 +114,23 @@ for (const base of process.argv.slice(2)) {
     check(/3 folders .* 25 files/.test(s.stat), 'open: stats "3 folders • 25 files"', s.stat);
     check(/^Docs\b/.test(s.title), 'open: title is the folder name', s.title);
 
+    // 1b. Sort: the same folder with fancyindex's sort query, opened in place (no page load), menu tick follows
+    {
+      const names0 = s.names;
+      await page.evaluate(() => { window.__odpNoReload = 1; });
+      await page.evaluate(() => { document.getElementById('sortBtn').click(); document.querySelector('.sort-menu button[data-v="C=N&O=D"]').click(); });
+      await page.waitForFunction(() => location.search === '?C=N&O=D' && !document.documentElement.classList.contains('odp-nav'), null, { timeout: 10000 });
+      await page.waitForTimeout(150);
+      const st = await page.evaluate(() => ({ kept: window.__odpNoReload === 1, dirs: [...document.querySelectorAll('#list tbody tr')].filter(r => r._item && r._item.isDir).length, names: [...document.querySelectorAll('#list tbody tr')].filter(r => r._item).map(r => r._item.name),
+        cur: (document.querySelector('.sort-menu button.cur') || {}).getAttribute && document.querySelector('.sort-menu button.cur').getAttribute('data-v') }));
+      check(st.kept, 'sort: changes in place (no page load)');
+      check(st.names.length === names0.length && st.names.join() !== names0.join() && st.names.slice().sort().join() === names0.slice().sort().join(), 'sort: same items, new order', st.names.slice(0, 4));
+      check(st.cur === 'C=N&O=D', 'sort: menu marks the new order', st.cur);
+      check(st.dirs === 3, 'sort: folders stay folders (fancyindex adds the sort to their links)', st.dirs);
+      await goto('Docs/');
+      s = await state();
+    }
+
     // 2. Tap a folder (opens in place: no page load)
     await page.evaluate(() => window.scrollTo(0, 300));
     let kept0 = await navInPlace(() => page.evaluate((sel) => document.querySelector(sel).click(), rowSel('Sub folder') + ' .nm'), `/${T}/Docs/Sub folder/`);
