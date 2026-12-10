@@ -1654,6 +1654,7 @@
     if (started) return;
     started = true;
     document.documentElement.classList.add('odp-ready');
+    if (window.ODP_BOOT_DONE) window.ODP_BOOT_DONE();   // header.html: close the splash / skeleton, keep the timings
     document.body.appendChild(setSc);
     if (window.ODP_PREFETCH) window.ODP_PREFETCH();
   };

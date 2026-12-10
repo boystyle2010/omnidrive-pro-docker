@@ -169,7 +169,57 @@
         loadedAt = t0 || 0;
         checkSession(signedOutSince(loadedAt));
       } else sessionStorage.setItem(tKey, String(loadedAt));
+      // Splash (Settings -> Appearance -> Splash screen, on by default): once per app start = the first full page
+      // load of this tab / home-screen app (sessionStorage), never inside Home OS (it has its own app opening) and
+      // never for a page shown from a cache. Other full loads show a light skeleton instead of an empty screen.
+      if (!fromCache && !inHomeOS && (ui || {}).splash !== false && !sessionStorage.getItem('odp_sp')) {
+        sessionStorage.setItem('odp_sp', '1');
+        de.classList.add('odp-splash');
+      }
     } catch (e) {}
+    // Built at the end of header.html (it clones the app logo of the top bar), closed by ODPX.done() -> ODP_BOOT_DONE.
+    var SPLASH_MIN = 750;   // ms on screen at least, so the logo animation is seen whole
+    window.ODP_SPLASH_EL = function () {
+      var sp = document.createElement('div'), logo = document.querySelector('.topbar .odp-logo');
+      sp.className = 'odp-splash-scr'; sp.id = 'odpSplash'; sp.setAttribute('aria-hidden', 'true');
+      sp.innerHTML = '<i class="sp-glow"></i><div class="sp-mark"><div class="sp-logo"><i class="sp-sheen"></i></div>' +
+        '<div class="sp-word"><b>OmniDrive</b><span class="pro-chip">PRO</span></div><div class="sp-bar"><i></i></div></div>';
+      if (logo) sp.querySelector('.sp-logo').insertBefore(logo.cloneNode(true), sp.querySelector('.sp-sheen'));
+      sp._t0 = performance.now();
+      return sp;
+    };
+    function splashOut(sp, min) {
+      setTimeout(function () {
+        sp.classList.add('out');
+        de.classList.add('odp-splash-out');
+        setTimeout(function () {
+          if (sp.parentNode) sp.parentNode.removeChild(sp);
+          de.classList.remove('odp-splash', 'odp-splash-out');
+        }, 560);
+      }, Math.max(0, sp._t0 + min - performance.now()));
+    }
+    // Settings -> Appearance -> Preview: plays the splash over the open page.
+    window.ODP_SPLASH_PREVIEW = function () {
+      if (document.getElementById('odpSplash')) return;
+      var sp = window.ODP_SPLASH_EL();
+      de.classList.add('odp-splash');
+      document.body.appendChild(sp);
+      splashOut(sp, 1600);
+    };
+    // The page is built (ODPX.done): close the skeleton / splash and keep the timings of this load for
+    // Settings -> About ("Last app start"), so a slow start on a phone can be told apart: server or device.
+    window.ODP_BOOT_DONE = function () {
+      var ready = performance.now(), sk = document.getElementById('odpBoot'), sp = document.getElementById('odpSplash');
+      if (sk && sk.parentNode) sk.parentNode.removeChild(sk);
+      if (sp) splashOut(sp, SPLASH_MIN);
+      try {
+        var n = performance.getEntriesByType('navigation')[0];
+        if (n && n.type !== 'back_forward') {
+          localStorage.setItem('odp_lt', JSON.stringify({ at: Date.now(), srv: Math.round(n.responseStart), html: Math.round(n.responseEnd),
+            ready: Math.round(ready), splash: !!sp, how: inHomeOS ? 'homeos' : m ? 'ingress' : de.classList.contains('pwa') ? 'pwa' : 'browser' }));
+        }
+      } catch (e) {}
+    };
     window.addEventListener('pageshow', function (ev) { if (ev.persisted) checkSession(signedOutSince(loadedAt)); });
     link('icon', 'icon.png');
     link('apple-touch-icon', 'icon.png');
@@ -220,9 +270,8 @@
 <!-- Styles: odp-base.css (layout), odp-ui.css (UI layer, same family as AppManager Pro / Home OS), odp-page.css
      (sheets, editor, dialogs), in this order. Written by the parser so they block the first paint (no unstyled flash);
      cached for a year through ?v=<build id>. -->
-<!-- Browsers that support it keep the previous page on screen until the end of footer.html is parsed (its script has
-     built the listing), instead of painting a half-built page. -->
-<link rel="expect" href="#odp-end" blocking="render">
+<!-- No render blocking (rel=expect blocking=render was used before T4): folders open in place now, a full load is an
+     app start, and it paints the splash / skeleton at once; .container stays hidden until the listing is built. -->
 <script>
 (function () {
   var b = window.ODP_BASE || '/.fancyindex/', v = window.ODP_V || '';
@@ -344,4 +393,18 @@
     </div>
   </div>
 
+  <script>
+    // App start: the splash (first load of the app, see <head>) or, for other full loads, a skeleton that fades in
+    // only if the page takes more than ~150 ms (no flash on a fast load). Both live outside .container (hidden until
+    // the listing is built) and go when ODPX.done() calls ODP_BOOT_DONE.
+    (function () {
+      var de = document.documentElement;
+      if (de.classList.contains('odp-splash') && window.ODP_SPLASH_EL) { document.body.appendChild(window.ODP_SPLASH_EL()); return; }
+      var sk = document.createElement('div'), row = '<div class="sk-row"><i class="sk-ic"></i><div><i class="sk-l"></i><i class="sk-l s"></i></div></div>';
+      sk.className = 'odp-skel'; sk.id = 'odpBoot'; sk.setAttribute('aria-hidden', 'true');
+      sk.innerHTML = '<div class="sk-top"><i class="sk-logo"></i><div><i class="sk-l"></i><i class="sk-l s"></i></div></div><i class="sk-search"></i>' +
+        '<div class="sk-list">' + row + row + row + row + row + row + '</div>';
+      document.body.appendChild(sk);
+    })();
+  </script>
   <div id="fxi-raw">

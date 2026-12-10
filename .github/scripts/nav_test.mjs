@@ -86,6 +86,26 @@ for (const base of process.argv.slice(2)) {
   const hasNot = (names, n) => !names.includes(n);
 
   try {
+    // 0. App start: splash on the first load of the tab, gone once the list is ready; timings kept for Settings -> About
+    await page.goto(url('Docs/'));
+    check(await page.evaluate(() => !!document.getElementById('odpSplash')), 'app start: splash shown on the first load');
+    await ready();
+    await page.waitForFunction(() => !document.getElementById('odpSplash') && !document.documentElement.classList.contains('odp-splash'), null, { timeout: 5000 });
+    const lt = await page.evaluate(() => { try { return JSON.parse(localStorage.getItem('odp_lt')); } catch (e) { return null; } });
+    check(lt && lt.ready > 0 && lt.splash === true, 'app start: splash gone after the list is ready, timings kept', JSON.stringify(lt));
+    check(await page.evaluate(() => getComputedStyle(document.querySelector('.container')).transform === 'none'), 'app start: no transform left on the page');
+    await page.reload(); await ready();
+    check(await page.evaluate(() => !document.getElementById('odpSplash') && !document.getElementById('odpBoot')), 'app start: no splash on a reload, skeleton gone');
+    {
+      const p2 = await ctx.newPage();
+      await p2.addInitScript(() => { const u = JSON.parse(localStorage.getItem('odp_ui') || '{}'); u.splash = false; localStorage.setItem('odp_ui', JSON.stringify(u)); });
+      await p2.goto(url('Docs/'));
+      const st = await p2.evaluate(() => ({ sp: !!document.getElementById('odpSplash'), sk: !!document.getElementById('odpBoot') || document.documentElement.classList.contains('odp-ready') }));
+      check(!st.sp && st.sk, 'app start: splash off -> skeleton instead', JSON.stringify(st));
+      await p2.evaluate(() => { const u = JSON.parse(localStorage.getItem('odp_ui') || '{}'); delete u.splash; localStorage.setItem('odp_ui', JSON.stringify(u)); });
+      await p2.close();
+    }
+
     // 1. Open a folder
     await goto('Docs/');
     let s = await state();

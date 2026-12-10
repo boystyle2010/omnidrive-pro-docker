@@ -20,6 +20,7 @@ Ghi chú bàn giao cho phiên Claude mới. **Đọc `docs/PLAN.md` trước** (
 - Cập nhật qua Home OS (1.1.19): trong Home OS, Giới thiệu → Update now → postMessage `homeos:update-info` / `homeos:update` → Home OS gọi API cập nhật của AppManager (AppManager sao lưu / kiểm tra / tự quay về bản cũ) → `homeos:update-progress {phase, percent, stage, label, note, error}` hiện trong Giới thiệu (`hos` trong odp-settings.js).
 - Giới thiệu → Kiểm tra cập nhật: trình duyệt gọi `api.github.com/repos/boystyle2010/omnidrive-pro-docker/releases/latest`, so với `v1/info.version`, lưu `odp_update` 6 giờ.
 - Đường dẫn gốc: Home Assistant Ingress `/api/hassio_ingress/<tok>`, Home OS `/proxy/<id>/` (shim `window.__homeosShim`) → `window.ODP_BASE`. Trong Home OS: tiêu đề "File Manager", màu theo `--accent` của Home OS, `html.in-homeos{--sat:0}` (Home OS tự đệm vùng trên).
+- Mở app (beta, sau T5): splash 1 lần mỗi lần mở app (`odp_ui.splash`, `sessionStorage.odp_sp`, không trong Home OS) hoặc khung `#odpBoot`; `ODPX.done()` → `ODP_BOOT_DONE()` (header.html) đóng chúng + lưu số đo `odp_lt` (Giới thiệu → Last app start). Không còn `blocking=render`.
 - PWA: thanh trạng thái đặc `black` (không dùng `black-translucent`), `manifest.json`, icon `icon.svg` → `icon.png` 512.
 
 ## Kiểm tra trước khi push

@@ -736,3 +736,82 @@ html[data-theme="light"] .odp-set .odp-group, html[data-theme="light"] .odp-set 
    Home OS hides its own scrollbars too (no-scrollbar). Opened on its own, scrollbars stay as before. */
 html.in-homeos, html.in-homeos * { scrollbar-width: none; }
 html.in-homeos::-webkit-scrollbar, html.in-homeos ::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* ---------- 10. App start: splash + skeleton (built in header.html) ------------------------------------------
+   Splash: the app logo grows in out of a blur on a soft accent glow, a light sweep crosses it, the name rises in,
+   a thin bar runs while the app gets ready; then the logo zooms out of focus, the screen fades and the page rises
+   in. Safety net: gone after 5 s even if the app code failed. Skeleton (other full loads): fades in only after
+   150 ms, so a fast load never flashes it. */
+html .odp-splash-scr {
+  position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background: var(--bg-base); visibility: visible; -webkit-user-select: none; user-select: none;
+  animation: sp-out .4s ease 5s forwards;
+}
+html .odp-splash-scr .sp-glow {
+  position: absolute; left: 50%; top: 46%; width: 130vmax; height: 130vmax; border-radius: 50%; opacity: 0;
+  transform: translate(-50%, -50%) scale(.6);
+  background: radial-gradient(closest-side, rgba(var(--acc-rgb), .30), rgba(var(--acc-rgb), .10) 38%, rgba(var(--acc-b), .05) 55%, transparent 72%);
+  animation: sp-glow-in 1s cubic-bezier(.2, .8, .2, 1) forwards, sp-breathe 2.8s ease-in-out 1s infinite alternate;
+}
+html .odp-splash-scr .sp-mark { position: relative; display: flex; flex-direction: column; align-items: center; gap: 20px; margin-top: -4vh; }
+html .odp-splash-scr .sp-logo {
+  position: relative; width: 104px; height: 104px; border-radius: 26px; overflow: hidden;
+  background: linear-gradient(160deg, #2f6bff, #0d1f8f);
+  box-shadow: 0 22px 60px -10px rgba(6, 16, 74, .7), 0 0 0 1px rgba(255, 255, 255, .14) inset, 0 0 60px -6px rgba(var(--acc-rgb), .45);
+  opacity: 0; transform: scale(.7); filter: blur(12px);
+  animation: sp-logo-in .75s cubic-bezier(.18, .9, .22, 1.12) .05s forwards;
+}
+html .odp-splash-scr .sp-logo svg { display: block; width: 100%; height: 100%; }
+html .odp-splash-scr .sp-sheen {
+  position: absolute; inset: -20%; transform: translateX(-130%) skewX(-18deg);
+  background: linear-gradient(90deg, transparent 30%, rgba(255, 255, 255, .5) 50%, transparent 70%);
+  animation: sp-sheen 1s cubic-bezier(.4, 0, .2, 1) .62s forwards;
+}
+html .odp-splash-scr .sp-word {
+  display: flex; align-items: center; gap: 9px; opacity: 0; transform: translateY(12px); letter-spacing: .14em;
+  animation: sp-word-in .7s cubic-bezier(.2, .8, .2, 1) .3s forwards;
+}
+html .odp-splash-scr .sp-word b { font-size: 27px; font-weight: 800; color: var(--text-primary); }
+html .odp-splash-scr .sp-bar { width: 112px; height: 3px; border-radius: 3px; overflow: hidden; background: rgba(var(--acc-rgb), .16); opacity: 0; animation: sp-fade .4s ease .7s forwards; }
+html .odp-splash-scr .sp-bar i { display: block; width: 45%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--acc-l), transparent); animation: sp-run 1.15s ease-in-out infinite; }
+html .odp-splash-scr.out { animation: sp-out .52s cubic-bezier(.4, 0, .2, 1) forwards; pointer-events: none; }
+html .odp-splash-scr.out .sp-mark { animation: sp-mark-out .52s cubic-bezier(.4, 0, .2, 1) forwards; }
+/* the page rises in under the fading splash (backwards fill only: no transform stays on .container afterwards) */
+html.odp-splash-out body > .container { animation: sp-page-in .6s cubic-bezier(.2, .8, .2, 1) .04s backwards; }
+@keyframes sp-glow-in { to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+@keyframes sp-breathe { from { opacity: 1; } to { opacity: .7; } }
+@keyframes sp-logo-in { to { opacity: 1; transform: none; filter: none; } }
+@keyframes sp-sheen { to { transform: translateX(130%) skewX(-18deg); } }
+@keyframes sp-word-in { to { opacity: 1; transform: none; letter-spacing: 0; } }
+@keyframes sp-fade { to { opacity: 1; } }
+@keyframes sp-run { from { transform: translateX(-110%); } to { transform: translateX(240%); } }
+@keyframes sp-out { to { opacity: 0; visibility: hidden; } }
+@keyframes sp-mark-out { to { opacity: 0; transform: scale(1.14); filter: blur(8px); } }
+@keyframes sp-page-in { from { opacity: 0; transform: translateY(14px) scale(.985); } }
+@media (prefers-reduced-motion: reduce) {
+  html .odp-splash-scr .sp-glow, html .odp-splash-scr .sp-logo, html .odp-splash-scr .sp-word, html .odp-splash-scr .sp-bar { animation: sp-fade .3s ease forwards; transform: translate(-50%, -50%); filter: none; letter-spacing: 0; }
+  html .odp-splash-scr .sp-logo, html .odp-splash-scr .sp-word, html .odp-splash-scr .sp-bar { transform: none; }
+  html .odp-splash-scr .sp-sheen, html .odp-splash-scr .sp-bar i { animation: none; display: none; }
+  html .odp-splash-scr.out .sp-mark, html.odp-splash-out body > .container { animation: none; }
+}
+
+html .odp-skel {
+  position: fixed; inset: 0; z-index: 5; pointer-events: none; opacity: 0;
+  padding: calc(var(--sat) + 12px) max(calc(16px + var(--sar)), calc(50vw - 430px)) 0 max(calc(16px + var(--sal)), calc(50vw - 430px));
+  animation: sp-fade .25s ease .15s forwards, sp-out .2s ease 2s forwards;
+}
+html.pwa .odp-skel { padding-top: calc(var(--sat) + min(var(--sat), 8px) + 12px); }
+html.odp-ready .odp-skel { display: none; }
+html .odp-skel i { display: block; border-radius: 10px; background: linear-gradient(90deg, var(--glass-surface) 25%, var(--glass-surface-hover) 50%, var(--glass-surface) 75%) 0 0 / 300% 100%; animation: sk-wave 1.3s linear infinite; }
+html .odp-skel .sk-top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+html .odp-skel .sk-logo { width: 46px; height: 46px; border-radius: 14px; flex: none; }
+html .odp-skel .sk-top > div, html .odp-skel .sk-row > div { flex: 1; min-width: 0; }
+html .odp-skel .sk-l { height: 13px; width: 46%; margin: 4px 0 8px; }
+html .odp-skel .sk-l.s { height: 10px; width: 28%; margin: 0; }
+html .odp-skel .sk-search { height: 44px; border-radius: var(--r-ctl); margin-bottom: 16px; }
+html .odp-skel .sk-list { border-radius: var(--r-card); background: var(--glass-bg); padding: 6px 14px; }
+html .odp-skel .sk-row { display: flex; align-items: center; gap: 14px; height: 64px; }
+html .odp-skel .sk-row + .sk-row { box-shadow: inset 0 1px 0 var(--sep); }
+html .odp-skel .sk-ic { width: 40px; height: 40px; border-radius: var(--r-row-ic); flex: none; }
+@keyframes sk-wave { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+@media (prefers-reduced-motion: reduce) { html .odp-skel i { animation: none; } }

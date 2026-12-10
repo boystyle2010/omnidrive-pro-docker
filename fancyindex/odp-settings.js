@@ -31,7 +31,7 @@
     ],
     density: [{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]
   };
-  var DEFAULTS = { theme: 'dark', accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false, blur: 40, opacity: 10 };
+  var DEFAULTS = { theme: 'dark', accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false, splash: true, blur: 40, opacity: 10 };
   function loadUi() {
     var u = {};
     try { u = JSON.parse(localStorage.getItem('odp_ui') || '{}') || {}; } catch (e) {}
@@ -65,9 +65,9 @@
   }
   function changedKeys() { return Object.keys(DEFAULTS).filter(function (k) { return String(ui[k]) !== String(saved[k]); }); }
   var LABELS = { theme: 'Mode', accent: 'Accent color', text: 'Text size', radius: 'Corners', bg: 'Background', density: 'Row spacing',
-    tools: 'Tools on the file screen', blur: 'Glass Blur', opacity: 'Surface Opacity' };
+    tools: 'Tools on the file screen', splash: 'Splash screen', blur: 'Glass Blur', opacity: 'Surface Opacity' };
   function describe(k, v) {
-    if (k === 'tools') return v ? 'On' : 'Off';
+    if (k === 'tools' || k === 'splash') return v ? 'On' : 'Off';
     if (k === 'blur') return v + 'px';
     if (k === 'opacity') return v + '%';
     if (k === 'bg' && v === 'black' && de.getAttribute('data-theme') === 'light') return 'White';
@@ -83,6 +83,9 @@
   // ---- Icons (vector only) --------------------------------------------------------------------------------
   function svg(d, extra) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"' + (extra || '') + '>' + d + '</svg>'; }
   var IC = {
+    play: svg('<circle cx="12" cy="12" r="10"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/>'),
+    spark: svg('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+    speed: svg('<path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'),
     disk: svg('<path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>'),
     globe: svg('<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>'),
     zip: svg('<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>'),
@@ -272,9 +275,28 @@
       toggle({ key: 'hidden', icon: IC.eye, tone: 't-indigo', title: 'Show hidden files', sub: 'Names that start with a dot', on: ODP.getHidden() }) +
       toggle({ key: 'tools', icon: IC.tools, tone: 't-orange', title: 'Tools on the file screen', sub: 'A row of tool buttons above the list', on: !!ui.tools }) +
       '</div>';
+    h += group('App start',
+      toggle({ key: 'splash', icon: IC.spark, tone: 't-blue', title: 'Splash screen', sub: 'Animated logo at start', on: ui.splash !== false }) +
+      row({ act: 'splash-preview', icon: IC.play, tone: 't-indigo', title: 'Preview', sub: 'Play the splash now', noChev: true }),
+      'Shown once each time the app is started' + (ODP.inHomeOS ? ' on its own (inside Home OS, Home OS has its own opening)' : '') + '. Off: the layout shows right away while the files load.');
     h += group('', row({ act: 'reset', icon: IC.reset, tone: 't-gray', title: 'Reset appearance', sub: 'Back to the original look on this device', noChev: true }),
       'Appearance is saved on this device only (each phone or computer keeps its own).');
     return h;
+  }
+
+  // Timings of the last full page load, kept by header.html (ODP_BOOT_DONE): server answer, page received, app ready.
+  function startGroup() {
+    var t = null;
+    try { t = JSON.parse(localStorage.getItem('odp_lt') || 'null'); } catch (e) {}
+    if (!t || !t.ready) return '';
+    var HOW = { pwa: 'Home Screen app', browser: 'browser', homeos: 'inside Home OS', ingress: 'Home Assistant' };
+    var ms = function (v) { return v >= 1000 ? (v / 1000).toFixed(2) + ' s' : Math.max(0, v) + ' ms'; };
+    return group('Last app start',
+      row({ icon: IC.speed, tone: t.ready > 1500 ? 't-orange' : 't-green', title: 'Ready to use', sub: esc((HOW[t.how] || t.how || '') + ' · ' + agoText(t.at)), val: ms(t.ready) }) +
+      row({ icon: IC.globe, tone: 't-blue', title: 'Server answered', val: ms(t.srv) }) +
+      row({ icon: IC.note, tone: 't-purple', title: 'Page received', val: ms(t.html) }),
+      'Measured on this device, from opening the app until the file list is ready' + (t.splash ? ' (the splash stays a little longer for its animation).' : '.') +
+      ' A slow "Server answered" points at the server or network, the rest at this device.');
   }
 
   function pageAbout() {
@@ -305,6 +327,7 @@
       row({ icon: IC.box, tone: 't-blue', title: 'Version', val: info.version ? 'v' + esc(info.version) : '…' }) +
       row({ icon: IC.grid, tone: 't-purple', title: 'Platform', val: esc(platform()) }) +
       (info.role ? row({ icon: IC.shield, tone: 't-green', title: 'Your role', val: info.role === 'admin' ? 'Admin' : 'User' }) : ''));
+    h += startGroup();
     h += group('Project',
       row({ href: REPO, icon: IC.code, tone: 't-gray', title: 'Source code', sub: 'github.com/boystyle2010/omnidrive-pro-docker' }) +
       row({ href: REPO + '/blob/main/CHANGELOG.md', icon: IC.note, tone: 't-orange', title: 'What’s new', sub: 'Changelog of every release' }) +
@@ -429,6 +452,7 @@
     else if (act.indexOf('page:') === 0) go(act.slice(5));
     else if (act.indexOf('tool:') === 0) { var t = document.getElementById(act.slice(5)); if (t) t.click(); }
     else if (act === 'update-check') checkUpdate(true);
+    else if (act === 'splash-preview') { if (window.ODP_SPLASH_PREVIEW) window.ODP_SPLASH_PREVIEW(); }
     else if (act === 'hos-update') { hos.phase = 'running'; hos.percent = 2; hos.error = ''; hos.label = ''; render(); hosPost('homeos:update'); }
     else if (act === 'logout') { var lo = document.getElementById('btnLogout'); if (lo) lo.click(); }
     else if (act === 'reset') {
@@ -453,6 +477,7 @@
     var k = e.target.getAttribute && e.target.getAttribute('data-toggle');
     if (k === 'hidden') { ODP.setHidden(e.target.checked); }
     else if (k === 'tools') { setUi('tools', !!e.target.checked); }
+    else if (k === 'splash') { setUi('splash', !!e.target.checked); }
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !el.classList.contains('show')) return;
