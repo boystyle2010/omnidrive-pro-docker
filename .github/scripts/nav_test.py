@@ -53,7 +53,8 @@ class QuietServer(http.server.ThreadingHTTPServer):
         pass
 
 
-def nginx_conf(site, www_root, api_port, ingress):
+def nginx_conf(site, www_root, api_port, ingress, **over):
+    """over: entrypoint.sh variables to set differently (e.g. ROOT_LOCK_RULES, MAX_UPLOAD)."""
     mods = next((d for d in ("/usr/lib/nginx/modules", "/usr/lib64/nginx/modules", "/etc/nginx/modules")
                  if os.path.exists(os.path.join(d, "ngx_http_fancyindex_module.so"))), None)
     if not mods:
@@ -71,6 +72,7 @@ def nginx_conf(site, www_root, api_port, ingress):
                             'fancyindex_header "/.fancyindex/header.html"; fancyindex_footer "/.fancyindex/footer.html"; '
                             'fancyindex_ignore "fancyindex";',
                ROOT_LOCK_RULES="")
+    env.update(over)
     conf = subprocess.run(["bash", "-c", 'eval "cat <<EOF\n$BODY\nEOF"'], env=dict(env, BODY=body),
                           capture_output=True, text=True, check=True).stdout
     fi = os.path.join(site, "fancyindex")

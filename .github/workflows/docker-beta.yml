@@ -35,7 +35,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: "🔎 Checks (JS syntax, UI smoke test, navigation + WebDAV litmus test on real nginx)"
+      - name: "🔎 Checks (JS syntax, UI smoke test, navigation + WebDAV tests on real nginx)"
         run: |
           set -e
           node --check fancyindex/odp-settings.js
@@ -54,11 +54,14 @@ jobs:
           (cd "$WORK/pw" && npx --yes playwright install --with-deps chromium >/dev/null)
           NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/vendor_smoke_test.py "$WORK/vendor"
           # Navigation test on a real nginx (fancyindex + WebDAV) with the configuration entrypoint.sh writes
-          sudo apt-get install -y -qq nginx libnginx-mod-http-fancyindex libnginx-mod-http-dav-ext litmus >/dev/null
+          sudo apt-get install -y -qq nginx libnginx-mod-http-fancyindex libnginx-mod-http-dav-ext litmus rclone >/dev/null
           sudo systemctl stop nginx 2>/dev/null || true
           PATH="$PATH:/usr/sbin" NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/nav_test.py "$WORK/vendor"
           # WebDAV conformance (litmus) on the same nginx config: known nginx dav / dav-ext gaps are listed in the script
           PATH="$PATH:/usr/sbin" python3 .github/scripts/webdav_litmus.py
+          # WebDAV with the real sign-in / permission API (passwords, lockout, read-only / private shares, root lock)
+          # + a real sync client (rclone: copy, byte compare, sync, move, purge)
+          PATH="$PATH:/usr/sbin" python3 .github/scripts/webdav_real_test.py
 
       - name: "🏷️ Tags"
         id: meta
