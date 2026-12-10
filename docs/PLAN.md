@@ -16,7 +16,14 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 - Rà hiệu suất / mượt (chủ repo yêu cầu 2026-12-11): thanh tiến trình mở thư mục chạy bằng `transform` (GPU, không khựng khi JS bận dựng thư mục lớn); tìm kiếm chỉ đổi dòng thay đổi trạng thái (không ghi style 3000 dòng mỗi phím); toast / nút đổi mật khẩu bỏ `transition: all`.
 - Sửa lỗi cũ phát hiện khi test: **đổi sắp xếp** tải lại cả trang → giờ mở tại chỗ như thư mục; với kiểu sắp xếp khác mặc định fancyindex gắn `?C=…` vào link → thư mục bị coi là file + dòng "Parent directory" hiện như 1 mục → đã sửa (nav_test có bài sort). Chế độ sáng: nút thường trong cửa sổ Công cụ (Cancel, 1 Hour…) chữ trắng trên nền trắng, ô nhập chia sẻ link / đổi mật khẩu xám đậm, đường dẫn terminal trắng, nút Done + chip trong trình soạn / hex không thấy → đã sửa.
 - Không làm (đổi thiết kế, chờ chủ repo quyết): bỏ làm mờ nền (backdrop-filter) riêng từng ô ở chế độ Lưới — nhẹ GPU hơn khi cuộn nhưng ô ở chế độ sáng bớt ánh màu (khác ~4 %).
-- Bước sau: chuyển dần chính 3 file CSS + `login.html` sang tiện ích / `@layer components` gọn hơn.
+- Chủ repo 2026-12-11: giữ làm mờ nền từng ô Lưới (ảnh hưởng hiệu suất không đáng kể so với thay đổi thiết kế).
+
+### [x] Tailwind v4 — bước 2: dọn CSS cũ (2026-12-11, nhánh `beta`)
+- 3 file CSS được viết chồng nhiều lớp (thiết kế cũ → odp-ui.css ghi đè bằng `html …` / `!important`): **270 khai báo không bao giờ có hiệu lực** (104 base, 48 ui, 118 page) + 29 rule rỗng → đã xoá bằng `.github/scripts/css_dead.mjs --fix` (phân tích cascade: cùng phần tử, cùng @media, thắng nhờ !important / độ ưu tiên / thứ tự; bảo thủ với dvh / color-mix…, class đặt trên `<html>`).
+- Kiểm chứng: so **giá trị CSS tính toán của từng phần tử (+ ::before / ::after / placeholder / thanh cuộn)** trước / sau ở 165 trạng thái × 5 biến thể Giao diện (tối, sáng, tím + tròn + chữ lớn + gọn, cam + sắc + nền đen sáng, nền trơn + công cụ + kính 0 / 30 %): 124.320 phần tử giống hệt (chỉ khác độ rộng chữ số đo thời gian ở Giới thiệu = nội dung đổi mỗi lần). Trạng thái: danh sách, lưới, menu +, menu sắp xếp, tìm kiếm (có / không kết quả), file ẩn, chọn nhiều, menu ⋯, thanh dán, Cài đặt (4 trang + thanh chưa lưu), trình soạn, markdown, ảnh, video, nhạc, zip, yaml, chia sẻ link, hex, đổi tên, xoá, quyền, 5 cửa sổ Công cụ.
+- CSS: 103 KB / 21,3 KB nén → 96 KB / 20,1 KB nén. CI chạy `css_dead.mjs`: thêm CSS bị ghi đè mới → lỗi.
+- `login.html`: giữ CSS trong trang (1 request, `no-store`, không có lợi khi chuyển).
+- Bước sau (khi cần): gộp các rule thiết kế cũ còn lại của odp-base / odp-page vào odp-ui.css theo từng phần (mỗi lần kiểm chứng bằng cùng bộ so sánh giá trị tính toán).
 
 ## Đã có trong v1.1.2 – v1.1.6
 - Giao diện đồng bộ Home OS / AppManager: nền tối `#090f1d` + quầng sáng, thẻ kính, nút gradient theo màu chủ đạo, thanh trên cùng dính đầu trang, nút `+` gom Tạo file / Tạo thư mục / Tải lên.

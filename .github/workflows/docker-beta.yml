@@ -48,6 +48,7 @@ jobs:
           # Tailwind v4: fancyindex/tailwind.css as the image builds it (the tests serve fancyindex/ as it is)
           TW_DIR="$WORK/tw" sh tailwind-build.sh
           TW_DIR="$WORK/tw" python3 .github/scripts/tailwind_check.py
+          TW_DIR="$WORK/tw" node .github/scripts/css_dead.mjs   # no CSS declaration that can never apply
           npm install --silent --no-save --prefix "$WORK/pw" playwright@1.65.1 >/dev/null
           sudo apt-get update -qq   # a stale package index made "playwright install --with-deps" fail (fonts not found)
           (cd "$WORK/pw" && npx --yes playwright install --with-deps chromium >/dev/null)

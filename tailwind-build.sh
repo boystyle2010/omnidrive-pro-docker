@@ -7,9 +7,11 @@ TAILWIND_VERSION="${TAILWIND_VERSION:-$(sed -n 's/^ARG TAILWIND_VERSION=//p' "$(
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-$ROOT/fancyindex/tailwind.css}"
 TW="${TW_DIR:-${TMPDIR:-/tmp}/odp-tailwind-$TAILWIND_VERSION}"
-if [ ! -x "$TW/node_modules/.bin/tailwindcss" ]; then
-  mkdir -p "$TW" && (cd "$TW" && npm init -y >/dev/null \
-    && npm install --no-audit --no-fund --loglevel=error tailwindcss@"$TAILWIND_VERSION" @tailwindcss/cli@"$TAILWIND_VERSION")
+# (postcss + postcss-selector-parser: only for the CI check .github/scripts/css_dead.mjs, not for the build)
+if [ ! -x "$TW/node_modules/.bin/tailwindcss" ] || [ ! -d "$TW/node_modules/postcss-selector-parser" ]; then
+  mkdir -p "$TW" && (cd "$TW" && { [ -f package.json ] || npm init -y >/dev/null; } \
+    && npm install --no-audit --no-fund --loglevel=error tailwindcss@"$TAILWIND_VERSION" @tailwindcss/cli@"$TAILWIND_VERSION" \
+       postcss@8 postcss-selector-parser@7)
 fi
 NODE_PATH="$TW/node_modules" "$TW/node_modules/.bin/tailwindcss" -i "$ROOT/fancyindex/tailwind.input.css" -o "$OUT" --minify
 test -s "$OUT"
