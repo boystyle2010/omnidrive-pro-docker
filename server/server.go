@@ -31,7 +31,8 @@ type server struct {
 	trusted  []*net.IPNet
 	ui       *staticFiles
 
-	davLimit   *limiter // nginx zone dav_auth_limit: 20 r/s per IP
+	davLimit   *limiter // nginx zone dav_auth_limit: 20 r/s per IP (sign-in, SSO, v1)
+	filesLimit *limiter // nginx zone files_limit: 100 r/s per IP, burst 1000 delay 400 (folder pages + WebDAV)
 	shareLimit *limiter // nginx zone share_limit: 5 r/s per IP
 
 	logMu   sync.Mutex
@@ -100,7 +101,8 @@ func newServer(c config) (*server, error) {
 			errorPage(w, http.StatusBadGateway)
 		},
 	}
-	s.davLimit = newLimiter(c.DavRate)
+	s.davLimit = newLimiter(20)
+	s.filesLimit = newLimiter(c.FilesRate)
 	s.shareLimit = newLimiter(5)
 	return s, nil
 }
@@ -226,9 +228,16 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !s.davLimit.allow(clientIP(r), 40) {
+	// file apps copying a folder send hundreds of requests at once: past 400 extra they are slowed, past 1000 refused
+	if wait, ok := s.filesLimit.reserve(clientIP(r), 1000, 400); !ok {
 		errorPage(rec, http.StatusServiceUnavailable)
 		return
+	} else if wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-r.Context().Done():
+			return
+		}
 	}
 	u, ok := s.authorize(rec, r)
 	if !ok {

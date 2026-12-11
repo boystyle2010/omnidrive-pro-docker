@@ -3,28 +3,149 @@
 Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1.3, 2026-12-05).
 Đánh dấu `[x]` khi xong.
 
-## ⏭️ VIỆC TIẾP THEO — 2026-12-11: Tailwind v4 (chủ repo chốt 2026-12-10)
+## ⏭️ VIỆC TIẾP THEO — Go thay nginx + API Python (nhánh `dev`, chủ repo chốt 2026-12-11)
+
+Mục tiêu: 1 binary Go (`net/http` + `golang.org/x/net/webdav`) thay **nginx + fancyindex + dav-ext + API Python**,
+giao diện (`fancyindex/`) giữ nguyên, Samba / SFTP / FTP giữ nguyên. Lợi ích mong đợi: WebDAV đầy đủ hơn (khoá
+`DAV: 1, 2`, PROPPATCH, ghi đè thư mục bằng COPY / MOVE), 1 tiến trình thay 2 (không còn `auth_request` = 1 request
+HTTP nội bộ cho MỖI request file), cấu hình bằng code có test thay vì chuỗi nginx trong `entrypoint.sh`.
+
+### Nguyên tắc
+- Làm trên nhánh **`dev`** (tạo từ `beta`), image `:dev` riêng (`docker-beta.yml` nhận thêm nhánh `dev`, không Release,
+  không đụng `:beta` / `:latest`). Chỉ gộp `dev` → `beta` khi qua hết tiêu chí đợt 2; chủ repo tự gộp `beta` → `main`.
+- **Thước đo = test hiện có, chạy y nguyên trên cả 2 máy chủ** (chỉ nói HTTP): `nav_test` + smoke test (giao diện),
+  `webdav_litmus.py`, `webdav_real_test.py` (API thật + rclone), bài chép 300 file. Thêm biến `ODP_BACKEND=nginx|go`
+  cho các script; CI `dev` chạy cả hai, Go không được kém nginx ở bất kỳ kiểm tra nào.
+- **Chuyển dần, luôn quay lại được:** trong thời gian chuyển, image chứa cả hai, `entrypoint.sh` chọn theo biến
+  `ODP_SERVER=nginx|go` (mặc định `nginx` tới cuối đợt 2). Go đọc / ghi **đúng các file dữ liệu cũ** (`/data/options.json`,
+  `/data/wpro/sessions.json`, `shares.json`, `audit.jsonl`, `homeos_link.json`, token…) → đổi qua lại không mất
+  phiên, link chia sẻ, nhật ký.
+- Mỗi bước 1 commit / push rõ ràng, tiêu đề dễ hiểu (thành changelog bản `:dev`).
+
+### Những gì nginx đang làm (Go phải làm đủ — danh sách kiểm)
+- [ ] Phục vụ `/.fancyindex/` (tĩnh, `?v=` → `Cache-Control` 1 năm immutable, không `?v` → `no-cache`; vendor 7 ngày),
+  gzip cho html / css / js / json / svg; `login.html` riêng.
+- [ ] **Trang danh sách thư mục giống fancyindex từng chi tiết JS cần**: header.html + bảng `#list` (cột, class, link
+  `../`, cỡ "exact_size off", ngày giờ local, sắp xếp `?C=N|M|S&O=A|D`, thư mục trước) + footer.html; thay
+  `__ODP_BUILD__`; ẩn `fancyindex`; file chấm theo `SHOW_DOTFILES`. Test mới: so bảng `#list` của nginx và Go (bỏ
+  khoảng trắng) trên cùng thư mục — phải giống.
+- [ ] Đăng nhập cho mọi request: trình duyệt chưa đăng nhập → 302 `login.html?rd=`, app file → 401 + `WWW-Authenticate:
+  Basic realm="OmniDrive Pro WebDAV"` (theo `Accept: text/html`), như `@login_or_basic`.
+- [ ] Phân quyền như `auth_check`: share chỉ đọc / riêng / admin_only (`host_system`, `/mnt/*`), khoá gốc
+  (`LOCK_ROOT`: không PUT / MKCOL / DELETE / MOVE ở gốc, không COPY / MOVE tới gốc), đích COPY / MOVE phải ghi được,
+  **không thoát ra ngoài share qua symlink** (như `verify_user_path`: realpath phải nằm trong share; `webdav.Dir`
+  mặc định đi theo symlink → phải tự kiểm tra), chuẩn hoá `..` / `%2e%2e` / `//`.
+- [ ] An toàn tải về: `Content-Disposition: attachment` cho html / svg / xml / js… (chống XSS cùng origin),
+  `X-Content-Type-Options: nosniff`, `Cache-Control` theo loại (danh sách `no-cache, private`, file `no-store`).
+- [ ] Giới hạn: tải lên `MAX_UPLOAD` (0 = không giới hạn), tốc độ theo IP (đăng nhập / SSO / v1 20 r/s; file 100 r/s,
+  đợt lớn làm chậm), `limit_req_status` 429 cho v1 / SSO / share.
+- [ ] Nhật ký `audit.jsonl` đúng định dạng nginx đang ghi (time, user, ip, method, path, status) cho PUT / DELETE /
+  MKCOL / COPY / MOVE / GET (cửa sổ Thiết bị / nhật ký đọc nó).
+- [ ] Range (tua video / nhạc), HEAD, ETag tắt như cũ (hoặc bật nếu test chứng minh không hại), thư mục không có `/`
+  → thêm `/`, redirect tương đối (`absolute_redirect off`, Home Assistant Ingress / Home OS proxy).
+- [ ] TLS khi có `SSL` (cert / key như entrypoint mục 7), `REAL_IP_CONF` (chỉ tin `X-Forwarded-For` từ proxy khai báo).
+- [ ] Tải lên lớn: ghi tạm rồi đổi tên (không để file dở khi mất mạng), `create_full_put_path` (tạo thư mục cha).
+
+### Các bước — gộp thành 3 đợt (chủ repo 2026-12-11: làm gọn cho đỡ tốn thời gian)
+Gộp vì: khung code riêng (G0 cũ) không có gì để thử; WebDAV đầy đủ (G2 cũ) nằm cùng chỗ code WebDAV của G1 cũ và
+cùng bộ test (litmus + rclone + app thật) → thử 1 lần; đăng nhập (G3 cũ) và 31 route còn lại (G4 cũ) dùng chung
+file dữ liệu / phiên / quyền và cùng thay API Python → làm 1 lần. Chủ repo chỉ cần thử thật 2 lần (sau đợt 1 và đợt 2)
+thay vì 3. Không làm workflow riêng: `docker-beta.yml` nhận thêm nhánh `dev` → image `:dev` (không pre-release).
+
+- [ ] **Đợt 1 — Go thay nginx, WebDAV đầy đủ (API Python vẫn lo đăng nhập + các route `/__wpro_api`):**
+  - Khung: thư mục `server/` (module Go, `cmd/omnidrive`), Go ổn định mới nhất ghim trong `go.mod`, chỉ thư viện chuẩn
+    + `golang.org/x/net/webdav` (+ `x/time/rate`); stage `go` trong Dockerfile (`--platform=$BUILDPLATFORM`,
+    `CGO_ENABLED=0`, `GOARCH` theo `TARGETPLATFORM`); CI `dev`: `go vet` + `go test ./...` + mọi test với
+    `ODP_BACKEND=nginx` và `ODP_BACKEND=go`; `entrypoint.sh` chọn máy chủ bằng `ODP_SERVER` (mặc định `nginx`).
+  - Go làm toàn bộ danh sách kiểm ở trên (tĩnh, trang danh sách giống fancyindex + test so bảng `#list`, đăng nhập /
+    302 / 401, phân quyền + khoá gốc + chặn symlink, header an toàn, giới hạn, nhật ký, Range, TLS, tải lên lớn);
+    quyền vẫn hỏi `auth_check` của Python (cùng header `X-Original-*`), `/__wpro_api/*` + `/s/*` proxy sang Python.
+  - WebDAV đầy đủ ngay: khoá (`webdav.NewMemLS`, `DAV: 1, 2`), PROPPATCH (thuộc tính lưu ở `/data/wpro/props.db`,
+    theo file khi đổi tên / xoá), COPY / MOVE ghi đè thư mục, `Depth: 0`, 409 thay 500 khi thiếu thư mục cha (trừ
+    `create_full_put_path` cố ý); giờ sửa file cho rclone (kiểm chứng `vendor=other`; nếu cần thêm `X-OC-Mtime` kiểu
+    ownCloud / Nextcloud) → bài "sửa giữ nguyên cỡ" thành kiểm tra bắt buộc; Finder `._*` / `.DS_Store` (quyết cùng
+    chủ repo).
+  - Đạt khi: nav_test + smoke test + webdav_real_test + chép 300 file qua với Go; litmus chạy cả phần locks, `KNOWN`
+    của Go chỉ còn mục có lý do ghi rõ; đo tải lên / tải về file lớn + mở thư mục 3000 mục không kém nginx.
+    → **Chủ repo thử thật lần 1** (app WebDAV iPhone qua Tailscale, Finder, Windows — xem dưới) với `ODP_SERVER=go`.
+- [ ] **Đợt 2 — Bỏ API Python: đăng nhập + 31 route sang Go:**
+  - Đăng nhập: phiên `wpro_sess` (cùng `session.secret` / `sessions.json`), PBKDF2 (`pbkdf2_sha512$it$salt$hash`,
+    2 phép băm đồng thời, đệm 5 phút), khoá 10 lần sai / 300 s theo `ip|user`, CSRF `X-WPro-CSRF`, token chỉ đọc,
+    vé Home OS (HMAC v1, nonce 1 lần), thiết bị mới.
+  - Route theo nhóm (mỗi nhóm 1 commit + test API riêng): thông tin / dung lượng / giao thức; chia sẻ link + zip;
+    quyền; phiên / thiết bị / nhật ký; `change_password` (`chpasswd` / `smbpasswd` như cũ); git_status; terminal
+    `exec` (PUID / PGID như cũ); snapshot; v1 (`info`, `list`, `storage`, `image`, `homeos_backup`).
+  - Cuối đợt: `ODP_SERVER=go` mặc định trên `dev` → gộp `dev` → `beta` (vẫn còn `nginx` để quay lại).
+  - Đạt khi: mọi test qua với cả 2 máy chủ, đổi `ODP_SERVER` qua lại không bị đăng xuất / không mất link chia sẻ.
+    → **Chủ repo thử thật lần 2** (toàn bộ: giao diện iPhone / PWA / Home OS / Home Assistant + app WebDAV).
+- [ ] **Đợt 3 — Dọn (nhỏ, sau vài bản beta không lỗi):** xoá gói `nginx*` + `wpro_api.py` + nhánh `nginx` trong test;
+  `wpro_users.py` giữ Python hoặc chuyển Go (quyết lúc đó); cập nhật `docker-publish.yml` (badge / theo dõi bản nginx),
+  README, bản Home Assistant Add-on. Không cần chủ repo thử riêng (giống hệt bản đã thử ở đợt 2).
+
+### Chủ repo thử thật (sau đợt 1 và đợt 2)
+- iPhone: app WebDAV (Documents / FE File Explorer / Owlfiles) qua Tailscale: chép thư mục nhiều ảnh, file > 100 MB,
+  sửa file rồi lưu lại.
+- macOS Finder (`Kết nối máy chủ` → `http://…:8090`): ghi được (không bị mở chỉ đọc), kéo thả thư mục.
+- Windows Explorer (Map network drive): chép vào / ra, đổi tên, xoá.
+- Sau đợt 2 thêm: giao diện web như mọi bản beta (iPhone Safari, PWA, Home OS, Home Assistant Ingress).
+
+### Rủi ro chính
+- Lộ dữ liệu ngoài share qua symlink / chuẩn hoá đường dẫn → test riêng cho từng kiểu đường dẫn lạ (có sẵn một phần
+  trong webdav_real_test) + rà soát bảo mật trước khi gộp vào `beta` (cuối đợt 2).
+- Trang danh sách khác fancyindex một chi tiết nhỏ → giao diện hỏng âm thầm → test so bảng `#list` bắt buộc.
+- Khoá file mất khi khởi động lại (khoá trong bộ nhớ) → chấp nhận (nginx dav-ext cũng vậy).
+- Hiệu năng tải file lớn kém nginx (`sendfile`) → `http.ServeContent` + `io.Copy` dùng sendfile trên Linux; đo ở đợt 1.
+
+## [x] Đã làm 2026-12-11: Tailwind v4 (chủ repo chốt 2026-12-10)
 - 2026-12-10: chủ repo cho gộp `beta` → `main` (T1–T7, splash, số đo mở app). Tốc độ "đã quá tối ưu" theo chủ repo.
 - Ngày mai làm **Tailwind v4** (mục 1 "Việc tuần tới" bên dưới) trên nhánh `beta`: stage `css` trong Dockerfile giống AppManager, `tailwind.input.css` → `tailwind.css` (không commit file build), chuyển dần `odp-base.css` / `odp-ui.css` / `odp-page.css` + `login.html` + các `style=` viết trong JS (~68 chỗ) sang class; giữ `@layer components` cho kính dùng chung. Dòng danh sách do nginx sinh → class cho dòng đặt trong JS (`decorRow`) hoặc giữ CSS thường. Chạy `nav_test` + smoke test sau mỗi bước; chụp so sánh trước / sau (tối + sáng, danh sách + lưới, Cài đặt, splash).
 - Số đo thật của chủ repo (Giới thiệu → Last app start, beta.25): LAN Safari: máy chủ 33 ms, sẵn sàng 139 ms; Cloudflare PWA: máy chủ 370 ms, sẵn sàng 459 ms → máy (iPhone) chỉ ~90 ms, chênh lệch là đường Cloudflare. Từ beta.26 tách: Connection (DNS + bắt tay HTTPS) / Server / Download / This device. Gợi ý cho chủ repo (phía Cloudflare, không phải code): bật HTTP/3 + 0-RTT; không bật cache cho trang danh sách.
-- Sau Tailwind: test WebDAV litmus trên CI → Go (nhánh riêng). **2026-12-10: chủ repo cho bắt đầu Go đợt 1 trước** → mục "Chuyển sang Go" bên dưới.
+- Sau Tailwind: test WebDAV litmus trên CI (xong 2026-12-11, xem dưới) → Go (nhánh riêng).
 
-## Chuyển sang Go (bắt đầu 2026-12-10, nhánh `claude/jolly-ride-n3ssr3`)
-Mục tiêu cuối: 1 binary Go thay nginx + API Python (Samba / SFTP / FTP giữ nguyên). Chia đợt, mỗi đợt tự kiểm tra được và tắt / bật bằng biến môi trường, không đợt nào bắt buộc chủ repo đổi gì.
+### [x] Tailwind v4 — bước 1 (2026-12-11, nhánh `beta`)
+- Build: stage `css` trong Dockerfile (node:lts-slim, tailwindcss 4.3.5, như AppManager) → `tailwind.css`, trang chỉ nạp 1 file CSS (trước 3). `tailwind-build.sh` cho CI / máy local, `tailwind_check.py` (CI) chặn tên class cũ trùng tiện ích Tailwind (hiện có `container`, `static` → `@source not inline`). Không preflight; 3 file CSS cũ vào cùng layer `components` → giao diện **giống hệt từng điểm ảnh** (so 34 ảnh Playwright trước / sau: tối + sáng, danh sách + lưới, menu +, menu ⋯, chọn nhiều, Cài đặt 4 trang, trình soạn, markdown, 5 cửa sổ Công cụ, chia sẻ link, hex).
+- CSS: 116 KB / 26,1 KB nén (3 request) → 103 KB / 21,3 KB nén (1 request).
+- Mọi `style="…"` cố định trong JS → class Tailwind (odp-tools / odp-app / odp-editor / odp-settings); còn `style=` động + `display:none` JS bật tắt.
+- Rà hiệu suất / mượt (chủ repo yêu cầu 2026-12-11): thanh tiến trình mở thư mục chạy bằng `transform` (GPU, không khựng khi JS bận dựng thư mục lớn); tìm kiếm chỉ đổi dòng thay đổi trạng thái (không ghi style 3000 dòng mỗi phím); toast / nút đổi mật khẩu bỏ `transition: all`.
+- Sửa lỗi cũ phát hiện khi test: **đổi sắp xếp** tải lại cả trang → giờ mở tại chỗ như thư mục; với kiểu sắp xếp khác mặc định fancyindex gắn `?C=…` vào link → thư mục bị coi là file + dòng "Parent directory" hiện như 1 mục → đã sửa (nav_test có bài sort). Chế độ sáng: nút thường trong cửa sổ Công cụ (Cancel, 1 Hour…) chữ trắng trên nền trắng, ô nhập chia sẻ link / đổi mật khẩu xám đậm, đường dẫn terminal trắng, nút Done + chip trong trình soạn / hex không thấy → đã sửa.
+- Không làm (đổi thiết kế, chờ chủ repo quyết): bỏ làm mờ nền (backdrop-filter) riêng từng ô ở chế độ Lưới — nhẹ GPU hơn khi cuộn nhưng ô ở chế độ sáng bớt ánh màu (khác ~4 %).
+- Chủ repo 2026-12-11: giữ làm mờ nền từng ô Lưới (ảnh hưởng hiệu suất không đáng kể so với thay đổi thiết kế).
 
+### [x] Tailwind v4 — bước 2: dọn CSS cũ (2026-12-11, nhánh `beta`)
+- 3 file CSS được viết chồng nhiều lớp (thiết kế cũ → odp-ui.css ghi đè bằng `html …` / `!important`): **270 khai báo không bao giờ có hiệu lực** (104 base, 48 ui, 118 page) + 29 rule rỗng → đã xoá bằng `.github/scripts/css_dead.mjs --fix` (phân tích cascade: cùng phần tử, cùng @media, thắng nhờ !important / độ ưu tiên / thứ tự; bảo thủ với dvh / color-mix…, class đặt trên `<html>`).
+- Kiểm chứng: so **giá trị CSS tính toán của từng phần tử (+ ::before / ::after / placeholder / thanh cuộn)** trước / sau ở 165 trạng thái × 5 biến thể Giao diện (tối, sáng, tím + tròn + chữ lớn + gọn, cam + sắc + nền đen sáng, nền trơn + công cụ + kính 0 / 30 %): 124.320 phần tử giống hệt (chỉ khác độ rộng chữ số đo thời gian ở Giới thiệu = nội dung đổi mỗi lần). Trạng thái: danh sách, lưới, menu +, menu sắp xếp, tìm kiếm (có / không kết quả), file ẩn, chọn nhiều, menu ⋯, thanh dán, Cài đặt (4 trang + thanh chưa lưu), trình soạn, markdown, ảnh, video, nhạc, zip, yaml, chia sẻ link, hex, đổi tên, xoá, quyền, 5 cửa sổ Công cụ.
+- CSS: 103 KB / 21,3 KB nén → 96 KB / 20,1 KB nén. CI chạy `css_dead.mjs`: thêm CSS bị ghi đè mới → lỗi.
+- `login.html`: giữ CSS trong trang (1 request, `no-store`, không có lợi khi chuyển).
+- Bước sau (khi cần): gộp các rule thiết kế cũ còn lại của odp-base / odp-page vào odp-ui.css theo từng phần (mỗi lần kiểm chứng bằng cùng bộ so sánh giá trị tính toán). → xong ở bước 3.
+
+### [x] Tailwind v4 — bước 3: gộp hẳn CSS cũ (2026-12-11, nhánh `beta`, chủ repo yêu cầu)
+- `odp-base.css` + `odp-page.css` → **xoá**, mọi CSS viết tay giờ ở 1 file `odp-ui.css` (3 phần: bố cục gốc / lớp UI / sheet + trình soạn + hộp thoại). Rule cũ nào tô CÙNG phần tử với 1 rule `html …` của lớp UI → khai báo chuyển vào rule đó (134 khai báo, 12 rule cũ hết sạch), chỉ khi không có rule nào khác cho cùng thuộc tính chen giữa thứ hạng cũ / mới; phần còn lại giữ chỗ trong thứ tự cascade.
+- Kiểm chứng: cùng bộ so sánh giá trị CSS tính toán như bước 2 (165 trạng thái × 5 biến thể, 124.320 phần tử): **giống hệt** (chỉ khác độ rộng chữ số đo ở Giới thiệu). tailwind_check + css_dead + smoke test + nav_test qua.
+- tailwind.css: 95,7 KB / 20,0 KB nén.
+
+### [x] WebDAV litmus trên CI (2026-12-11, nhánh `beta`)
+- `.github/scripts/webdav_litmus.py`: nginx thật, cấu hình y như entrypoint.sh (auth_request, giới hạn tốc độ nâng riêng trong test vì litmus gửi ~300 request liền), bộ `basic copymove props locks http`. CI beta chạy sau nav_test.
+- Kết quả: 38 qua, 3 cảnh báo, 9 lỗi đã biết do module nginx (không phải cấu hình OmniDrive):
+  - `DAV: 2` (dav-ext không ghi `1, 2`) → litmus coi như không phải máy chủ WebDAV, **bỏ qua toàn bộ test khoá (LOCK)**. App file đang dùng vẫn chạy được.
+  - Không PROPPATCH (thuộc tính tuỳ ý) → 405; COPY / MOVE ghi đè lên thư mục có sẵn → 409; PROPFIND không kiểm tra namespace XML.
+  - Bản litmus mới (Ubuntu 24.04 trên CI) có thêm test: PUT / MKCOL vào thư mục chưa có vẫn thành công (cố ý: `create_full_put_path on` để tải lên tạo thư mục con), COPY thư mục với `Depth: 0` vẫn chép cả nội dung (nginx dav). Bản litmus khác nhau → test đã biết mà qua chỉ ghi chú, không làm CI lỗi.
+  - Cảnh báo: COPY / MOVE tới file mới trả 204 thay vì 201; COPY vào thư mục cha không tồn tại trả 500 thay vì 409; DELETE chấp nhận URL có `#`.
+- **Giới hạn tốc độ (sửa 2026-12-11, chủ repo đồng ý):** trước đây `location /` (danh sách + WebDAV) dùng chung giới hạn đăng nhập 20 request/giây/IP, vượt 40 → 503: litmus và app chép thư mục nhiều file bị 503 giữa chừng (đã tái hiện). Giờ zone riêng `files_limit` 100 r/s, `burst=1000 delay=400` (đợt lớn được làm chậm, chỉ từ chối khi quá 1000 request chờ). Đăng nhập / SSO / API v1 giữ 20 r/s; mật khẩu sai vẫn bị API khoá theo IP + tài khoản. Test: litmus chạy với giới hạn thật + chép 300 file 8 luồng (602 request ~3,2 s, 0 lỗi).
+- **API thật + rclone (2026-12-11, chủ repo yêu cầu, trước khi làm Go ở nhánh `dev`):** `webdav_real_test.py` (CI beta). 33 kiểm tra API (đăng nhập, khoá sau 10 lần sai cả WebDAV lẫn web, share chỉ đọc / riêng, khoá gốc, COPY / MOVE sang share khác, `../` / `%2e%2e`) + 11 kiểm tra rclone (206 file / 120 MB chép ~7 s, giống từng byte, sync sau sửa / thêm / xoá / đổi tên, move phía máy chủ, purge, alice không ghi được docs / không đọc được private). Tất cả qua. Phát hiện giới hạn nginx: sửa file mà kích thước không đổi → `rclone sync` không tải lên (không PROPPATCH nên máy chủ không giữ giờ sửa); test chỉ ghi chú; với Go xem đợt 1 (PROPPATCH chưa chắc đủ cho rclone `vendor=other`, có thể cần `X-OC-Mtime`).
+- Test khoá file tự viết: bỏ (chủ repo đồng ý) — máy chủ Go khai báo `DAV: 1, 2` thì litmus tự chạy phần locks.
+- Hướng sửa nếu cần (chưa làm, chờ chủ repo): ghi đè header `DAV: 1, 2` (cần module headers-more hoặc proxy nhỏ) để litmus chạy được test khoá; 500 → 409 cho COPY vào thư mục thiếu.
+
+
+## Chuyển sang Go — tiến độ đợt 1 (code từ 2026-12-10, nhánh `claude/jolly-ride-n3ssr3`; chủ repo 2026-12-11: đưa lên `beta` để thử iPhone)
+Thực hiện phần lớn "Đợt 1" của kế hoạch ở đầu file (khác: làm trên `beta` thay vì `dev` theo yêu cầu chủ repo; biến chọn máy chủ: `ODP_SERVER=go` như kế hoạch, `WEB_SERVER=go` cũng được). Còn thiếu so với danh sách kiểm: chặn thoát share qua symlink (nginx hiện cũng không chặn), PROPPATCH lưu thuộc tính, `X-OC-Mtime` cho rclone, `ODP_BACKEND` cho `webdav_litmus.py` / `webdav_real_test.py`.
 ### Đợt 1 — máy chủ web Go thay nginx, API Python giữ nguyên (code xong, chưa thử trên image thật)
-- [x] `server/` (Go 1.24, `golang.org/x/net/webdav` + `x/sys`): `main.go` (cờ dòng lệnh, TLS, đổi user sau khi mở cổng), `server.go` (định tuyến đúng thứ tự `location` của nginx, kiểm tra đăng nhập = gọi `/__wpro_api/auth_check` như `auth_request`, proxy `/__wpro_api/*` + `/s/*`, giới hạn tốc độ như `limit_req`, IP thật, audit.jsonl + log stdout), `listing.go` (danh sách **giống từng byte** fancyindex 0.5.2: cắt tên 50 byte sau khi escape, sắp xếp `?C=&O=`, link hỏng, giờ địa phương…), `dav.go` (WebDAV: tải lên ghi file tạm `.odp-upload-*` rồi đổi tên — tải lên đứt giữa chừng không làm hỏng file cũ; PUT tạo thư mục cha; 0664 / 0775; PROPFIND theo link (thư mục chia sẻ ở gốc là link); chỉ Depth 0/1; MOVE thiếu `Overwrite` = T như RFC / nginx; Destination chỉ lấy đường dẫn), `static.go` (`/.fancyindex/`, gzip giữ trong RAM, lưu đệm 1 năm khi có `?v=`), `mimetypes.go` (bảng mime.types của nginx).
-- [x] Bật: `WEB_SERVER=go` (docker-compose, mặc định vẫn nginx) → `entrypoint.sh` bước 12a chạy `/usr/local/bin/omnidrive-web` với cùng biến (cổng, SSL, LOCK_ROOT, SHOW_DOTFILES, FANCY_UI, MAX_UPLOAD_SIZE, TRUSTED_PROXIES, PUID/PGID). Dockerfile: stage `golang:1.24-alpine` build chéo cho amd64 / arm64 (không QEMU). HEALTHCHECK nhận nginx hoặc omnidrive-web.
+- [x] `server/` (Go 1.24, `golang.org/x/net/webdav` + `x/sys`): `main.go` (cờ dòng lệnh, TLS, đổi user sau khi mở cổng), `server.go` (định tuyến đúng thứ tự `location` của nginx, kiểm tra đăng nhập = gọi `/__wpro_api/auth_check` như `auth_request`, proxy `/__wpro_api/*` + `/s/*`, giới hạn tốc độ như `limit_req` (file 100 r/s `burst=1000 delay=400` như nginx beta), IP thật, audit.jsonl + log stdout), `listing.go` (danh sách **giống từng byte** fancyindex 0.5.2: cắt tên 50 byte sau khi escape, sắp xếp `?C=&O=`, link hỏng, giờ địa phương…), `dav.go` (WebDAV: tải lên ghi file tạm `.odp-upload-*` rồi đổi tên — tải lên đứt giữa chừng không làm hỏng file cũ; PUT tạo thư mục cha; 0664 / 0775; PROPFIND theo link (thư mục chia sẻ ở gốc là link); chỉ Depth 0/1; MOVE thiếu `Overwrite` = T như RFC / nginx; Destination chỉ lấy đường dẫn), `static.go` (`/.fancyindex/`, gzip giữ trong RAM, lưu đệm 1 năm khi có `?v=`), `mimetypes.go` (bảng mime.types của nginx).
+- [x] Bật: `ODP_SERVER=go` hoặc `WEB_SERVER=go` (docker-compose, mặc định vẫn nginx) → `entrypoint.sh` bước 12a chạy `/usr/local/bin/omnidrive-web` với cùng biến (cổng, SSL, LOCK_ROOT, SHOW_DOTFILES, FANCY_UI, MAX_UPLOAD_SIZE, TRUSTED_PROXIES, PUID/PGID). Dockerfile: stage `golang:1.24-alpine` build chéo cho amd64 / arm64 (không QEMU). HEALTHCHECK nhận nginx hoặc omnidrive-web.
 - [x] Test: `.github/scripts/webdav_test.py <vendor> --go <bin>` = litmus trên nginx **và** Go (Go không được lỗi thêm) + danh sách giống từng byte nginx (12 đường dẫn, mọi kiểu sắp xếp, tên khó) + hành vi HTTP (đăng nhập, file chấm, cache, Range, tải lên đứt, MOVE). `nav_test.py <vendor> --go <bin>` = toàn bộ test giao diện Playwright với Go phục vụ (nginx chỉ đóng vai Ingress). CI: `.github/workflows/go-server.yml` (chỉ test, không build image / Release).
 - Kết quả 2026-12-10 (sandbox): litmus nginx — basic 14/15, copymove 8/10, props 18/22, locks 3/4 (dừng vì OPTIONS thiếu header DAV), http 4/4; **Go — basic 16/16, copymove 13/13, props 18/22 (cùng lỗi PROPPATCH như nginx), locks 26/28 (không có khoá chia sẻ, PROPPATCH), http 4/4**. nav_test qua cả nginx và Go. Thư mục 5.000 mục (máy ấm): nginx ~7 ms, Go ~8–11 ms (Go stat song song khi > 512 mục → có lợi khi đĩa chậm / ổ mạng); file JS gzip: nginx 1,9 ms, Go 0,2 ms (gzip giữ trong RAM).
 - Khác nginx (cố ý): MOVE/COPY chấp nhận Destination có host khác (proxy Home OS / Ingress / Cloudflare đổi host; quyền vẫn do auth_check xét); DELETE / MOVE thư mục gốc bị chặn; PROPFIND ẩn file chấm khi SHOW_DOTFILES=false; Depth: infinity → 403.
 - [ ] Chủ repo thử trên máy thật (sau khi có image chứa Go — nhánh `beta` hoặc merge): thêm `WEB_SERVER=go`, thử iPhone (PWA + Safari), Home OS, Home Assistant Ingress, ổ mạng Windows / macOS Finder / rclone, tải lên file lớn, HTTPS (`SSL=true`). Quay lại: bỏ biến.
 - Chưa làm trong đợt 1: PROPPATCH lưu thuộc tính (Finder / Windows có thể cần), khoá chia sẻ, gzip cho file `.html` người dùng (nginx có), mã lỗi 403 khi hệ thống file từ chối PUT (x/net/webdav trả 404).
-
-### Đợt sau (đề xuất, chưa chốt)
-2. Chuyển dần API Python sang Go, bắt đầu từ `auth_check` + phiên (bỏ 1 vòng HTTP mỗi request — lợi lớn nhất cho tốc độ mở thư mục), rồi các API chỉ đọc (`v1/info`, `git_status`, dung lượng…). Python vẫn chạy cho phần chưa chuyển (proxy như đợt 1).
-3. Đăng nhập / tài khoản / chia sẻ link / Home OS SSO + backup sang Go (dữ liệu `/data/wpro` giữ nguyên định dạng).
-4. Terminal, snapshot, nhật ký… → bỏ Python + nginx khỏi image (image nhỏ hơn), WEB_SERVER=go thành mặc định rồi bỏ nhánh nginx.
 
 ## Đã có trong v1.1.2 – v1.1.6
 - Giao diện đồng bộ Home OS / AppManager: nền tối `#090f1d` + quầng sáng, thẻ kính, nút gradient theo màu chủ đạo, thanh trên cùng dính đầu trang, nút `+` gom Tạo file / Tạo thư mục / Tải lên.

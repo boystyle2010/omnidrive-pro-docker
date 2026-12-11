@@ -288,19 +288,12 @@
     };
   })();
 </script>
-<!-- Styles: odp-base.css (layout), odp-ui.css (UI layer, same family as AppManager Pro / Home OS), odp-page.css
-     (sheets, editor, dialogs), in this order. Written by the parser so they block the first paint (no unstyled flash);
-     cached for a year through ?v=<build id>. -->
+<!-- Styles: ONE file, tailwind.css, built from tailwind.input.css (Tailwind v4: odp-ui.css = layout, UI layer, sheets
+     / editor / dialogs; then utilities). Written by the parser so it blocks the first paint
+     (no unstyled flash); cached for a year through ?v=<build id>. -->
 <!-- No render blocking (rel=expect blocking=render was used before T4): folders open in place now, a full load is an
      app start, and it paints the splash / skeleton at once; .container stays hidden until the listing is built. -->
-<script>
-(function () {
-  var b = window.ODP_BASE || '/.fancyindex/', v = window.ODP_V || '';
-  document.write(['odp-base.css', 'odp-ui.css', 'odp-page.css'].map(function (n) {
-    return '<link rel="stylesheet" href="' + b + n + v + '">';
-  }).join(''));
-})();
-</script>
+<script>document.write('<link rel="stylesheet" href="' + (window.ODP_BASE || '/.fancyindex/') + 'tailwind.css' + (window.ODP_V || '') + '">');</script>
 </head>
 <body>
 <div class="drop-zone">Drop files anywhere to upload</div>

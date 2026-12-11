@@ -48,11 +48,12 @@ jobs:
       - name: "🧰 nginx (fancyindex + dav-ext), litmus, Playwright"
         run: |
           set -e
-          sudo apt-get update -qq
+          sudo apt-get update -qq   # stale index made playwright --with-deps fail
           sudo apt-get install -y -qq nginx libnginx-mod-http-fancyindex libnginx-mod-http-dav-ext litmus >/dev/null
           sudo systemctl stop nginx 2>/dev/null || true
           WORK="$RUNNER_TEMP/work"
           bash vendor-fetch.sh "$WORK/vendor"
+          TW_DIR="$WORK/tw" sh tailwind-build.sh   # fancyindex/tailwind.css (the tests serve fancyindex/ as it is)
           npm install --silent --no-save --prefix "$WORK/pw" playwright@1.65.1 >/dev/null
           (cd "$WORK/pw" && npx --yes playwright install --with-deps chromium >/dev/null)
 

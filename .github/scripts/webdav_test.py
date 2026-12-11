@@ -221,7 +221,7 @@ def main():
             procs.append(subprocess.Popen([go_bin, "-listen", "127.0.0.1:%d" % GO_PORT, "-root", www,
                                            "-ui", os.path.join(site, "fancyindex"), "-api", "127.0.0.1:%d" % api_port,
                                            "-audit", os.path.join(site, "data", "audit-go.jsonl"), "-access-log=false",
-                                           "-max-upload", "100m", "-dav-rate", "0"]))
+                                           "-max-upload", "100m", "-files-rate", "0"]))
             servers.append(("go", GO_PORT))
         for name, port in servers:
             check(wait_port(port), name + ": listening")

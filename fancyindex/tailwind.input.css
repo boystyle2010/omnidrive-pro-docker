@@ -1,0 +1,37 @@
+/*
+ * OmniDrive Pro — Tailwind CSS v4 source. Compiled when the image is built (Dockerfile, stage "css") or by
+ * tailwind-build.sh (CI / local tests) into fancyindex/tailwind.css, the ONE stylesheet the pages load
+ * (header.html, ?v=<build id>). The output is a build product: never commit it (.gitignore).
+ *
+ * Layers (low -> high): theme, base, components, utilities.
+ *  - No Tailwind preflight: the hand-written base rules (part 1 of odp-ui.css) stay the reset, so nothing moves.
+ *  - odp-ui.css (all hand-written CSS: base layout, UI layer, page components) is ONE layer (components), so its
+ *    cascade (specificity, !important, source order) is exactly what it was as plain <link> files.
+ *  - Utilities come last, so a utility class on an element always wins over the components rules.
+ *  - Vendor CSS added at run time (xterm) is unlayered, so it beats every layer here: style its elements with
+ *    higher-level wrappers, not by overriding its own selectors.
+ */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+/* Only the UI files are scanned for class names. */
+@source "./header.html";
+@source "./footer.html";
+@source "./login.html";
+@source "./odp-settings.js";
+@source "./js";
+
+/* Class names the hand-written CSS / JS already use for something else (or as plain markers): never generate the
+   Tailwind utility of the same name, or it would restyle those elements (.container = the page, .odp-row.static =
+   a settings row without action). .github/scripts/tailwind_check.py fails CI on a new one. */
+@source not inline("container static");
+
+/* Registered custom property of the splash iris: must stay at the top level (not inside a layer). */
+@property --sp-iris { syntax: '<length>'; inherits: false; initial-value: 0px; }
+
+@import "./odp-ui.css" layer(components);
+
+/* Dark is the default; light mode is html[data-theme="light"] (header.html ODP_THEME). */
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));

@@ -2390,6 +2390,11 @@ http {
 
     dav_ext_lock_zone zone=davlock:10m;
     limit_req_zone \$binary_remote_addr zone=dav_auth_limit:10m rate=20r/s;
+    # Files (folder pages + WebDAV): file apps send hundreds of requests at once when they copy a folder (each file:
+    # PUT + PROPFIND, often LOCK / UNLOCK), so this limit is wide and a burst is slowed down rather than refused (503
+    # only past 1000 queued requests). Wrong passwords are stopped by the API itself
+    # (locked per IP + user after repeated failures); sign-in pages keep the strict dav_auth_limit above.
+    limit_req_zone \$binary_remote_addr zone=files_limit:10m rate=100r/s;
     limit_req_zone \$binary_remote_addr zone=share_limit:10m rate=5r/s;
 
     server {
@@ -2432,7 +2437,7 @@ ${REAL_IP_CONF}
         ${DOTFILES_RULE}
 
         location / {
-            limit_req zone=dav_auth_limit burst=40 nodelay;
+            limit_req zone=files_limit burst=1000 delay=400;   # past 400 extra: slowed to the rate, not refused
             auth_request /__wpro_auth_check;
             error_page 401 = @login_or_basic;
 
@@ -2461,9 +2466,12 @@ ${ROOT_LOCK_RULES}
 EOF
 chmod 600 "$NGINX_CONF"
 
-# 12a. Go web server (server/, Go migration wave 1): WEB_SERVER=go runs it instead of nginx, same port and rules
-# (WebDAV, listings, UI files, API proxy + sign-in check, audit log, root lock, real IP, TLS). Default: nginx.
-if [ "${WEB_SERVER:-nginx}" = "go" ] && [ -x /usr/local/bin/omnidrive-web ]; then
+# 12a. Go web server (server/, Go migration wave 1): ODP_SERVER=go (or WEB_SERVER=go) runs it instead of nginx, same
+# port and rules (WebDAV, listings, UI files, API proxy + sign-in check, audit log, root lock, real IP, TLS).
+# Default: nginx.
+ODP_SERVER="${ODP_SERVER:-${WEB_SERVER:-nginx}}"
+ODP_SERVER="${ODP_SERVER,,}"
+if [ "$ODP_SERVER" = "go" ] && [ -x /usr/local/bin/omnidrive-web ]; then
     GO_ARGS=(-listen ":${WEBDAV_PORT}" -root "${ROOT_DIR}" -ui /usr/share/nginx/fancyindex
              -api "127.0.0.1:${API_PORT}" -audit "${WPRO_DATA}/audit.jsonl" -max-upload "${MAX_UPLOAD}"
              -user "${RUN_USER}" -group "${RUN_GROUP}")
@@ -2482,8 +2490,8 @@ if [ "${WEB_SERVER:-nginx}" = "go" ] && [ -x /usr/local/bin/omnidrive-web ]; the
     NGINX_PID=$!
     wait "${NGINX_PID}"
     exit $?
-elif [ "${WEB_SERVER:-nginx}" = "go" ]; then
-    log_warn "WEB_SERVER=go but this image has no Go web server; using nginx."
+elif [ "$ODP_SERVER" = "go" ]; then
+    log_warn "ODP_SERVER=go but this image has no Go web server; using nginx."
 fi
 
 # 12. Kiểm tra cú pháp Nginx & chạy với Graceful Shutdown

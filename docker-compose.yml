@@ -53,9 +53,9 @@ services:
       # - TRUSTED_PROXIES=172.17.0.0/16
       # - REAL_IP_HEADER=X-Forwarded-For
 
-      # Thử nghiệm (Go migration, đợt 1): máy chủ web viết bằng Go thay cho nginx (cùng cổng, cùng tính năng).
-      # Bỏ dòng này hoặc đặt nginx để quay lại.
-      # - WEB_SERVER=go
+      # Thử nghiệm (Go migration, đợt 1, image :beta): máy chủ web viết bằng Go thay cho nginx (cùng cổng, cùng
+      # tính năng). Bỏ dòng này (hoặc đặt nginx) để quay lại. WEB_SERVER=go cũng được.
+      # - ODP_SERVER=go
 
       # Connect Hub: nếu bạn đổi cổng host bên dưới (ví dụ "8095:8090" hoặc "4450:445"),
       # khai báo lại tại đây để UI hiển thị đúng địa chỉ kết nối

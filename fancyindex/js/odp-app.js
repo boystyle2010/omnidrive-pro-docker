@@ -448,6 +448,9 @@
     var a = link && link.querySelector('a');
     if (!a) return;
     var href = a.getAttribute('href') || '', name = (a.getAttribute('title') || a.textContent || '').trim();
+    // with a sort other than the default, fancyindex adds it to folder links ("B/?C=M&O=D", "../?C=M&O=D"): the item is
+    // the path without it (otherwise folders looked like files and "Parent directory" like an item)
+    var qi = href.indexOf('?'); if (qi !== -1) href = href.slice(0, qi);
     if (tr.classList.contains('parent') || href === '../') { tr.classList.add('parent'); return; }
     var isDir = /\/$/.test(href), label = name.replace(/\/$/, '');
     if (label === '.fancyindex') { tr.classList.add('sysrow'); return; }   // add-on internal assets, never shown
@@ -864,9 +867,9 @@
       '<div class="snap-stack">' +
         '<button id="optCopyExt" class="snap-card primary" type="button"><div class="snap-ic">' + IC_SHARE + '</div><div class="snap-txt"><b>' + publicTitle + '</b><span>Share with external users (no WebDAV password needed)</span></div></button>' +
         secondBtnHtml +
-        '<button id="optRevoke" class="snap-card" style="border-color:rgba(255,69,58,.35)" type="button"><div class="snap-ic" style="background:rgba(255,69,58,.15);border-color:rgba(255,69,58,.35);color:var(--red)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div><div class="snap-txt"><b style="color:var(--red)">Revoke Share Link Immediately</b><span>Disable this download token right now</span></div></button>' +
+        '<button id="optRevoke" class="snap-card [border-color:rgba(255,69,58,.35)]" type="button"><div class="snap-ic [background:rgba(255,69,58,.15)] [border-color:rgba(255,69,58,.35)] text-(color:--red)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></div><div class="snap-txt"><b class="text-(color:--red)">Revoke Share Link Immediately</b><span>Disable this download token right now</span></div></button>' +
       '</div>' +
-      '<button id="optBackAudit" class="act-btn" style="width:100%" type="button">← Back to Audit &amp; Share Links</button>'
+      '<button id="optBackAudit" class="act-btn w-full" type="button">← Back to Audit &amp; Share Links</button>'
     );
     
     document.getElementById('optCopyExt').addEventListener('click', function () {
@@ -1096,28 +1099,28 @@
       ? 'Generate a temporary download URL for folder <b>/' + esc(item.name) + '</b> (automatically packaged as a <code>.zip</code> archive on download).'
       : 'Generate a temporary direct download URL for <b>' + esc(item.name) + '</b> without exposing your password.';
     openSuiteModal(IC_SHARE + '<span>Create Expiry Share Link</span>',
-      '<p style="margin:0 0 12px;color:var(--muted);font-size:13.5px;line-height:1.45">' + desc + '</p>' +
-      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px">' +
-        '<label style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">Max downloads' +
-          '<select id="shMax" style="display:block;width:100%;height:40px;margin-top:5px;border-radius:11px;border:1px solid var(--glass-border);background:rgba(0,0,0,.35);color:var(--text);padding:0 10px;font-size:15px">' +
+      '<p class="m-0 mb-3 text-(color:--muted) text-[13.5px] leading-[1.45]">' + desc + '</p>' +
+      '<div class="grid grid-cols-2 gap-2 mb-3">' +
+        '<label class="text-[12px] font-semibold text-(color:--muted) uppercase tracking-[.04em]">Max downloads' +
+          '<select class="block w-full h-[40px] mt-[5px] rounded-[11px] [border:1px_solid_var(--glass-border)] [background:rgba(0,0,0,.35)] light:[background:rgba(255,255,255,.7)] text-(color:--text) [padding:0_10px] text-[15px]" id="shMax">' +
             '<option value="0">Unlimited</option><option value="1">1 time</option><option value="3">3 times</option><option value="5">5 times</option><option value="10">10 times</option><option value="25">25 times</option><option value="100">100 times</option>' +
           '</select></label>' +
-        '<label style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em">Password (optional)' +
-          '<input id="shPw" type="password" maxlength="128" autocomplete="new-password" placeholder="None" style="display:block;width:100%;height:40px;margin-top:5px;border-radius:11px;border:1px solid var(--glass-border);background:rgba(0,0,0,.35);color:var(--text);padding:0 12px;font-size:16px;box-sizing:border-box">' +
+        '<label class="text-[12px] font-semibold text-(color:--muted) uppercase tracking-[.04em]">Password (optional)' +
+          '<input class="block w-full h-[40px] mt-[5px] rounded-[11px] [border:1px_solid_var(--glass-border)] [background:rgba(0,0,0,.35)] light:[background:rgba(255,255,255,.7)] text-(color:--text) [padding:0_12px] text-[16px] box-border" id="shPw" type="password" maxlength="128" autocomplete="new-password" placeholder="None">' +
         '</label>' +
       '</div>' +
-      '<div id="shTtlGroup" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px">' +
+      '<div class="grid grid-cols-2 gap-2 mb-3" id="shTtlGroup">' +
         '<button class="act-btn ttl-btn" data-ttl="3600" type="button"><span>1 Hour</span></button>' +
         '<button class="act-btn ttl-btn" data-ttl="21600" type="button"><span>6 Hours</span></button>' +
         '<button class="act-btn primary ttl-btn" data-ttl="86400" type="button"><span>24 Hours</span></button>' +
         '<button class="act-btn ttl-btn" data-ttl="604800" type="button"><span>7 Days</span></button>' +
       '</div>' +
-      '<input id="shDays" type="number" min="1" max="365" inputmode="numeric" placeholder="Custom days (1-365)" style="display:block;width:100%;height:40px;margin-bottom:14px;border-radius:11px;border:1px solid var(--glass-border);background:rgba(0,0,0,.35);color:var(--text);padding:0 12px;font-size:16px;box-sizing:border-box">' +
-      '<div style="display:flex;gap:8px;margin-bottom:14px">' +
-        '<button id="shBtnCancel" class="act-btn" type="button" style="flex:1"><span>Cancel</span></button>' +
-        '<button id="shBtnCreate" class="act-btn" type="button" style="flex:1;background:var(--blue);border-color:var(--blue);color:#fff;box-shadow:0 6px 20px rgba(10,132,255,.38);font-weight:600"><span>Create Link</span></button>' +
+      '<input class="block w-full h-[40px] mb-[14px] rounded-[11px] [border:1px_solid_var(--glass-border)] [background:rgba(0,0,0,.35)] light:[background:rgba(255,255,255,.7)] text-(color:--text) [padding:0_12px] text-[16px] box-border" id="shDays" type="number" min="1" max="365" inputmode="numeric" placeholder="Custom days (1-365)">' +
+      '<div class="flex gap-2 mb-[14px]">' +
+        '<button id="shBtnCancel" class="act-btn flex-1" type="button"><span>Cancel</span></button>' +
+        '<button id="shBtnCreate" class="act-btn flex-1 [background:var(--blue)] [border-color:var(--blue)] text-white [box-shadow:0_6px_20px_rgba(10,132,255,.38)] font-semibold" type="button"><span>Create Link</span></button>' +
       '</div>' +
-      '<div id="shareResultBox" style="padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.08);font-size:13px;color:var(--muted)">Choose the limits above, then click Create Link.</div>'
+      '<div class="py-3 px-[14px] rounded-[12px] [background:rgba(0,0,0,.38)] [border:1px_solid_rgba(255,255,255,.08)] light:[background:rgba(255,255,255,.7)] light:[border-color:var(--glass-border)] text-[13px] text-(color:--muted)" id="shareResultBox">Choose the limits above, then click Create Link.</div>'
     );
     
     var selectedTtl = 86400;
@@ -1257,7 +1260,7 @@
     var html = '<div class="pm">' +
       '<div class="pm-info"><b>' + esc(info.name) + '</b> · ' + (isDir ? 'Folder' : 'File') + '<br>Owner <b>' + esc(info.owner) + '</b> · Group <b>' + esc(info.group) + '</b> · Now <code>' + esc(info.mode) + '</code> <code>' + esc(info.symbolic) + '</code></div>' +
       grid +
-      '<div class="pm-special"><span style="color:var(--muted)">Special:</span>' +
+      '<div class="pm-special"><span class="text-(color:--muted)">Special:</span>' +
         '<label><input type="checkbox" data-b="2048">SetUID</label><label><input type="checkbox" data-b="1024">SetGID</label><label><input type="checkbox" data-b="512">Sticky</label></div>' +
       '<div class="pm-fields"><label>Octal<input id="pmOct" inputmode="numeric" maxlength="4" autocomplete="off" spellcheck="false" placeholder="644"></label>' +
         '<label>Symbolic<input id="pmSym" maxlength="10" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="rw-r--r--"></label></div>' +
@@ -1568,7 +1571,7 @@
   function filterRows() {
     var v = qInput.value.trim().toLowerCase(); clearBtn.classList.toggle('show', v.length > 0); var c = 0;
     if (v && waitRows.length) attachRest();   // matches far down the folder show at once, drawn
-    rows.forEach(function (tr) { var n = tr.getAttribute('data-n'); if (n === null) return; if (!showHidden && tr.classList.contains('dotrow')) return; var m = !v || n.indexOf(v) !== -1; tr.style.display = m ? '' : 'none'; if (m) c++; });
+    rows.forEach(function (tr) { var n = tr.getAttribute('data-n'); if (n === null) return; if (!showHidden && tr.classList.contains('dotrow')) return; var m = !v || n.indexOf(v) !== -1; if (tr._off !== !m) { tr._off = !m; tr.style.display = m ? '' : 'none'; } if (m) c++; });   // only rows that change are touched (no style work for 3000 rows per key)
     emptyEl.classList.toggle('show', c === 0 && rows.some(rowVisible));
   }
   qInput.addEventListener('input', filterRows);
@@ -1576,7 +1579,9 @@
 
   var s = document.getElementById('sort'), cur = location.search.replace(/^\?/, '');
   if (cur) for (var i = 0; i < s.options.length; i++) if (s.options[i].value === cur) s.selectedIndex = i;
-  s.addEventListener('change', function () { location.search = '?' + this.value; });
+  // Sort = the same folder with fancyindex's sort query, opened in place like any folder (no page reload)
+  function sortTo(v) { navigate(location.pathname + '?' + v, true); }
+  s.addEventListener('change', function () { sortTo(this.value); });
   sortSel = s;
 
   var viewBtn = document.getElementById('viewBtn'), viewIcon = document.getElementById('viewIcon');
@@ -1615,7 +1620,7 @@
     var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-v', o.value);
     b.innerHTML = '<span>' + esc(o.textContent) + '</span>' + tick;
     if (o.selected) b.className = 'cur';
-    b.addEventListener('click', function () { closeSortMenu(); location.search = '?' + o.value; });
+    b.addEventListener('click', function () { closeSortMenu(); sortTo(o.value); });
     sortMenu.appendChild(b);
   });
   sortBtn.parentNode.appendChild(sortMenu);
@@ -1648,7 +1653,7 @@
   var setSc = document.createElement('script');
   setSc.src = (window.ODP_BASE || (ingressPrefix + '/.fancyindex/')) + 'odp-settings.js' + (window.ODP_V || '');
   // Called by footer.html once js/odp-editor.js and js/odp-tools.js have run too: the page is built, show it
-  // (odp-base.css keeps .container hidden until now, so the raw listing is never painted).
+  // (odp-ui.css keeps .container hidden until now, so the raw listing is never painted).
   var started = false;
   X.done = function () {
     if (started) return;

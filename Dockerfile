@@ -1,7 +1,18 @@
 ARG ALPINE_VERSION=3.25
 
+# Tailwind CSS v4: compiled once on the build machine (same CSS for every architecture). fancyindex/tailwind.input.css
+# (+ odp-ui.css it imports) -> tailwind.css, the one stylesheet of the file screen.
+FROM --platform=$BUILDPLATFORM node:lts-slim AS css
+ARG TAILWIND_VERSION=4.3.5
+WORKDIR /src
+RUN npm init -y >/dev/null \
+    && npm install --no-audit --no-fund --loglevel=error tailwindcss@${TAILWIND_VERSION} @tailwindcss/cli@${TAILWIND_VERSION}
+COPY fancyindex ./fancyindex
+RUN npx @tailwindcss/cli -i fancyindex/tailwind.input.css -o /out/tailwind.css --minify \
+    && test -s /out/tailwind.css
+
 # Go web server (server/, Go migration wave 1): built on the build machine for each target architecture (no QEMU).
-# Off by default: WEB_SERVER=go in the container settings uses it instead of nginx.
+# Off by default: ODP_SERVER=go (or WEB_SERVER=go) in the container settings uses it instead of nginx.
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS web
 ARG TARGETOS
 ARG TARGETARCH
@@ -60,6 +71,9 @@ RUN sh /tmp/vendor-fetch.sh /usr/share/nginx/fancyindex/vendor && rm -f /tmp/ven
 
 # Copy FancyIndex UI & Login page
 COPY fancyindex/ /usr/share/nginx/fancyindex/
+# Built stylesheet in place of its sources (they are only inputs of the css stage)
+COPY --from=css /out/tailwind.css /usr/share/nginx/fancyindex/tailwind.css
+RUN cd /usr/share/nginx/fancyindex && rm -f tailwind.input.css odp-ui.css
 
 # Copy icon.png vào làm Favicon và iOS Homescreen Icon
 COPY icon.png /usr/share/nginx/fancyindex/icon.png

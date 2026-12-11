@@ -46,7 +46,7 @@ type config struct {
 	RealIPHeader string
 	User         string
 	Group        string
-	DavRate      float64
+	FilesRate    float64
 }
 
 func main() {
@@ -68,7 +68,7 @@ func main() {
 	flag.StringVar(&c.RealIPHeader, "real-ip-header", "X-Forwarded-For", "client IP header from trusted proxies")
 	flag.StringVar(&c.User, "user", "", "user to run as after listening (name or uid)")
 	flag.StringVar(&c.Group, "group", "", "group to run as (name or gid)")
-	flag.Float64Var(&c.DavRate, "dav-rate", 20, "requests a second per client IP on / (nginx limit_req; 0 = no limit)")
+	flag.Float64Var(&c.FilesRate, "files-rate", 100, "requests a second per client IP on / (nginx zone files_limit; 0 = no limit)")
 	check := flag.Bool("check", false, "check the settings and exit (like nginx -t)")
 	flag.Parse()
 

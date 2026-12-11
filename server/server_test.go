@@ -73,3 +73,19 @@ func TestLimiter(t *testing.T) {
 		t.Error("other client refused")
 	}
 }
+
+func TestLimiterDelay(t *testing.T) {
+	l := newLimiter(100)
+	var waits, refused int
+	for i := 0; i < 1200; i++ {
+		w, ok := l.reserve("ip", 1000, 400)
+		if !ok {
+			refused++
+		} else if w > 0 {
+			waits++
+		}
+	}
+	if refused < 150 || refused > 210 || waits < 550 || waits > 610 {
+		t.Errorf("waits %d refused %d", waits, refused)
+	}
+}
