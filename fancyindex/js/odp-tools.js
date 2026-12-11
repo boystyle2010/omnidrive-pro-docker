@@ -47,6 +47,19 @@
     var term = window.Terminal ? new Terminal({ cursorBlink: true, fontSize: 12.5, rows: 17, theme: { background: '#000000' } }) : null;
     if (term) {
       term.open(box);
+      // Fit the columns to the box (xterm defaults to 80: lines were cut off on a phone)
+      var fitCols = function () {
+        if (!document.body.contains(box)) { window.removeEventListener('resize', fitCols); return; }
+        var cs = getComputedStyle(box);
+        var avail = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
+        var dims = term._core && term._core._renderService && term._core._renderService.dimensions;
+        var cw = dims && dims.css && dims.css.cell && dims.css.cell.width;   // cell width as xterm draws it
+        if (!cw) { var scr = box.querySelector('.xterm-screen'); cw = scr ? scr.getBoundingClientRect().width / term.cols : 7.5; }
+        var cols = Math.floor(avail / cw);
+        if (cols >= 20 && cols !== term.cols) term.resize(cols, term.rows);
+      };
+      fitCols();
+      window.addEventListener('resize', fitCols);
       term.writeln('\x1b[1;36mOmniDrive Pro System Shell\x1b[0m');
       term.writeln('Working directory: \x1b[1;33m' + X.path() + '\x1b[0m');
     } else {

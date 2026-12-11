@@ -520,6 +520,21 @@ if is_true "$SMB_ENABLED"; then
     mkdir -p /var/lib/samba/private /var/log/samba /run/samba
     ROOT_WRITABLE="yes"
     is_true "$LOCK_ROOT_VAL" && ROOT_WRITABLE="no"
+    # iPhone / iPad Files app and macOS Finder: without vfs_fruit the iOS Files app lists the shares but cannot
+    # open them ("Content Unavailable"). Same modules as the Home Assistant Samba add-on (apple_compatibility_mode).
+    # Needs xattr support (ext4 / btrfs / xfs / zfs); for exFAT / NTFS disks set SMB_APPLE_COMPAT=false.
+    SMB_APPLE=""
+    if is_true "${SMB_APPLE_COMPAT:-true}"; then
+        SMB_APPLE="   vfs objects = catia fruit streams_xattr
+   fruit:aapl = yes
+   fruit:nfs_aces = no
+   fruit:metadata = stream
+   fruit:model = MacSamba
+   fruit:posix_rename = yes
+   fruit:veto_appledouble = no
+   fruit:wipe_intentionally_left_blank_rfork = yes
+   fruit:delete_empty_adfiles = yes"
+    fi
     cat <<EOF > /etc/samba/smb.conf
 [global]
    workgroup = WORKGROUP
@@ -539,6 +554,8 @@ if is_true "$SMB_ENABLED"; then
    printing = bsd
    printcap name = /dev/null
    disable spoolss = yes
+   log level = 1
+${SMB_APPLE}
 
 [OmniDrive]
    path = ${ROOT_DIR}

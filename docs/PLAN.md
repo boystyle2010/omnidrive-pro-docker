@@ -179,6 +179,11 @@ Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử th�
   web). nginx giữ như cũ (403) — sẽ bỏ ở đợt 3. Test: `server_compare_test.py` (phần go) + `go test` (`hiddenDot`).
 - Còn lại (không chặn thử thật): không có khoá chia sẻ (`lock_shared`), `propfind_invalid2` (thư viện); x/net/webdav
   trả 404 thay 403 khi hệ thống file từ chối ghi (vd ổ chỉ đọc); gzip cho file `.html` người dùng (nginx có).
+- Thử thật lần 1 (2026-12-11, chủ repo): Owlfiles (WebDAV, iPhone) tạo / xoá file OK. Ngoài lề (không thuộc Go):
+  app Tệp iPhone qua SMB thấy share nhưng mở báo "Content Unavailable" (cả share gốc lẫn share thường) → thêm
+  `vfs objects = catia fruit streams_xattr` + `fruit:*` (như add-on Samba Home Assistant, mặc định bật;
+  `SMB_APPLE_COMPAT=false` để tắt cho ổ exFAT / NTFS không có xattr) + `log level = 1`; Terminal: báo lỗi thay vì
+  im lặng, số cột vừa bề ngang (trước 80 cột → dòng bị cắt trên iPhone).
 - [ ] **Chủ repo thử thật lần 1**: image `ghcr.io/boystyle2010/omnidrive-pro-docker:dev` + `ODP_SERVER=go` — app
   WebDAV iPhone qua Tailscale, Finder, Windows (mục "Chủ repo thử thật" ở trên) + xem nhanh giao diện web. Quay lại:
   bỏ biến (về nginx) hoặc về image `:beta`.

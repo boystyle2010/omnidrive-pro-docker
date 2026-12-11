@@ -57,6 +57,10 @@ services:
       # tính năng). Bỏ dòng này (hoặc đặt nginx) để quay lại. WEB_SERVER=go cũng được.
       # - ODP_SERVER=go
 
+      # SMB cho iPhone / iPad (app Tệp) + macOS Finder: bật sẵn phần tương thích Apple (vfs_fruit). Ổ exFAT / NTFS
+      # (không có xattr) gặp lỗi ghi qua SMB thì tắt:
+      # - SMB_APPLE_COMPAT=false
+
       # Connect Hub: nếu bạn đổi cổng host bên dưới (ví dụ "8095:8090" hoặc "4450:445"),
       # khai báo lại tại đây để UI hiển thị đúng địa chỉ kết nối
       # - EXTERNAL_PORT=8090
