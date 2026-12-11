@@ -3,44 +3,55 @@
 Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1.3, 2026-12-05).
 Đánh dấu `[x]` khi xong.
 
-## ⏸️ TẠM DỪNG 2026-12-11 — đợt 1 xong, ngày mai bắt đầu đợt 2 (chủ repo chốt)
+## ⏭️ ĐỢT 2 CODE XONG 2026-12-11 (phiên 2) — chờ chủ repo thử thật lần 2
 
-**Trạng thái (cập nhật cuối phiên 2026-12-11):** nhánh `dev`, image `:dev` = `1.1.25-dev.45` (CI run 45 qua). `beta` / `main`
-không đổi. Nhánh phiên Claude `claude/jolly-ride-n3ssr3` = `dev` (thêm 1 commit gộp, không có code khác).
+**Trạng thái:** nhánh `dev` (image `:dev`, bản `1.1.25-dev.N` sau push này). `beta` / `main` không đổi. Chưa gộp
+`dev` → `beta`: chờ chủ repo thử thật lần 2 (mục "Chủ repo thử thật" bên dưới) rồi chủ repo quyết.
 
-**Đợt 1 đã hoàn thành** (chi tiết: mục "Chuyển sang Go — tiến độ đợt 1" bên dưới):
-- Máy chủ Go `server/cmd/omnidrive` thay nginx, bật bằng `ODP_SERVER=go` (mặc định vẫn nginx): đủ danh sách kiểm
-  "Những gì nginx đang làm", danh sách giống từng byte fancyindex, WebDAV đầy đủ (khoá `DAV: 1, 2`, PROPPATCH lưu
-  `/data/wpro/webdav/props.db`, COPY / MOVE ghi đè thư mục, `X-OC-Mtime`), chặn thoát share qua symlink.
-- Finder `._*` / `.DS_Store`: cho ghi, ẩn khỏi danh sách (Go).
-- Test chạy cả 2 máy chủ (`ODP_BACKEND`): nav_test, smoke, webdav_litmus, webdav_real_test (API thật + rclone),
-  server_compare_test (so nginx vs Go), share_folders_test; tất cả qua trên CI. Tốc độ Go ≈ nginx.
-- Ngoài kế hoạch, làm theo yêu cầu khi chủ repo thử thật:
-  - SMB cho app Tệp iPhone: `vfs_fruit` (`SMB_APPLE_COMPAT`), `SMB_LOG_LEVEL`; nguyên nhân "Content Unavailable" là
-    cổng (app Tệp chỉ dùng 445, máy chủ có smbd riêng) → chủ repo đổi `445:445`, mở được, ghi được trong share.
-  - Terminal: báo lỗi rõ, số cột vừa màn hình iPhone.
-  - Cửa sổ **Shared folders** (Cài đặt → Bảo mật): bật / tắt từng thư mục + Read & Write / Read only, lưu ngay,
-    WebDAV / giao diện / SMB theo luôn (`wpro_smbconf.sh --reload`).
-  - Trang **Connect** gọn lại: mỗi giao thức 1 dòng (bấm để copy), nút mở Shared folders.
-  - Shared folders + SMB: đổi quyền có tác dụng ngay với app đang kết nối (ngắt kết nối client của share đó → app
-    nối lại với quyền mới). Chủ repo thử app Tệp iPhone: OK (đôi khi phải bấm Try Again 1 lần).
-- Chủ repo đã thử thật: Owlfiles (WebDAV iPhone) tạo / xoá file; app Tệp qua SMB cổng 445 mở + ghi vào `/backup`;
-  Shared folders đổi Read only / Read & Write qua app Tệp có tác dụng ngay.
+**Đã làm (phiên 2, 2026-12-11):**
+- Việc nhỏ: bỏ dòng **Shared folders** khỏi nhóm Security trong Cài đặt (mở từ Connect như cũ, `page:shares` giữ).
+- **API Go = `omnidrive api`** (cùng binary với máy chủ web; `server/cmd/omnidrive/api*.go`): làm TOÀN BỘ route của
+  `wpro_api.py` — `auth_check` cho máy chủ web, login / logout (cookie `wpro_sess`, cùng `session.secret` +
+  `sessions.json` → đổi qua lại Python ↔ Go không bị đăng xuất, đã test bằng phiên tạo trước), Basic auth, PBKDF2
+  (2 phép băm đồng thời, đệm 5 phút), khoá 10 lần sai / 300 s (`ip|user`, `share|…`, `chpw|…`, `ip|token`,
+  `ip|homeos`), CSRF, thiết bị mới, phiên (danh sách / ack / thu hồi / xoay khoá), API token + `v1/info|list|storage|image`,
+  Sign-in from Home OS (vé HMAC v1, nonce 1 lần) + `v1/homeos_backup`, Shared folders (ghi options.json, link gốc,
+  `wpro_smbconf.sh --reload`), link chia sẻ (mật khẩu, zip thư mục, trang mật khẩu giống từng byte), zip chọn nhiều,
+  quyền (`perm_info` / `perm_set`), git_status (chạy bằng nobody), dung lượng, nhật ký, terminal (`sh -c` bằng
+  PUID / PGID, 25 s, dừng cả nhóm tiến trình), snapshot, đổi mật khẩu (`openssl` / `chpasswd` / `smbpasswd` như cũ).
+  `options.json` được đọc lại / ghi ra **giữ thứ tự khoá và định dạng y như Python** `json.dump(indent=2)` (test so từng byte).
+- **Vì sao API là tiến trình riêng (không gộp vào máy chủ web):** máy chủ web đổi sang PUID / PGID ngay sau khi mở cổng
+  (file tạo qua WebDAV phải thuộc người dùng), còn API cần root (đọc `options.json` 0600 có mã băm mật khẩu, đặt mật
+  khẩu SFTP / FTP / SMB, sửa link gốc, `smbcontrol`). Go không đổi user theo từng luồng được → 2 tiến trình như nginx +
+  Python trước đây, nhưng cả hai là Go: `auth_check` vẫn là 1 request nội bộ (Go ↔ Go, keep-alive), không còn Python.
+- **Chọn bằng biến:** `ODP_SERVER` (máy chủ web) mặc định **`go`** trên `dev` từ giờ (`nginx` để quay lại);
+  `ODP_API=go|python` (mặc định theo `ODP_SERVER`: go ↔ go, nginx ↔ python; đổi riêng được). Entrypoint bước 10 chạy
+  `omnidrive api -check` rồi `supervise`; image thiếu Go → tự về Python. HEALTHCHECK nhận cả 2 kiểu tiến trình.
+  `wpro_api.py` vẫn được ghi ra (để quay lại + để test so sánh) tới đợt 3.
+- **Test:** `api_compare_test.py` (mới) chạy API Python + API Go trên 2 bản sao dữ liệu giống nhau, gửi cùng ~300
+  request (mọi route, cả lỗi: sai mật khẩu, khoá, CSRF, JSON hỏng / quá lớn, vé Home OS hết hạn / dùng lại / sai chữ ký,
+  symlink thoát share kể cả link tới file không tồn tại) → so mã, header, JSON (bỏ giá trị ngẫu nhiên), file tải về,
+  danh sách zip; cuối cùng so options.json (từng byte), shares.json, sessions.json, tokens, audit.jsonl, thư mục
+  backup, link gốc: **1930 kiểm tra giống hệt**. Đã thử "phá" Go 1 chỗ → test bắt được. `webdav_real_test` +
+  `share_folders_test` chọn API bằng `start_api()` (`ODP_API`, mặc định theo `ODP_BACKEND`): **qua với Go web + Go API
+  (không Python), nginx + Go API, nginx + Python API, Go web + Python API**. nav_test, litmus (nginx + Go),
+  server_compare_test, smoke test, tailwind_check, css_dead, `go test` (thêm `realpath` giống Python) đều qua.
+  Thử đầu-cuối bằng Playwright: Go web + Go API thật, đăng nhập qua login.html, danh sách, Cài đặt, Shared folders: OK.
+- **Chưa test được ở sandbox:** image Docker thật (apk bị chặn) → entrypoint bước 10 với Go API, đổi PUID, `chpasswd`
+  / `smbpasswd` / `smbcontrol` thật, Home Assistant Ingress, Home OS thật.
 
-**Còn chờ chủ repo thử (không chặn đợt 2):** file lớn / nhiều ảnh / sửa rồi lưu qua WebDAV với `ODP_SERVER=go`;
-Finder; Windows; Shared folders: tắt hẳn 1 thư mục (biến mất khỏi app Tệp / WebDAV);
-SFTP / FTP với thư mục tắt / chỉ đọc (chưa test).
+**Chủ repo thử thật lần 2 (image `:dev`, KHÔNG cần đặt biến — Go là mặc định):** đăng nhập web (iPhone Safari + PWA),
+mở thư mục / tải lên / đổi tên / xoá, chia sẻ link (có mật khẩu), tải nhiều file (zip), Cài đặt → Security & Sharing
+(thiết bị, token), đổi mật khẩu (sau đó SMB / SFTP dùng mật khẩu mới), Shared folders, Terminal, Quick Zip, trong Home OS
+(đăng nhập tự động, sao lưu Home OS) + Home Assistant Ingress, app WebDAV / Finder / Windows như đợt 1. Quay lại:
+`ODP_SERVER=nginx` (nginx + API Python) hoặc `ODP_API=python` (chỉ đổi API). Đổi qua lại không bị đăng xuất.
 
-**Việc nhỏ chủ repo dặn (2026-12-11, làm đầu phiên tới):** bỏ dòng **Shared folders** khỏi nhóm Security trong
-Cài đặt (`pageHome()` trong `fancyindex/odp-settings.js`, dòng `page:shares`) vì trang Connect đã có nút mở nó. Giữ
-trang `shares` + `ODP.openSettingsPage('shares')` (Connect dùng); sửa `shares.js` / ảnh chụp nếu còn bấm từ Security.
+**Sau khi chủ repo thử OK:** gộp `dev` → `beta` (chủ repo quyết) → vài bản beta không lỗi → đợt 3 (dọn: xoá nginx +
+`wpro_api.py` + nhánh nginx trong test).
 
-**Ngày mai — bắt đầu đợt 2 (bỏ API Python, xem "Đợt 2" bên dưới):** đọc mục này + "Đợt 2"; thứ tự đề xuất:
-1. Đăng nhập + phiên + khoá sai mật khẩu + CSRF + Basic auth trong Go (đọc đúng `sessions.json` / `session.secret` /
-   `options.json` hiện có), thay `auth_check` nội bộ → đổi qua lại `ODP_SERVER` không bị đăng xuất.
-2. Các route `/__wpro_api` theo nhóm, mỗi nhóm 1 commit + test (gồm `share_folders` mới: ghi options.json, link gốc,
-   gọi `wpro_smbconf.sh --reload`).
-3. Test hiện có (đặc biệt webdav_real_test, share_folders_test) chạy với Go KHÔNG cần API Python.
+## (cũ) ⏸️ TẠM DỪNG 2026-12-11 — đợt 1 xong
+
+**Việc nhỏ chủ repo dặn (2026-12-11):** [x] bỏ dòng **Shared folders** khỏi nhóm Security trong Cài đặt (xong phiên 2).
 
 ## ⏭️ VIỆC TIẾP THEO — Go thay nginx + API Python (nhánh `dev`, chủ repo chốt 2026-12-11)
 
@@ -107,7 +118,7 @@ thay vì 3. Không làm workflow riêng: `docker-beta.yml` nhận thêm nhánh `
   - Đạt khi: nav_test + smoke test + webdav_real_test + chép 300 file qua với Go; litmus chạy cả phần locks, `KNOWN`
     của Go chỉ còn mục có lý do ghi rõ; đo tải lên / tải về file lớn + mở thư mục 3000 mục không kém nginx.
     → **Chủ repo thử thật lần 1** (app WebDAV iPhone qua Tailscale, Finder, Windows — xem dưới) với `ODP_SERVER=go`.
-- [ ] **Đợt 2 — Bỏ API Python: đăng nhập + 31 route sang Go:**
+- [x] **Đợt 2 — Bỏ API Python: đăng nhập + 31 route sang Go (code xong 2026-12-11 phiên 2, chờ thử thật lần 2 — xem đầu file):**
   - Đăng nhập: phiên `wpro_sess` (cùng `session.secret` / `sessions.json`), PBKDF2 (`pbkdf2_sha512$it$salt$hash`,
     2 phép băm đồng thời, đệm 5 phút), khoá 10 lần sai / 300 s theo `ip|user`, CSRF `X-WPro-CSRF`, token chỉ đọc,
     vé Home OS (HMAC v1, nonce 1 lần), thiết bị mới.
