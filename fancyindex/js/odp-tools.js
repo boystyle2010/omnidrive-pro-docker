@@ -59,7 +59,15 @@
       if (term) term.writeln('\r\n\x1b[1;32mroot@omnidrive:' + X.path() + '# \x1b[0m' + cmd);
       else box.textContent += '\nroot@omnidrive:' + X.path() + '# ' + cmd + '\n';
       fetch(apiUrl('exec'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: cmd, cwd: X.path() }) })
-        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          // Not JSON (proxy / sign-in error page): show the status instead of failing silently
+          return r.text().then(function (t) {
+            try { return JSON.parse(t); } catch (e) {
+              return { output: 'HTTP ' + r.status + ': ' + t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) + '\n' };
+            }
+          });
+        })
+        .catch(function (e) { return { output: 'Request failed: ' + (e && e.message || e) + '\n' }; })
         .then(function (res) {
           var out = (res.output || '(done)\n').replace(/\r?\n/g, '\r\n');
           if (term) term.write(out);
