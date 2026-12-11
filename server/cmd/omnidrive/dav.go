@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"io"
 	"io/fs"
@@ -10,9 +11,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"golang.org/x/net/webdav"
 )
@@ -23,6 +26,10 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 	full := filepath.Join(s.c.Root, filepath.FromSlash(p))
 	switch r.Method {
 	case "GET", "HEAD":
+		if !s.inShare(full) {
+			errorPage(w, http.StatusForbidden)
+			return
+		}
 		s.serveGet(w, r, p, full)
 		return
 	case "PROPFIND":
@@ -42,6 +49,10 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		errorPage(w, http.StatusForbidden)
 		return
 	}
+	if !s.inShare(full) {
+		errorPage(w, http.StatusForbidden)
+		return
+	}
 	// Destination: nginx only looks at its path (the host may be a proxy's: Home OS, Ingress, Cloudflare)
 	if d := r.Header.Get("Destination"); d != "" {
 		u, err := url.Parse(d)
@@ -58,7 +69,7 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 			errorPage(w, http.StatusForbidden)
 			return
 		}
-		if dp == "/" {
+		if dp == "/" || !s.inShare(filepath.Join(s.c.Root, filepath.FromSlash(dp))) {
 			errorPage(w, http.StatusForbidden)
 			return
 		}
@@ -82,7 +93,38 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 	}
 	h := &webdav.Handler{FileSystem: &davFS{s: s, st: st}, LockSystem: s.locks}
 	r.URL.Path = p
+	// X-OC-Mtime (ownCloud / Nextcloud clients, rclone vendor=owncloud): keep the client's modification time, so a
+	// sync tool sees an edit that keeps the size. Applied once the upload is in place.
+	if mt := r.Header.Get("X-OC-Mtime"); st.put && mt != "" {
+		if sec, err := strconv.ParseInt(strings.SplitN(mt, ".", 2)[0], 10, 64); err == nil && sec > 0 {
+			w = &mtimeWriter{ResponseWriter: w, file: full, mtime: time.Unix(sec, 0)}
+		}
+	}
 	h.ServeHTTP(w, r)
+}
+
+type mtimeWriter struct {
+	http.ResponseWriter
+	file  string
+	mtime time.Time
+	done  bool
+}
+
+func (m *mtimeWriter) WriteHeader(code int) {
+	if !m.done {
+		m.done = true
+		if code >= 200 && code < 300 && os.Chtimes(m.file, m.mtime, m.mtime) == nil {
+			m.Header().Set("X-OC-Mtime", "accepted")
+		}
+	}
+	m.ResponseWriter.WriteHeader(code)
+}
+
+func (m *mtimeWriter) Write(b []byte) (int, error) {
+	if !m.done {
+		m.WriteHeader(http.StatusOK)
+	}
+	return m.ResponseWriter.Write(b)
 }
 
 func (s *server) serveGet(w http.ResponseWriter, r *http.Request, p, full string) {
@@ -153,7 +195,11 @@ func (d *davFS) resolve(name string) (string, error) {
 	if strings.IndexByte(name, 0) >= 0 {
 		return "", os.ErrInvalid
 	}
-	return filepath.Join(d.s.c.Root, filepath.FromSlash(path.Clean("/"+name))), nil
+	p := filepath.Join(d.s.c.Root, filepath.FromSlash(path.Clean("/"+name)))
+	if !d.s.inShare(p) {
+		return "", os.ErrPermission
+	}
+	return p, nil
 }
 
 func (d *davFS) Mkdir(_ context.Context, name string, _ os.FileMode) error {
@@ -170,13 +216,13 @@ func (d *davFS) OpenFile(_ context.Context, name string, flag int, _ os.FileMode
 		return nil, err
 	}
 	if flag&os.O_CREATE != 0 && flag&os.O_TRUNC != 0 && flag&(os.O_WRONLY|os.O_RDWR) != 0 {
-		return d.newUpload(p)
+		return d.newUpload(p, name)
 	}
 	f, err := os.OpenFile(p, flag, 0o664)
 	if err != nil {
 		return nil, err
 	}
-	return &davFile{File: f, fs: d, dir: p}, nil
+	return &davFile{File: f, fs: d, dir: p, name: name}, nil
 }
 
 func (d *davFS) RemoveAll(_ context.Context, name string) error {
@@ -187,7 +233,11 @@ func (d *davFS) RemoveAll(_ context.Context, name string) error {
 	if p == filepath.Clean(d.s.c.Root) {
 		return os.ErrPermission
 	}
-	return os.RemoveAll(p)
+	err = os.RemoveAll(p)
+	if err == nil {
+		d.s.props.removed(name)
+	}
+	return err
 }
 
 func (d *davFS) Rename(_ context.Context, oldName, newName string) error {
@@ -199,7 +249,11 @@ func (d *davFS) Rename(_ context.Context, oldName, newName string) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(o, n)
+	if err := os.Rename(o, n); err != nil {
+		return err
+	}
+	d.s.props.moved(oldName, newName)
+	return nil
 }
 
 func (d *davFS) Stat(_ context.Context, name string) (os.FileInfo, error) {
@@ -226,8 +280,21 @@ func (i davInfo) ContentType(context.Context) (string, error) {
 
 type davFile struct {
 	*os.File
-	fs  *davFS
-	dir string
+	fs   *davFS
+	dir  string
+	name string
+}
+
+// Dead properties (PROPPATCH), kept in the server's property store under the WebDAV path.
+func (f *davFile) DeadProps() (map[xml.Name]webdav.Property, error) {
+	return f.fs.s.props.get(f.name), nil
+}
+func (f *davFile) Patch(p []webdav.Proppatch) ([]webdav.Propstat, error) {
+	return f.fs.s.props.patch(f.name, p)
+}
+func (u *upload) DeadProps() (map[xml.Name]webdav.Property, error) { return u.props.get(u.name), nil }
+func (u *upload) Patch(p []webdav.Proppatch) ([]webdav.Propstat, error) {
+	return u.props.patch(u.name, p)
 }
 
 // Readdir follows links (shares at the root are links to folders) and hides what the listing hides.
@@ -261,12 +328,14 @@ func (f *davFile) Stat() (os.FileInfo, error) {
 // upload: a new file's content goes to a temporary file next to it, renamed into place on Close.
 type upload struct {
 	*os.File
+	name   string
+	props  *propStore
 	target string
 	st     *bodyState
 	closed bool
 }
 
-func (d *davFS) newUpload(target string) (webdav.File, error) {
+func (d *davFS) newUpload(target, name string) (webdav.File, error) {
 	if fi, err := os.Stat(target); err == nil && fi.IsDir() {
 		return nil, &os.PathError{Op: "open", Path: target, Err: syscall.EISDIR}
 	}
@@ -280,7 +349,7 @@ func (d *davFS) newUpload(target string) (webdav.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &upload{File: f, target: target, st: d.st}, nil
+	return &upload{File: f, name: name, props: d.s.props, target: target, st: d.st}, nil
 }
 
 func (u *upload) Readdir(int) ([]os.FileInfo, error) { return nil, os.ErrInvalid }

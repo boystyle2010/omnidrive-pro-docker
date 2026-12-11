@@ -28,6 +28,7 @@ type server struct {
 	proxy    *httputil.ReverseProxy
 	authHTTP *http.Client
 	locks    webdav.LockSystem
+	props    *propStore
 	trusted  []*net.IPNet
 	ui       *staticFiles
 
@@ -52,7 +53,7 @@ func newServer(c config) (*server, error) {
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return nil, fmt.Errorf("tls-cert and tls-key go together")
 	}
-	s := &server{c: c, locks: webdav.NewMemLS(), ui: newStaticFiles(c.UIDir)}
+	s := &server{c: c, locks: webdav.NewMemLS(), ui: newStaticFiles(c.UIDir), props: newPropStore(c.Props, c.Root)}
 	for _, p := range strings.Split(c.TrustedProxy, ",") {
 		p = strings.TrimSpace(p)
 		if p == "" || strings.EqualFold(p, "none") {
@@ -502,9 +503,10 @@ type recorder struct {
 }
 
 func (r *recorder) WriteHeader(code int) {
-	if !r.wroteHeader {
-		r.status, r.wroteHeader = code, true
+	if r.wroteHeader { // x/net/webdav can write a second status after an error; the first one was sent
+		return
 	}
+	r.status, r.wroteHeader = code, true
 	r.ResponseWriter.WriteHeader(code)
 }
 

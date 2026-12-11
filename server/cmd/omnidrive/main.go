@@ -1,4 +1,4 @@
-// omnidrive-web: the OmniDrive Pro web server in one Go binary (Go migration, wave 1).
+// omnidrive: the OmniDrive Pro web server in one Go binary (Go migration, wave 1).
 //
 // It takes over nginx's job and keeps the Python API as it is:
 //   - WebDAV on / (PROPFIND, PUT, MKCOL, COPY, MOVE, DELETE, LOCK, UNLOCK, OPTIONS)
@@ -47,6 +47,7 @@ type config struct {
 	User         string
 	Group        string
 	FilesRate    float64
+	Props        string
 }
 
 func main() {
@@ -69,6 +70,7 @@ func main() {
 	flag.StringVar(&c.User, "user", "", "user to run as after listening (name or uid)")
 	flag.StringVar(&c.Group, "group", "", "group to run as (name or gid)")
 	flag.Float64Var(&c.FilesRate, "files-rate", 100, "requests a second per client IP on / (nginx zone files_limit; 0 = no limit)")
+	flag.StringVar(&c.Props, "props", "", "file keeping WebDAV properties (PROPPATCH); empty = in memory only")
 	check := flag.Bool("check", false, "check the settings and exit (like nginx -t)")
 	flag.Parse()
 
@@ -83,7 +85,7 @@ func main() {
 		log.Fatalf("settings: %v", err)
 	}
 	if *check {
-		fmt.Println("omnidrive-web: settings are valid")
+		fmt.Println("omnidrive: settings are valid")
 		return
 	}
 
@@ -124,7 +126,7 @@ func main() {
 		_ = hs.Shutdown(ctx)
 		close(done)
 	}()
-	log.Printf("omnidrive-web listening on %s (root %s, api %s)", c.Listen, c.Root, c.API)
+	log.Printf("omnidrive listening on %s (root %s, api %s)", c.Listen, c.Root, c.API)
 	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("serve: %v", err)
 	}

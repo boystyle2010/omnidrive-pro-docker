@@ -1,0 +1,188 @@
+package main
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"log"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"golang.org/x/net/webdav"
+)
+
+// propStore keeps WebDAV dead properties (PROPPATCH) per path, in one JSON file (/data/wpro/props.db). They follow
+// their file on MOVE / rename and go away with it on DELETE. nginx dav-ext had no PROPPATCH at all: Finder, Windows
+// and some sync apps set properties and give up (or keep retrying) when the server refuses.
+type propStore struct {
+	mu   sync.Mutex
+	file string
+	m    map[string]map[xml.Name]webdav.Property
+}
+
+type savedProp struct {
+	Space    string `json:"ns"`
+	Local    string `json:"name"`
+	Lang     string `json:"lang,omitempty"`
+	InnerXML string `json:"xml"`
+}
+
+const maxPropBytes = 64 << 10 // one property value; the whole file stays small
+
+func newPropStore(file, root string) *propStore {
+	ps := &propStore{file: file, m: map[string]map[xml.Name]webdav.Property{}}
+	if file == "" {
+		return ps
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return ps
+	}
+	var saved map[string][]savedProp
+	if err := json.Unmarshal(data, &saved); err != nil {
+		log.Printf("props: %s unreadable, starting empty: %v", file, err)
+		return ps
+	}
+	for p, list := range saved {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p))); err != nil {
+			continue // file removed some other way (SMB, SFTP, terminal...)
+		}
+		props := map[xml.Name]webdav.Property{}
+		for _, sp := range list {
+			n := xml.Name{Space: sp.Space, Local: sp.Local}
+			props[n] = webdav.Property{XMLName: n, Lang: sp.Lang, InnerXML: []byte(sp.InnerXML)}
+		}
+		ps.m[p] = props
+	}
+	return ps
+}
+
+// save writes the whole store (called with mu held): temporary file + rename, never half written.
+func (ps *propStore) save() {
+	if ps.file == "" {
+		return
+	}
+	out := make(map[string][]savedProp, len(ps.m))
+	for p, props := range ps.m {
+		for _, pr := range props {
+			out[p] = append(out[p], savedProp{pr.XMLName.Space, pr.XMLName.Local, pr.Lang, string(pr.InnerXML)})
+		}
+	}
+	data, _ := json.Marshal(out)
+	tmp := ps.file + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		log.Printf("props: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, ps.file); err != nil {
+		log.Printf("props: %v", err)
+	}
+}
+
+func propKey(name string) string { return path.Clean("/" + name) }
+
+func (ps *propStore) get(name string) map[xml.Name]webdav.Property {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	src := ps.m[propKey(name)]
+	out := make(map[xml.Name]webdav.Property, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func (ps *propStore) patch(name string, patches []webdav.Proppatch) ([]webdav.Propstat, error) {
+	key := propKey(name)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	// all or nothing (RFC 4918 9.2): refuse the whole request if one value is too large
+	for _, pp := range patches {
+		for _, p := range pp.Props {
+			if !pp.Remove && len(p.InnerXML) > maxPropBytes {
+				return failAll(patches, http.StatusInsufficientStorage), nil
+			}
+		}
+	}
+	props := ps.m[key]
+	if props == nil {
+		props = map[xml.Name]webdav.Property{}
+	}
+	st := webdav.Propstat{Status: http.StatusOK}
+	for _, pp := range patches {
+		for _, p := range pp.Props {
+			if pp.Remove {
+				delete(props, p.XMLName)
+			} else {
+				props[p.XMLName] = p
+			}
+			st.Props = append(st.Props, webdav.Property{XMLName: p.XMLName})
+		}
+	}
+	if len(props) == 0 {
+		delete(ps.m, key)
+	} else {
+		ps.m[key] = props
+	}
+	ps.save()
+	return []webdav.Propstat{st}, nil
+}
+
+func failAll(patches []webdav.Proppatch, code int) []webdav.Propstat {
+	st := webdav.Propstat{Status: code}
+	for _, pp := range patches {
+		for _, p := range pp.Props {
+			st.Props = append(st.Props, webdav.Property{XMLName: p.XMLName})
+		}
+	}
+	return []webdav.Propstat{st}
+}
+
+func under(key, dir string) bool { return key == dir || dir == "/" || strings.HasPrefix(key, dir+"/") }
+
+// moved: the properties of a file or folder (and everything inside) go with it.
+func (ps *propStore) moved(oldName, newName string) {
+	o, n := propKey(oldName), propKey(newName)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	changed := false
+	for k := range ps.m { // the destination was replaced: its old properties go
+		if under(k, n) {
+			delete(ps.m, k)
+			changed = true
+		}
+	}
+	moving := map[string]map[xml.Name]webdav.Property{}
+	for k, v := range ps.m {
+		if under(k, o) {
+			moving[k] = v
+		}
+	}
+	for k, v := range moving {
+		delete(ps.m, k)
+		ps.m[n+strings.TrimPrefix(k, o)] = v
+		changed = true
+	}
+	if changed {
+		ps.save()
+	}
+}
+
+func (ps *propStore) removed(name string) {
+	key := propKey(name)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	changed := false
+	for k := range ps.m {
+		if under(k, key) {
+			delete(ps.m, k)
+			changed = true
+		}
+	}
+	if changed {
+		ps.save()
+	}
+}

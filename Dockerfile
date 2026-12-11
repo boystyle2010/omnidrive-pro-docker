@@ -20,7 +20,7 @@ WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/omnidrive-web .
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/omnidrive ./cmd/omnidrive
 
 FROM alpine:${ALPINE_VERSION}
 
@@ -85,14 +85,14 @@ RUN ODP_BUILD=$(cd /usr/share/nginx/fancyindex && find . -type f | sort | xargs 
     && sed -i "s/__ODP_BUILD__/${ODP_BUILD}/g" /usr/share/nginx/fancyindex/header.html /usr/share/nginx/fancyindex/footer.html \
     && grep -q "content=\"${ODP_BUILD}\"" /usr/share/nginx/fancyindex/header.html && echo "UI build id: ${ODP_BUILD}"
 
-COPY --from=web /out/omnidrive-web /usr/local/bin/omnidrive-web
+COPY --from=web /out/omnidrive /usr/local/bin/omnidrive
 
 # Copy script khởi chạy và làm sạch ký tự xuống dòng
 COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-    CMD (pgrep nginx >/dev/null || pgrep -x omnidrive-web >/dev/null) && pgrep -f wpro_api.py >/dev/null || exit 1
+    CMD (pgrep nginx >/dev/null || pgrep -x omnidrive >/dev/null) && pgrep -f wpro_api.py >/dev/null || exit 1
 
 EXPOSE 8090 445 2222 2121 21000-21002
 
