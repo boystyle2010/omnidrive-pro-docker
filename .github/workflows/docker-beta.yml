@@ -9,7 +9,7 @@ name: OmniDrive Pro Docker - Beta / dev image (branches beta, dev)
 #
 # Branch "dev" (Go migration, docs/PLAN.md): same checks + build, image ":dev" (+ ":dev-<sha7>"), version
 # "<next patch>-dev.<run>", NO pre-release (AppManager / update checks never see it). Every test runs on both web
-# servers: nginx and the Go server (ODP_BACKEND=go).
+# servers: nginx and the Go server (ODP_BACKEND=go), and with both APIs (Python, Go: ODP_API=go).
 
 on:
   push:
@@ -76,8 +76,13 @@ jobs:
           PATH="$PATH:/usr/sbin" python3 .github/scripts/server_compare_test.py "$WORK/vendor"
           PATH="$PATH:/usr/sbin" ODP_BACKEND=go NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/nav_test.py "$WORK/vendor"
           PATH="$PATH:/usr/sbin" ODP_BACKEND=go python3 .github/scripts/webdav_litmus.py
+          # Go web server + Go API (ODP_BACKEND=go picks ODP_API=go too): no Python at all
           PATH="$PATH:/usr/sbin" ODP_BACKEND=go python3 .github/scripts/webdav_real_test.py
           PATH="$PATH:/usr/sbin" ODP_BACKEND=go python3 .github/scripts/share_folders_test.py
+          # Go API (wave 2, "omnidrive api"): every route answers like the Python API; then nginx in front of the Go API
+          python3 .github/scripts/api_compare_test.py
+          PATH="$PATH:/usr/sbin" ODP_API=go python3 .github/scripts/webdav_real_test.py
+          PATH="$PATH:/usr/sbin" ODP_API=go python3 .github/scripts/share_folders_test.py
 
       - name: "🏷️ Tags"
         id: meta

@@ -54,6 +54,46 @@ def free_port():
         return so.getsockname()[1]
 
 
+# ODP_API=python | go picks the API (default: go with ODP_BACKEND=go, else python). The Go API is the same binary
+# as the Go web server ("omnidrive api", server/cmd/omnidrive/api*.go).
+API_KIND = (os.environ.get("ODP_API") or ("go" if N.BACKEND == "go" else "python")).lower()
+
+
+def start_api(work, www, data, cfg, env=None, mnt=None, defaults=None, smbconf=None, kind=None):
+    """Starts the API on a free port with its data in the temp folder: the Python API exactly as entrypoint.sh
+    writes it (only its data paths changed), or the Go API with the same paths as flags. Returns (process, port)."""
+    kind = kind or API_KIND
+    port = free_port()
+    env = dict(os.environ, **(env or {}))
+    if kind == "go":
+        args = [N.go_binary(work), "api", "-listen", "127.0.0.1:%d" % port, "-root", www, "-data", data, "-config", cfg,
+                "-mnt", mnt or os.path.join(work, "no-mnt"), "-host-root", os.path.join(work, "no-host-root"),
+                "-default-dirs", ",".join(defaults or ()), "-smbconf", smbconf or os.path.join(work, "no-smbconf.sh")]
+        proc = subprocess.Popen(args, env=env)
+    else:
+        code = entry_block("cat << 'PYEOF' > /usr/local/bin/wpro_api.py", "PYEOF")
+        consts = [("ROOT_DIR", www), ("DATA_DIR", data), ("CONFIG_PATH", cfg), ("MNT_DIR", mnt or os.path.join(work, "no-mnt"))]
+        for const, val in consts:
+            code, n = re.subn(r'^%s = "[^"]*"$' % const, '%s = %r' % (const, val), code, count=1, flags=re.M)
+            assert n == 1, const
+        code, n = re.subn(r"^SHARE_DEFAULT_DIRS = \(.*\)$", "SHARE_DEFAULT_DIRS = %r" % (tuple(defaults or ()),), code, count=1, flags=re.M)
+        assert n == 1, "SHARE_DEFAULT_DIRS"
+        code = code.replace('"/usr/local/bin/wpro_smbconf.sh"', repr(smbconf or os.path.join(work, "no-smbconf.sh")))
+        code = code.replace('"/host_root"', repr(os.path.join(work, "no-host-root")))
+        api_py = os.path.join(work, "wpro_api_%d.py" % port)
+        open(api_py, "w").write(code)
+        proc = subprocess.Popen([sys.executable, api_py, str(port)], env=env)
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.2).close()
+            break
+        except OSError:
+            if proc.poll() is not None:
+                raise RuntimeError("the %s API did not start" % kind)
+            time.sleep(0.05)
+    return proc, port
+
+
 def req(method, path, user=None, pw=None, body=None, headers=None, cookie=None):
     h = dict(headers or {})
     if user:
@@ -250,25 +290,13 @@ def main():
                               {"name": "docs", "path": SHARES["docs"], "read_only": True},
                               {"name": "private", "path": SHARES["private"], "allowed_users": ["admin"]}]},
                   open(cfg, "w"))
-        # The API as entrypoint.sh writes it, with its data paths moved into the temp folder
-        code = entry_block("cat << 'PYEOF' > /usr/local/bin/wpro_api.py", "PYEOF")
-        for const, val in (("ROOT_DIR", www), ("DATA_DIR", data), ("CONFIG_PATH", cfg)):
-            code, n = re.subn(r'^%s = "[^"]*"$' % const, '%s = %r' % (const, val), code, count=1, flags=re.M)
-            assert n == 1, const
-        api_py = os.path.join(work, "wpro_api.py")
-        open(api_py, "w").write(code)
-        api_port = free_port()
-        api = subprocess.Popen([sys.executable, api_py, str(api_port)], env=dict(os.environ, LOCK_ROOT="true", RUN_AS_ROOT="true"))
+        # The API as entrypoint.sh writes it (or the Go API), with its data paths in the temp folder
+        print("api:", API_KIND)
+        api, api_port = start_api(work, www, data, cfg, env={"LOCK_ROOT": "true", "RUN_AS_ROOT": "true"})
         lock_rules = entry_block("    ROOT_LOCK_RULES=$(cat <<'LOCKEOF'", "LOCKEOF")
         print("server:", N.BACKEND)
         nginx = N.start_server(site, www, api_port, ROOT_LOCK_RULES=lock_rules, MAX_UPLOAD="0", DOTFILES_RULE="")
-        for _ in range(50):
-            try:
-                socket.create_connection(("127.0.0.1", api_port), 0.2).close()
-                break
-            except OSError:
-                time.sleep(0.1)
-        time.sleep(0.5)
+        time.sleep(0.3)
         part_api()
         part_rclone(work)
         err = open(os.path.join(site, "error.log")).read() if os.path.exists(os.path.join(site, "error.log")) else ""

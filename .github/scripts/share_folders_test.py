@@ -206,27 +206,13 @@ def main():
         json.dump({"users": [{"username": u, "role": "admin" if u == "admin" else "user", "password_hash": W.pbkdf2(PW[u])} for u in ("admin", "alice", "carol")],
                    "shares": [{"name": "media", "path": os.path.join(disk, "media")},
                               {"name": "docs", "path": os.path.join(disk, "docs"), "read_only": True}]}, open(cfg, "w"))
-        code = W.entry_block("cat << 'PYEOF' > /usr/local/bin/wpro_api.py", "PYEOF")
-        for const, val in (("ROOT_DIR", www), ("DATA_DIR", os.path.join(site, "data")), ("CONFIG_PATH", cfg), ("MNT_DIR", os.path.join(disk, "mnt"))):
-            code, n = re.subn(r'^%s = "[^"]*"$' % const, '%s = %r' % (const, val), code, count=1, flags=re.M)
-            assert n == 1, const
-        code, n = re.subn(r"^SHARE_DEFAULT_DIRS = \(.*\)$", "SHARE_DEFAULT_DIRS = %r" % ((os.path.join(disk, "storage"), os.path.join(disk, "backup")),), code, count=1, flags=re.M)
-        assert n == 1, "SHARE_DEFAULT_DIRS"
-        code = code.replace('"/usr/local/bin/wpro_smbconf.sh"', repr(os.path.join(work, "no-smbconf.sh")))
-        api_py = os.path.join(work, "wpro_api.py")
-        open(api_py, "w").write(code)
-        api_port = W.free_port()
-        api = subprocess.Popen([sys.executable, api_py, str(api_port)], env=dict(os.environ, LOCK_ROOT="true", RUN_AS_ROOT="true"))
+        print("api:", W.API_KIND)
+        api, api_port = W.start_api(work, www, os.path.join(site, "data"), cfg, env={"LOCK_ROOT": "true", "RUN_AS_ROOT": "true"},
+                                    mnt=os.path.join(disk, "mnt"), defaults=(os.path.join(disk, "storage"), os.path.join(disk, "backup")))
         lock_rules = W.entry_block("    ROOT_LOCK_RULES=$(cat <<'LOCKEOF'", "LOCKEOF")
         print("server:", N.BACKEND)
         srv = N.start_server(site, www, api_port, ROOT_LOCK_RULES=lock_rules, MAX_UPLOAD="0", DOTFILES_RULE="")
-        for _ in range(50):
-            try:
-                socket.create_connection(("127.0.0.1", api_port), 0.2).close()
-                break
-            except OSError:
-                time.sleep(0.1)
-        time.sleep(0.5)
+        time.sleep(0.3)
         run(work, disk, cfg)
         smbconf(work, cfg, disk)
         if FAILS:
