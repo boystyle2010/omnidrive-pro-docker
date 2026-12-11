@@ -523,6 +523,9 @@ if is_true "$SMB_ENABLED"; then
     # iPhone / iPad Files app and macOS Finder: without vfs_fruit the iOS Files app lists the shares but cannot
     # open them ("Content Unavailable"). Same modules as the Home Assistant Samba add-on (apple_compatibility_mode).
     # Needs xattr support (ext4 / btrfs / xfs / zfs); for exFAT / NTFS disks set SMB_APPLE_COMPAT=false.
+    # Samba log detail (/var/log/samba/log.smbd): 1 = errors; 3 = every request + its NT_STATUS (to find why a
+    # client fails; noisy, set it back afterwards)
+    SMB_LOG_LEVEL="${SMB_LOG_LEVEL:-1}"; [[ "$SMB_LOG_LEVEL" =~ ^[0-9]{1,2}$ ]] || SMB_LOG_LEVEL=1
     SMB_APPLE=""
     if is_true "${SMB_APPLE_COMPAT:-true}"; then
         SMB_APPLE="   vfs objects = catia fruit streams_xattr
@@ -554,7 +557,7 @@ if is_true "$SMB_ENABLED"; then
    printing = bsd
    printcap name = /dev/null
    disable spoolss = yes
-   log level = 1
+   log level = ${SMB_LOG_LEVEL}
 ${SMB_APPLE}
 
 [OmniDrive]
