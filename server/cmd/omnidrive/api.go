@@ -1,0 +1,1466 @@
+package main
+
+// "omnidrive api": the OmniDrive Pro API in Go (Go migration, wave 2), in place of the Python API that
+// entrypoint.sh writes to /usr/local/bin/wpro_api.py. Same routes, answers and data files, so either one can run
+// and the web server (nginx or Go) does not notice which.
+//
+// It runs as its own process, as root, on 127.0.0.1 like the Python API: it reads options.json (0600, password
+// hashes), sets SFTP / FTP / SMB passwords and Samba shares, while the web server has switched to PUID / PGID so
+// every file it writes belongs to the user. Commands on user files (zip, du, terminal) run as PUID / PGID.
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+type apiConfig struct {
+	Listen       string
+	Root         string
+	DataDir      string
+	ConfigPath   string
+	MntDir       string
+	HostRoot     string
+	DefaultDirs  []string
+	SMBConf      string
+	ComposeScrub string
+
+	Terminal    bool
+	RunAsRoot   bool
+	LockRoot    bool
+	UID, GID    uint32
+	ShareZipMax int64
+}
+
+type apiServer struct {
+	c apiConfig
+
+	cfg   configCache
+	cfgMu sync.Mutex // edits of options.json
+
+	sess      sessionStore
+	pw        pwCache
+	pbkdf2Sem chan struct{}
+	fails     lockout
+
+	tokMu  sync.Mutex
+	hosMu  sync.Mutex
+	nonces map[string]int64
+
+	shareMu sync.Mutex
+	zipMu   sync.Mutex
+	zipJobs map[string]*zipJob
+
+	storMu  sync.Mutex
+	storage map[string]*storageHit
+
+	auditMu sync.Mutex
+}
+
+func envTrue(k, def string) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(k)))
+	if _, ok := os.LookupEnv(k); !ok {
+		v = def
+	}
+	return v == "true" || v == "1" || v == "yes" || v == "on"
+}
+
+func envInt(k string, def int) int {
+	if v, ok := os.LookupEnv(k); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func runAPI(args []string) {
+	fs := flag.NewFlagSet("api", flag.ExitOnError)
+	c := apiConfig{}
+	var defaults string
+	fs.StringVar(&c.Listen, "listen", "127.0.0.1:8098", "address to listen on")
+	fs.StringVar(&c.Root, "root", "/var/webdav_root", "folder with one link per share")
+	fs.StringVar(&c.DataDir, "data", "/data/wpro", "sessions, share links, tokens, audit log")
+	fs.StringVar(&c.ConfigPath, "config", "/data/options.json", "users and shares")
+	fs.StringVar(&c.MntDir, "mnt", "/mnt", "auto-shared mounts (admins only until declared)")
+	fs.StringVar(&c.HostRoot, "host-root", "/host_root", "host file system for the host_system share")
+	fs.StringVar(&defaults, "default-dirs", "/storage,/media,/share,/backup", "folders offered in Settings -> Shared folders")
+	fs.StringVar(&c.SMBConf, "smbconf", "/usr/local/bin/wpro_smbconf.sh", "writes smb.conf; --reload <share> after a change")
+	fs.StringVar(&c.ComposeScrub, "compose-scrub", "/usr/local/bin/wpro_compose_scrub.py", "removes OMNI_PASS from docker-compose after a password change")
+	check := fs.Bool("check", false, "check the settings and exit")
+	_ = fs.Parse(args)
+	for _, d := range strings.Split(defaults, ",") {
+		if d = strings.TrimSpace(d); d != "" {
+			c.DefaultDirs = append(c.DefaultDirs, d)
+		}
+	}
+	c.Root = filepath.Clean(c.Root)
+	c.Terminal = envTrue("ENABLE_TERMINAL", "false")
+	c.RunAsRoot = envTrue("RUN_AS_ROOT", "false")
+	c.LockRoot = envTrue("LOCK_ROOT", "true")
+	uid, gid := envInt("PUID", 1000), envInt("PGID", 1000)
+	if _, err := strconv.Atoi(os.Getenv("PUID")); os.Getenv("PUID") != "" && err != nil {
+		uid, gid = 1000, 1000
+	}
+	if _, err := strconv.Atoi(os.Getenv("PGID")); os.Getenv("PGID") != "" && err != nil {
+		uid, gid = 1000, 1000
+	}
+	c.UID, c.GID = uint32(uid), uint32(gid)
+	c.ShareZipMax = int64(envInt("SHARE_ZIP_MAX_MB", 2048)) * 1024 * 1024
+
+	a, err := newAPIServer(c)
+	if err != nil {
+		log.Fatalf("api: %v", err)
+	}
+	if *check {
+		fmt.Println("omnidrive api: settings are valid")
+		return
+	}
+	ln, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		log.Fatalf("api listen: %v", err)
+	}
+	hs := &http.Server{Handler: a, ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10,
+		ErrorLog: log.New(quietErrors{}, "", 0)}
+	log.Printf("omnidrive api listening on %s (root %s, data %s)", c.Listen, c.Root, c.DataDir)
+	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("api serve: %v", err)
+	}
+}
+
+func newAPIServer(c apiConfig) (*apiServer, error) {
+	if !isDir(c.Root) {
+		return nil, fmt.Errorf("root %s is not a folder", c.Root)
+	}
+	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
+		return nil, err
+	}
+	a := &apiServer{c: c, pbkdf2Sem: make(chan struct{}, 2), nonces: map[string]int64{}, zipJobs: map[string]*zipJob{},
+		storage: map[string]*storageHit{}}
+	a.fails.fails = map[string][]time.Time{}
+	a.pw.m = map[string]time.Time{}
+	a.pw.key = []byte(tokenHex(32))
+	if err := a.loadSecret(); err != nil {
+		return nil, fmt.Errorf("session secret: %v", err)
+	}
+	a.loadSessions()
+	return a, nil
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// One request
+
+type apiReq struct {
+	a     *apiServer
+	w     http.ResponseWriter
+	r     *http.Request
+	route string
+	q     url.Values
+	ip    string
+	sid   string
+}
+
+// qget is parse_qs(...).get(k, [def])[0]: blank values do not count.
+func (q *apiReq) qget(k, def string) string {
+	for _, v := range q.q[k] {
+		if v != "" {
+			return v
+		}
+	}
+	return def
+}
+
+func (a *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ip := r.Header.Get("X-Real-IP")
+	if ip == "" {
+		ip, _, _ = net.SplitHostPort(r.RemoteAddr)
+	}
+	q, _ := url.ParseQuery(r.URL.RawQuery)
+	rq := &apiReq{a: a, w: w, r: r, route: r.URL.Path, q: q, ip: ip}
+	defer func() {
+		if e := recover(); e != nil {
+			if e == http.ErrAbortHandler {
+				panic(e)
+			}
+			log.Printf("api: %s %s: %v", r.Method, r.URL.Path, e)
+			rq.json(map[string]any{"ok": false, "error": "Internal error"}, 500, nil)
+		}
+	}()
+	switch r.Method {
+	case http.MethodGet:
+		rq.get()
+	case http.MethodPost:
+		rq.post()
+	default:
+		w.Header().Set("Content-Type", "text/html;charset=utf-8")
+		w.WriteHeader(http.StatusNotImplemented)
+		io.WriteString(w, "Unsupported method ('"+r.Method+"')\n")
+	}
+}
+
+func (q *apiReq) json(v any, code int, extra map[string]string) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	body := bytes.TrimRight(b.Bytes(), "\n")
+	h := q.w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	for k, v := range extra {
+		h.Set(k, v)
+	}
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	q.w.WriteHeader(code)
+	q.w.Write(body)
+}
+
+func (q *apiReq) shareGone(code int, text string) {
+	h := q.w.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Content-Length", strconv.Itoa(len(text)))
+	q.w.WriteHeader(code)
+	io.WriteString(q.w, text)
+}
+
+const linkGone = "Share link expired or invalid."
+
+// authUser: the web session cookie, else Basic auth (with the wrong-password lockout); sets q.sid for a session.
+func (q *apiReq) authUser() string {
+	q.sid = ""
+	a := q.a
+	if c, err := q.r.Cookie("wpro_sess"); err == nil && c.Value != "" {
+		if u, sid := a.verifySession(c.Value, q.ip); u != "" {
+			q.sid = sid
+			return u
+		}
+	}
+	h := q.r.Header.Get("Authorization")
+	if strings.HasPrefix(h, "Basic ") {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(h[6:]))
+		if err != nil || !utf8.Valid(raw) {
+			return ""
+		}
+		uname, upass, ok := strings.Cut(string(raw), ":")
+		if !ok {
+			return ""
+		}
+		key := q.ip + "|" + strings.ToLower(uname)
+		if a.fails.locked(key) {
+			return ""
+		}
+		if a.verifyCredentials(uname, upass) {
+			a.fails.ok(key)
+			return uname
+		}
+		a.fails.failed(key)
+	}
+	return ""
+}
+
+// tokenUser: a Bearer API token, only for the read-only /__wpro_api/v1/* routes.
+func (q *apiReq) tokenUser() string {
+	h := q.r.Header.Get("Authorization")
+	if !strings.HasPrefix(h, "Bearer ") {
+		return ""
+	}
+	key := q.ip + "|token"
+	if q.a.fails.locked(key) {
+		return ""
+	}
+	if owner := q.a.tokenLookup(strings.TrimSpace(h[7:]), q.ip); owner != "" {
+		q.a.fails.ok(key)
+		return owner
+	}
+	q.a.fails.failed(key)
+	return ""
+}
+
+func (q *apiReq) isHTTPS() bool {
+	return strings.ToLower(q.r.Header.Get("X-Forwarded-Proto")) == "https" ||
+		strings.Contains(strings.ToLower(q.r.Header.Get("CF-Visitor")), "https") || q.a.config().truthy("ssl", false)
+}
+
+func (q *apiReq) sessionCookie(tok string, ttl int64) string {
+	c := "wpro_sess=" + tok + "; Path=/; Max-Age=" + strconv.FormatInt(ttl, 10) + "; HttpOnly; SameSite=Lax"
+	if q.isHTTPS() {
+		c += "; Secure"
+	}
+	return c
+}
+
+var clearCookie = map[string]string{"Set-Cookie": "wpro_sess=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"}
+
+var unauthorized = map[string]any{"error": "Unauthorized"}
+
+// errStatus: PermissionError 403, ValueError / FileNotFoundError 404, anything else 500 (v1 routes).
+func errStatus(err error) int {
+	switch kindOf(err) {
+	case errPerm:
+		return 403
+	case errValue, errNotFound:
+		return 404
+	}
+	return 500
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// GET
+
+func (q *apiReq) get() {
+	a, route := q.a, q.route
+	if strings.HasPrefix(route, "/__wpro_api/v1/") {
+		q.v1()
+		return
+	}
+	switch route {
+	case "/__wpro_api/share_folders":
+		// Settings -> Shared folders (signed-in admins only)
+		user := q.authUser()
+		if user == "" || q.sid == "" {
+			q.json(unauthorized, 401, nil)
+		} else if !a.isAdmin(user) {
+			q.json(map[string]any{"error": "Admins only"}, 403, nil)
+		} else {
+			q.json(map[string]any{"folders": a.shareFolders(), "smb": a.config().truthy("smb_enabled", true)}, 200, nil)
+		}
+		return
+	case "/__wpro_api/tokens":
+		user := q.authUser()
+		if user == "" || q.sid == "" {
+			q.json(unauthorized, 401, nil)
+		} else if !a.isAdmin(user) {
+			q.json(map[string]any{"error": "Admins only"}, 403, nil)
+		} else {
+			out := []tokenPublic{}
+			for _, t := range a.tokensLoad() {
+				out = append(out, t.public())
+			}
+			q.json(map[string]any{"tokens": out}, 200, nil)
+		}
+		return
+	case "/__wpro_api/homeos_sso":
+		q.homeosSSO()
+		return
+	case "/__wpro_api/homeos_link":
+		user := q.authUser()
+		if user == "" || q.sid == "" {
+			q.json(unauthorized, 401, nil)
+		} else if !a.isAdmin(user) {
+			q.json(map[string]any{"error": "Admins only"}, 403, nil)
+		} else {
+			q.json(a.homeosPublic(), 200, nil)
+		}
+		return
+	case "/__wpro_api/auth_check":
+		q.authCheck()
+		return
+	case "/__wpro_api/protocols":
+		user := q.authUser()
+		if user == "" {
+			q.json(unauthorized, 401, nil)
+			return
+		}
+		cfg := a.config()
+		adm := a.isAdmin(user)
+		role := "user"
+		if adm {
+			role = "admin"
+		}
+		lan := os.Getenv("LAN_IP")
+		if _, ok := os.LookupEnv("LAN_IP"); !ok {
+			lan = os.Getenv("FTP_PASV_ADDRESS")
+		}
+		o := newOmap()
+		for _, kv := range []struct {
+			k string
+			v any
+		}{{"webdav", true}, {"smb", cfg.truthy("smb_enabled", true)}, {"sftp", cfg.truthy("sftp_enabled", true) && adm},
+			{"ftp", cfg.truthy("ftp_enabled", true) && adm}, {"default_user", user}, {"role", role},
+			{"shares", a.allowedShares(user)}, {"root_locked", a.c.LockRoot}, {"lan_ip", lan},
+			{"public_url", os.Getenv("PUBLIC_URL")}, {"smb_port", envInt("SMB_PORT", 445)}, {"sftp_port", envInt("SFTP_PORT", 2222)},
+			{"ftp_port", envInt("FTP_PORT", 2121)}, {"ext_port", envInt("EXTERNAL_PORT", 8090)},
+			{"terminal", a.c.Terminal && adm}, {"run_as_root", a.c.RunAsRoot && adm}} {
+			o.set(kv.k, kv.v)
+		}
+		q.json(o, 200, nil)
+		return
+	case "/__wpro_api/share_dl":
+		q.shareGet(q.qget("token", ""))
+		return
+	case "/__wpro_api/zip_selected":
+		user := q.authUser()
+		if user == "" {
+			q.json(unauthorized, 401, nil)
+			return
+		}
+		a.zipMu.Lock()
+		job := a.zipJobs[q.qget("token", "")]
+		delete(a.zipJobs, q.qget("token", ""))
+		a.zipMu.Unlock()
+		if job == nil || job.exp.Before(time.Now()) || job.user != user {
+			q.shareGone(404, "Download link expired. Select the items again.")
+			return
+		}
+		q.serveZipSelection(user, job)
+		return
+	case "/__wpro_api/sessions":
+		user := q.authUser()
+		if user == "" {
+			q.json(unauthorized, 401, nil)
+			return
+		}
+		only := user
+		if a.isAdmin(user) {
+			only = ""
+		}
+		q.json(map[string]any{"sessions": a.listSessions(q.sid, only)}, 200, nil)
+		return
+	case "/__wpro_api/disk":
+		user := q.authUser()
+		if user == "" {
+			q.json(unauthorized, 401, nil)
+			return
+		}
+		total, used, free, err := diskUsage(a.diskRef())
+		if err != nil {
+			q.json(map[string]any{"error": err.Error()}, 500, nil)
+			return
+		}
+		o := newOmap()
+		o.set("total", total)
+		o.set("used", used)
+		o.set("free", free)
+		o.set("folders", a.folderSizes(user))
+		q.json(o, 200, nil)
+		return
+	case "/__wpro_api/perm_info":
+		user := q.authUser()
+		if user == "" {
+			q.json(map[string]any{"ok": false, "error": "Unauthorized"}, 401, nil)
+			return
+		}
+		if !a.isAdmin(user) {
+			q.json(map[string]any{"ok": false, "error": "Admin privileges required"}, 403, nil)
+			return
+		}
+		res, err := a.permInfo(user, q.qget("path", "/"))
+		if err != nil {
+			if k := kindOf(err); k == errValue || k == errPerm || isOSErr(err) {
+				q.json(map[string]any{"ok": false, "error": err.Error()}, 400, nil)
+				return
+			}
+			panic(err)
+		}
+		q.json(res, 200, nil)
+		return
+	case "/__wpro_api/git_status":
+		user := q.authUser()
+		if user == "" {
+			q.json(map[string]any{"is_git": false, "statuses": map[string]any{}}, 401, nil)
+			return
+		}
+		res, err := a.gitStatus(user, q.qget("path", "/"))
+		if err != nil {
+			q.json(map[string]any{"is_git": false, "statuses": map[string]any{}}, 200, nil)
+			return
+		}
+		o := newOmap()
+		o.set("is_git", true)
+		o.set("branch", res["branch"])
+		o.set("statuses", res["statuses"])
+		q.json(o, 200, nil)
+		return
+	case "/__wpro_api/shares":
+		user := q.authUser()
+		if user == "" {
+			q.json(unauthorized, 401, nil)
+			return
+		}
+		adm := a.isAdmin(user)
+		shares := a.loadShares()
+		type it struct {
+			o       *omap
+			created float64
+		}
+		items := []it{}
+		for _, k := range shares.keys {
+			v := shares.m[k].(*omap)
+			if ow, isStr := v.m["owner"].(string); !adm && (!isStr || ow != user) {
+				continue
+			}
+			o := newOmap()
+			o.set("token", k)
+			for _, kk := range v.keys {
+				if kk != "pw_hash" && kk != "pw_salt" {
+					o.set(kk, v.m[kk])
+				}
+			}
+			o.set("has_password", pyTruthy(v.m["pw_hash"]))
+			items = append(items, it{o, pyFloat(v.m["created"])})
+		}
+		// sort(key=created, reverse=True) keeps equal items in order
+		stableSort(len(items), func(i, j int) bool { return items[i].created > items[j].created },
+			func(i, j int) { items[i], items[j] = items[j], items[i] })
+		out := make([]*omap, len(items))
+		for i := range items {
+			out[i] = items[i].o
+		}
+		q.json(map[string]any{"shares": out}, 200, nil)
+		return
+	case "/__wpro_api/audit":
+		user := q.authUser()
+		if user == "" {
+			q.json(unauthorized, 401, nil)
+			return
+		}
+		q.auditList(user)
+		return
+	}
+	if strings.HasPrefix(route, "/s/") {
+		q.shareGet(shareTokenOf(route))
+		return
+	}
+	q.json(map[string]any{"error": "Not found"}, 404, nil)
+}
+
+func shareTokenOf(route string) string {
+	rest := route[strings.Index(route, "/s/")+3:]
+	return strings.SplitN(rest, "/", 2)[0]
+}
+
+func (q *apiReq) shareGet(token string) {
+	info, _ := q.a.loadShares().m[token].(*omap)
+	if info == nil || pyFloat(info.m["exp"]) < float64(time.Now().UnixNano())/1e9 {
+		q.shareGone(404, linkGone)
+		return
+	}
+	if pyTruthy(info.m["pw_hash"]) {
+		q.sharePage(info, "", 200)
+		return
+	}
+	q.serveShare(token, info)
+}
+
+func (q *apiReq) auditList(user string) {
+	adm := q.a.isAdmin(user)
+	limit, err := strconv.Atoi(q.qget("limit", "150"))
+	if err != nil {
+		limit = 150
+	}
+	logs := []json.RawMessage{}
+	data, err := os.ReadFile(q.a.auditFile())
+	if err == nil {
+		text := strings.ToValidUTF8(string(data), "")
+		lines := strings.SplitAfter(text, "\n")
+		if n := len(lines); n > 0 && lines[n-1] == "" {
+			lines = lines[:n-1]
+		}
+		start := 0
+		switch {
+		case limit > 0:
+			start = max(0, len(lines)-limit)
+		case limit < 0:
+			start = min(-limit, len(lines))
+		}
+		lines = lines[start:]
+		for i := len(lines) - 1; i >= 0; i-- {
+			ln := strings.TrimSpace(lines[i])
+			if ln == "" {
+				continue
+			}
+			v, err := decodeOrdered([]byte(ln))
+			obj, ok := v.(*omap)
+			if err != nil || !ok {
+				continue
+			}
+			if !adm {
+				if u, isStr := obj.m["user"].(string); !isStr || u != user {
+					continue
+				}
+			}
+			pv, ok := obj.get("path")
+			if !ok {
+				pv = ""
+			}
+			p, isStr := pv.(string)
+			if !isStr {
+				continue
+			}
+			m, _ := obj.m["method"].(string)
+			if strings.HasPrefix(p, "/.fancyindex") || strings.HasPrefix(p, "/__wpro_api") || (m == "GET" && strings.HasSuffix(p, "/")) {
+				continue
+			}
+			b, _ := obj.MarshalJSON()
+			logs = append(logs, b)
+		}
+	}
+	if len(logs) > 100 {
+		logs = logs[:100]
+	}
+	q.json(map[string]any{"logs": logs}, 200, nil)
+}
+
+// authCheck answers the web server's sign-in check (nginx auth_request / Go authorize) for a request it is about
+// to serve: 200 + X-WPro-User, 401 (not signed in) or 403 (share, root lock, COPY / MOVE destination).
+func (q *apiReq) authCheck() {
+	a := q.a
+	user := q.authUser()
+	if user == "" {
+		q.w.WriteHeader(401)
+		return
+	}
+	origPath := normReqPath(q.r.Header.Get("X-Original-URI"))
+	if q.r.Header.Get("X-Original-URI") == "" {
+		origPath = "/"
+	}
+	method := strings.ToUpper(q.r.Header.Get("X-Original-Method"))
+	if method == "" {
+		method = "GET"
+	}
+	isWrite := false
+	switch method {
+	case "PUT", "DELETE", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "PATCH":
+		isWrite = true
+	}
+	ok := func() {
+		q.w.Header().Set("X-WPro-User", user)
+		q.w.WriteHeader(200)
+	}
+	for _, pre := range []string{"/__wpro_api", "/.fancyindex", "/s"} {
+		if origPath == pre || strings.HasPrefix(origPath, pre+"/") {
+			ok()
+			return
+		}
+	}
+	stripped := strings.TrimLeft(origPath, "/")
+	if stripped != "" {
+		share := strings.SplitN(stripped, "/", 2)[0]
+		smap, _ := a.shareMap()
+		if !a.canAccessIn(smap, user, share, isWrite) {
+			q.w.WriteHeader(403)
+			return
+		}
+		if method == "COPY" || method == "MOVE" {
+			if dest := q.r.Header.Get("X-Original-Destination"); dest != "" {
+				dp := urlPathPart(dest)
+				destPath := strings.TrimLeft(normReqPath(dp), "/")
+				destShare := ""
+				if destPath != "" {
+					destShare = strings.SplitN(destPath, "/", 2)[0]
+				}
+				if destShare == "" || !a.canAccessIn(smap, user, destShare, true) {
+					q.w.WriteHeader(403)
+					return
+				}
+			}
+		}
+	} else if isWrite && (a.c.LockRoot || !a.isAdmin(user)) {
+		q.w.WriteHeader(403)
+		return
+	}
+	ok()
+}
+
+// urlPathPart: the path of a URL the way urllib.parse.urlparse splits it, for values url.Parse refuses.
+func urlPathPart(s string) string {
+	if strings.HasPrefix(s, "//") {
+		s = "x:" + s
+	}
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+		if j := strings.IndexByte(s, '/'); j >= 0 {
+			s = s[j:]
+		} else {
+			return ""
+		}
+	}
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}
+
+func (q *apiReq) homeosSSO() {
+	a := q.a
+	// Public (the web server sends it here without a sign-in check): the signed ticket is checked here
+	nxt := homeosSafeNext(q.qget("next", "/"))
+	key := q.ip + "|homeos"
+	account, why := "", "locked"
+	if !a.fails.locked(key) {
+		account, why = a.homeosTicketCheck(q.qget("ticket", ""))
+	}
+	h := q.w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	if account == "" {
+		if why == "sig" {
+			a.fails.failed(key)
+		}
+		if why == "" {
+			why = "?"
+		}
+		a.audit("homeos", "HOMEOS_LOGIN_FAIL", why, 401, q.ip)
+		h.Set("Location", "/.fancyindex/login.html?rd="+pyQuote(nxt, ""))
+		q.w.WriteHeader(302)
+		return
+	}
+	a.fails.ok(key)
+	if q.authUser() != account {
+		var ttl int64 = 2592000
+		tok := a.createSession(account, ttl, q.ip, q.r.Header.Get("User-Agent"), "homeos")
+		h.Set("Set-Cookie", q.sessionCookie(tok, ttl))
+		a.audit(account, "HOMEOS_LOGIN", "/", 200, q.ip)
+	}
+	h.Set("Location", nxt)
+	q.w.WriteHeader(302)
+}
+
+func (q *apiReq) v1() {
+	a := q.a
+	user := q.tokenUser()
+	if user == "" {
+		user = q.authUser()
+	}
+	if user == "" {
+		q.json(unauthorized, 401, nil)
+		return
+	}
+	fail := func(err error) { q.json(map[string]any{"error": err.Error()}, errStatus(err), nil) }
+	switch q.route {
+	case "/__wpro_api/v1/info":
+		shares := []string{}
+		for _, n := range a.allowedShares(user) {
+			if n != "host_system" {
+				shares = append(shares, n)
+			}
+		}
+		sortStrings(shares)
+		o := newOmap()
+		o.set("app", "omnidrive-pro")
+		o.set("version", os.Getenv("APP_VERSION"))
+		o.set("user", user)
+		o.set("role", a.userRole(user))
+		o.set("shares", shares)
+		q.json(o, 200, nil)
+	case "/__wpro_api/v1/storage":
+		res, err := a.storageSummary(user, q.qget("refresh", "0") == "1")
+		if err != nil {
+			fail(err)
+			return
+		}
+		q.json(res, 200, nil)
+	case "/__wpro_api/v1/list":
+		res, err := a.listFolder(user, q.qget("path", "/"), 500)
+		if err != nil {
+			fail(err)
+			return
+		}
+		o := newOmap()
+		o.set("path", res["path"])
+		o.set("items", res["items"])
+		o.set("total", res["total"])
+		q.json(o, 200, nil)
+	case "/__wpro_api/v1/image":
+		full, ctype, err := a.imageFile(user, q.qget("path", ""))
+		if err != nil {
+			fail(err)
+			return
+		}
+		data, err := os.ReadFile(full)
+		if err != nil {
+			fail(err)
+			return
+		}
+		h := q.w.Header()
+		h.Set("Content-Type", ctype)
+		h.Set("Content-Length", strconv.Itoa(len(data)))
+		h.Set("Cache-Control", "private, max-age=300")
+		h.Set("X-Content-Type-Options", "nosniff")
+		q.w.WriteHeader(200)
+		q.w.Write(data)
+	default:
+		q.json(map[string]any{"error": "Unknown endpoint"}, 404, nil)
+	}
+}
+
+func sortStrings(s []string) {
+	stableSort(len(s), func(i, j int) bool { return s[i] < s[j] }, func(i, j int) { s[i], s[j] = s[j], s[i] })
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// POST
+
+// readJSONBody: the JSON object sent (anything else counts as {}); an error for a body over 1 MiB or bad JSON.
+func (q *apiReq) readJSONBody() (*omap, error) {
+	n, _ := strconv.ParseInt(q.r.Header.Get("Content-Length"), 10, 64)
+	if n <= 0 {
+		return newOmap(), nil
+	}
+	if n > 1<<20 {
+		return nil, errors.New("too large")
+	}
+	b, err := io.ReadAll(io.LimitReader(q.r.Body, n))
+	if err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(b) {
+		return nil, errors.New("not UTF-8")
+	}
+	v, err := decodeOrdered(b)
+	if err != nil {
+		return nil, err
+	}
+	if o, ok := v.(*omap); ok {
+		return o, nil
+	}
+	return newOmap(), nil
+}
+
+// bstr: the string a body field holds (Python passes the value on as it is; other types are rare and treated as text).
+func bstr(body *omap, k, def string) string {
+	v, ok := body.get(k)
+	if !ok {
+		return def
+	}
+	if s, isStr := v.(string); isStr {
+		return s
+	}
+	if v == nil {
+		return def
+	}
+	return pyStr(v)
+}
+
+func (q *apiReq) post() {
+	a, route := q.a, q.route
+	if strings.HasPrefix(route, "/s/") {
+		q.sharePost(route)
+		return
+	}
+	if q.r.Header.Get("X-WPro-CSRF") != "1" {
+		q.json(map[string]any{"ok": false, "error": "Missing CSRF header"}, 403, nil)
+		return
+	}
+	if route == "/__wpro_api/v1/homeos_backup" {
+		q.homeosBackup()
+		return
+	}
+	body, err := q.readJSONBody()
+	if err != nil {
+		q.w.Header().Set("Connection", "close")
+		q.json(map[string]any{"ok": false, "error": "Invalid or too large request body"}, 413, nil)
+		return
+	}
+	switch route {
+	case "/__wpro_api/login":
+		q.login(body)
+		return
+	case "/__wpro_api/logout":
+		if c, err := q.r.Cookie("wpro_sess"); err == nil {
+			sid := c.Value
+			if i := strings.LastIndexByte(sid, '.'); i >= 0 {
+				sid = sid[:i]
+			}
+			a.revokeSession(sid, "")
+		}
+		q.json(map[string]any{"ok": true}, 200, clearCookie)
+		return
+	}
+	// Every route below needs a signed-in user
+	user := q.authUser()
+	if user == "" {
+		q.json(map[string]any{"ok": false, "error": "Unauthorized"}, 401, nil)
+		return
+	}
+	ip, adm := q.ip, a.isAdmin(user)
+	only := user
+	if adm {
+		only = ""
+	}
+	adminOnly := func() bool {
+		if !adm {
+			q.json(map[string]any{"ok": false, "error": "Admin privileges required"}, 403, nil)
+		}
+		return adm
+	}
+	switch route {
+	case "/__wpro_api/share_folders":
+		if !adm || q.sid == "" {
+			q.json(map[string]any{"ok": false, "error": "Admins only"}, 403, nil)
+			return
+		}
+		name := strings.TrimSpace(bstr(body, "name", ""))
+		enabled := body.truthy("enabled", true)
+		ok, msg := a.applyShareChange(name, enabled, body.truthy("read_only", false))
+		if !ok {
+			q.json(map[string]any{"ok": false, "error": msg}, 400, nil)
+			return
+		}
+		state := "rw"
+		if !enabled {
+			state = "off"
+		} else if body.truthy("read_only", false) {
+			state = "ro"
+		}
+		a.audit(user, "SHARE_SET", name+" "+state, 200, ip)
+		o := newOmap()
+		o.set("ok", true)
+		o.set("warning", msg)
+		o.set("folders", a.shareFolders())
+		q.json(o, 200, nil)
+	case "/__wpro_api/token_create", "/__wpro_api/token_delete":
+		// Signed-in admins only (a web session, not Basic auth from a file app)
+		if !adm || q.sid == "" {
+			q.json(map[string]any{"ok": false, "error": "Admins only"}, 403, nil)
+			return
+		}
+		if route == "/__wpro_api/token_create" {
+			tok, item, err := a.tokenCreate(user, bstr(body, "name", ""))
+			if err != nil {
+				if kindOf(err) != errValue {
+					panic(err)
+				}
+				q.json(map[string]any{"ok": false, "error": err.Error()}, 400, nil)
+				return
+			}
+			a.audit(user, "TOKEN_CREATE", "/"+item.Name, 200, ip)
+			o := newOmap()
+			o.set("ok", true)
+			o.set("token", tok)
+			o.set("item", item.public())
+			q.json(o, 200, nil)
+			return
+		}
+		id := bstr(body, "id", "")
+		ok := a.tokenDelete(id)
+		if ok {
+			a.audit(user, "TOKEN_DELETE", "/"+id, 200, ip)
+		}
+		code := 200
+		if !ok {
+			code = 404
+		}
+		q.json(map[string]any{"ok": ok}, code, nil)
+	case "/__wpro_api/homeos_link_create", "/__wpro_api/homeos_link_off":
+		if !adm || q.sid == "" {
+			q.json(map[string]any{"ok": false, "error": "Admins only"}, 403, nil)
+			return
+		}
+		o := newOmap()
+		o.set("ok", true)
+		if route == "/__wpro_api/homeos_link_create" {
+			code := a.homeosCreate(user)
+			a.audit(user, "HOMEOS_LINK_CREATE", "/", 200, ip)
+			o.set("code", code)
+		} else {
+			a.homeosOff()
+			a.audit(user, "HOMEOS_LINK_OFF", "/", 200, ip)
+		}
+		o.set("link", a.homeosPublic())
+		q.json(o, 200, nil)
+	case "/__wpro_api/change_password":
+		q.changePassword(user, body)
+	case "/__wpro_api/zip_prepare":
+		paths, _ := body.get("paths")
+		tok, pl, err := a.zipJobCreate(user, paths)
+		if err != nil {
+			q.json(map[string]any{"ok": false, "error": err.Error()}, 400, nil)
+			return
+		}
+		o := newOmap()
+		o.set("ok", true)
+		o.set("token", tok)
+		o.set("items", len(pl.names))
+		o.set("bytes", pl.total)
+		q.json(o, 200, nil)
+	case "/__wpro_api/session_ack":
+		all := body.truthy("all", false)
+		sidWant := bstr(body, "sid", "")
+		a.sess.mu.Lock()
+		n := 0
+		for _, k := range a.sess.order {
+			v := a.sess.m[k]
+			if !adm && v.User != user {
+				continue
+			}
+			if (all || k == sidWant) && v.New && !v.Ack {
+				v.Ack = true
+				n++
+			}
+		}
+		if n > 0 {
+			a.saveSessions()
+		}
+		a.sess.mu.Unlock()
+		q.json(map[string]any{"ok": true, "acked": n}, 200, nil)
+	case "/__wpro_api/session_revoke":
+		if body.truthy("rotate", false) {
+			if !adminOnly() {
+				return
+			}
+			n := a.rotateSecret()
+			a.audit(user, "SESSION_ROTATE", "signing key rotated, "+strconv.Itoa(n)+" session(s) ended", 200, ip)
+			o := newOmap()
+			o.set("ok", true)
+			o.set("revoked", n)
+			o.set("self", true)
+			q.json(o, 200, clearCookie)
+			return
+		}
+		if body.truthy("all_others", false) {
+			n := a.revokeOthers(q.sid, only)
+			a.audit(user, "SESSION_REVOKE", "all other devices ("+strconv.Itoa(n)+")", 200, ip)
+			q.json(map[string]any{"ok": true, "revoked": n}, 200, nil)
+			return
+		}
+		sid := bstr(body, "sid", "")
+		if a.revokeSession(sid, only) {
+			a.audit(user, "SESSION_REVOKE", "device "+truncRunes(sid, 6), 200, ip)
+			self := sid == q.sid
+			var extra map[string]string
+			if self {
+				extra = clearCookie
+			}
+			o := newOmap()
+			o.set("ok", true)
+			o.set("revoked", 1)
+			o.set("self", self)
+			q.json(o, 200, extra)
+		} else {
+			q.json(map[string]any{"ok": false, "error": "Session not found"}, 404, nil)
+		}
+	case "/__wpro_api/snapshot":
+		if !adminOnly() {
+			return
+		}
+		q.snapshot(user, body)
+	case "/__wpro_api/share":
+		q.shareCreate(user, adm, body)
+	case "/__wpro_api/audit_clear":
+		if !adminOnly() {
+			return
+		}
+		if err := os.WriteFile(a.auditFile(), nil, 0o644); err != nil {
+			q.json(map[string]any{"ok": false, "error": err.Error()}, 500, nil)
+			return
+		}
+		a.audit(user, "AUDIT_CLEAR", "/", 200, ip)
+		q.json(map[string]any{"ok": true}, 200, nil)
+	case "/__wpro_api/perm_set":
+		if !adminOnly() {
+			return
+		}
+		pRel := bstr(body, "path", "")
+		res, err := a.permApply(user, pRel, bstr(body, "mode", ""), body.truthy("recursive", false), bstr(body, "scope", "all"),
+			strings.TrimSpace(strOrEmpty(body, "owner")), strings.TrimSpace(strOrEmpty(body, "group")))
+		if err != nil {
+			if k := kindOf(err); k == errValue || k == errPerm || isOSErr(err) {
+				q.json(map[string]any{"ok": false, "error": err.Error()}, 400, nil)
+				return
+			}
+			panic(err)
+		}
+		m := "CHMOD " + res.Mode
+		if body.truthy("recursive", false) {
+			m += " -R"
+		}
+		a.audit(user, m, pRel, 200, ip)
+		q.json(res, 200, nil)
+	case "/__wpro_api/exec":
+		q.exec(user, adm, body)
+	default:
+		q.json(map[string]any{"error": "Unknown endpoint"}, 404, nil)
+	}
+}
+
+// strOrEmpty: str(body.get(k, "") or "").
+func strOrEmpty(body *omap, k string) string {
+	v, _ := body.get(k)
+	if !pyTruthy(v) {
+		return ""
+	}
+	return pyStr(v)
+}
+
+func (q *apiReq) login(body *omap) {
+	a := q.a
+	uname := strings.TrimSpace(bstr(body, "username", ""))
+	upass := bstr(body, "password", "")
+	if v, ok := body.get("password"); ok && v == nil {
+		upass = "None"
+	}
+	remember := body.truthy("remember", true)
+	key := q.ip + "|" + strings.ToLower(uname)
+	who := uname
+	if who == "" {
+		who = "unknown"
+	}
+	if a.fails.locked(key) {
+		a.audit(who, "LOGIN_LOCKED", "/", 429, q.ip)
+		q.json(map[string]any{"ok": false, "error": "Too many failed attempts. Try again in a few minutes."}, 429, nil)
+		return
+	}
+	if a.verifyCredentials(uname, upass) {
+		a.fails.ok(key)
+		var ttl int64 = 86400
+		if remember {
+			ttl = 2592000
+		}
+		tok := a.createSession(uname, ttl, q.ip, q.r.Header.Get("User-Agent"), "")
+		a.audit(uname, "WEB_LOGIN", "/", 200, q.ip)
+		o := newOmap()
+		o.set("ok", true)
+		o.set("user", uname)
+		o.set("role", a.userRole(uname))
+		q.json(o, 200, map[string]string{"Set-Cookie": q.sessionCookie(tok, ttl)})
+		return
+	}
+	a.fails.failed(key)
+	time.Sleep(400 * time.Millisecond)
+	a.audit(who, "LOGIN_FAIL", "/", 401, q.ip)
+	q.json(map[string]any{"ok": false, "error": "Invalid username or password"}, 401, nil)
+}
+
+func (q *apiReq) changePassword(user string, body *omap) {
+	a, ip := q.a, q.ip
+	oldPw, newPw := bstr(body, "old", ""), bstr(body, "new", "")
+	key := "chpw|" + ip + "|" + strings.ToLower(user)
+	if a.fails.locked(key) {
+		q.json(map[string]any{"ok": false, "error": "Too many wrong attempts. Try again in a few minutes."}, 429, nil)
+		return
+	}
+	if !a.verifyCredentials(user, oldPw) {
+		a.fails.failed(key)
+		time.Sleep(400 * time.Millisecond)
+		a.audit(user, "PASSWORD_CHANGE_FAIL", "wrong current password", 403, ip)
+		q.json(map[string]any{"ok": false, "error": "Current password is wrong"}, 403, nil)
+		return
+	}
+	a.fails.ok(key)
+	n := utf8.RuneCountInString(newPw)
+	bad := n < 8 || n > 128
+	for _, c := range newPw {
+		if c < 32 {
+			bad = true
+		}
+	}
+	if bad {
+		q.json(map[string]any{"ok": false, "error": "New password must be 8-128 characters with no control characters"}, 400, nil)
+		return
+	}
+	if newPw == oldPw {
+		q.json(map[string]any{"ok": false, "error": "New password must be different"}, 400, nil)
+		return
+	}
+	ok, warnings := a.changeUserPassword(user, newPw)
+	if !ok {
+		q.json(map[string]any{"ok": false, "error": "Could not change the password"}, 500, nil)
+		return
+	}
+	revoked := a.revokeOthers(q.sid, user)
+	a.audit(user, "PASSWORD_CHANGE", "other devices signed out: "+strconv.Itoa(revoked), 200, ip)
+	// OMNI_PASS only applies when its value changes, so it no longer overrides this password; scrub it from compose
+	if os.Getenv("OMNI_PASS") != "" && exists(a.c.ComposeScrub) {
+		cmd := exec.Command("python3", a.c.ComposeScrub)
+		done := make(chan struct{})
+		go func() { _ = cmd.Run(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+		}
+	}
+	o := newOmap()
+	o.set("ok", true)
+	o.set("revoked", revoked)
+	o.set("env_override", false)
+	o.set("warnings", warnings)
+	q.json(o, 200, nil)
+}
+
+func (q *apiReq) exec(user string, adm bool, body *omap) {
+	a := q.a
+	if !adm {
+		q.json(map[string]any{"output": "Admin privileges required.\n", "code": 403}, 403, nil)
+		return
+	}
+	if !a.c.Terminal {
+		q.json(map[string]any{"output": "Web Terminal is disabled (ENABLE_TERMINAL=false).\n", "code": 403}, 403, nil)
+		return
+	}
+	cmdStr := strings.TrimSpace(bstr(body, "cmd", ""))
+	if cmdStr == "" {
+		q.json(map[string]any{"output": ""}, 200, nil)
+		return
+	}
+	full, err := a.verifyUserPath(user, bstr(body, "cwd", "/"), false)
+	if err != nil {
+		q.json(map[string]any{"output": "Error: " + err.Error() + "\n", "code": 1}, 200, nil)
+		return
+	}
+	cwd := realpath(full)
+	if !isDir(cwd) {
+		cwd = a.c.Root
+	}
+	out, code, timedOut, err := a.runShell(cmdStr, cwd)
+	if timedOut {
+		q.json(map[string]any{"output": "Command timed out after 25s.\n", "code": 124}, 200, nil)
+		return
+	}
+	if err != nil {
+		q.json(map[string]any{"output": "Error: " + err.Error() + "\n", "code": 1}, 200, nil)
+		return
+	}
+	a.audit(user, "TERM_CMD", truncRunes(cmdStr, 80), code, q.ip)
+	q.json(map[string]any{"output": out, "code": code}, 200, nil)
+}
+
+func (q *apiReq) snapshot(user string, body *omap) {
+	a := q.a
+	mode := bstr(body, "target", "storage")
+	stamp := time.Now().Format("20060102_150405")
+	backupLink := filepath.Join(a.c.Root, "backup")
+	backupDir := "/backup"
+	if exists(backupLink) {
+		backupDir = realpath(backupLink)
+	}
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		q.json(map[string]any{"ok": false, "error": err.Error()}, 500, nil)
+		return
+	}
+	cfgLink := filepath.Join(a.c.Root, "config")
+	cfgDir := realpath(filepath.Join(a.c.Root, "storage"))
+	if exists(cfgLink) {
+		cfgDir = realpath(cfgLink)
+	}
+	excl := []string{".", "-x", "backup/*", "*.db*", "*.log*"}
+	var name, cwd string
+	var args []string
+	timeout := 120 * time.Second
+	switch {
+	case mode == "automations" && exists(cfgLink):
+		name, cwd, timeout = "quick_automations_"+stamp+".zip", cfgDir, 60*time.Second
+		args = []string{"automations.yaml", "scripts.yaml", "scenes.yaml", "configuration.yaml", "automations", "packages"}
+	case mode == "storage":
+		name, cwd, args = "backup_storage_"+stamp+".zip", realpath(filepath.Join(a.c.Root, "storage")), excl
+	case mode == "current":
+		full, err := a.verifyUserPath(user, bstr(body, "cwd", "/"), false)
+		if err != nil {
+			q.json(map[string]any{"ok": false, "error": err.Error()}, 500, nil)
+			return
+		}
+		cur := realpath(full)
+		if !isDir(cur) {
+			q.json(map[string]any{"ok": false, "error": "Current folder is not valid."}, 500, nil)
+			return
+		}
+		name, cwd, args = "backup_current_"+stamp+".zip", cur, excl
+	default:
+		name, cwd, args = "quick_snapshot_"+stamp+".zip", cfgDir, excl
+	}
+	zipPath := filepath.Join(backupDir, name)
+	ctx, cancel := contextTimeout(timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "zip", append([]string{"-r", "-y", "-q", zipPath}, args...)...)
+	cmd.Dir = cwd
+	a.asUser(cmd)
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			msg := err.Error()
+			if ctx.Err() != nil {
+				msg = fmt.Sprintf("Command '%s' timed out after %d seconds", "zip", int(timeout.Seconds()))
+			}
+			q.json(map[string]any{"ok": false, "error": msg}, 500, nil)
+			return
+		}
+	}
+	size := 0.0
+	if st, err := os.Stat(zipPath); err == nil {
+		size = float64(int64(float64(st.Size())/1024*10+0.5)) / 10
+	}
+	a.audit(user, "SNAPSHOT", "/backup/"+name, 200, q.ip)
+	o := newOmap()
+	o.set("ok", true)
+	o.set("filename", name)
+	o.set("path", "/backup/"+name)
+	o.set("size_kb", size)
+	q.json(o, 200, nil)
+}
+
+func (q *apiReq) shareCreate(user string, adm bool, body *omap) {
+	a, ip := q.a, q.ip
+	if bstr(body, "action", "create") == "revoke" {
+		tok := bstr(body, "token", "")
+		a.shareMu.Lock()
+		shares := a.loadSharesLocked()
+		if ex, _ := shares.m[tok].(*omap); ex != nil && !adm {
+			if ow, isStr := ex.m["owner"].(string); !isStr || ow != user {
+				a.shareMu.Unlock()
+				q.json(map[string]any{"ok": false, "error": "Cannot revoke another user's share"}, 403, nil)
+				return
+			}
+		}
+		shares.del(tok)
+		a.saveSharesLocked(shares)
+		a.shareMu.Unlock()
+		a.audit(user, "SHARE_REVOKE", tok, 200, ip)
+		q.json(map[string]any{"ok": true}, 200, nil)
+		return
+	}
+	relPath := bstr(body, "path", "")
+	ttl := int64(3600)
+	if v, ok := pyInt(valueOr(body, "ttl", json.Number("3600"))); ok {
+		ttl = max(60, min(v, 365*86400))
+	}
+	maxUses := int64(0)
+	if v, ok := pyInt(orZero(valueOr(body, "max_uses", json.Number("0")))); ok {
+		maxUses = max(0, min(v, 1000000))
+	}
+	password := strOrEmpty(body, "password")
+	if utf8.RuneCountInString(password) > 128 {
+		q.json(map[string]any{"ok": false, "error": "Password is too long (max 128 characters)"}, 400, nil)
+		return
+	}
+	full, err := a.verifyUserPath(user, relPath, false)
+	if err != nil {
+		code := 500
+		if kindOf(err) == errPerm {
+			code = 403
+		}
+		q.json(map[string]any{"ok": false, "error": err.Error()}, code, nil)
+		return
+	}
+	if full == a.c.Root || !exists(full) {
+		q.json(map[string]any{"ok": false, "error": "Target path does not exist"}, 400, nil)
+		return
+	}
+	dir := isDir(full)
+	base := filepath.Base(strings.TrimRight(full, "/"))
+	if base == "" || base == "/" {
+		base = "root"
+	}
+	display := base
+	if dir {
+		display += ".zip"
+	}
+	token := tokenURLSafe(10)
+	t := now()
+	entry := newOmap()
+	entry.set("path", relPath)
+	entry.set("name", display)
+	entry.set("is_dir", dir)
+	entry.set("owner", user)
+	entry.set("created", t)
+	entry.set("exp", t+ttl)
+	entry.set("max_uses", maxUses)
+	entry.set("uses", 0)
+	if password != "" {
+		salt, h := hashSharePw(password, "")
+		entry.set("pw_salt", salt)
+		entry.set("pw_hash", h)
+	}
+	a.shareMu.Lock()
+	shares := a.loadSharesLocked()
+	shares.set(token, entry)
+	a.saveSharesLocked(shares)
+	a.shareMu.Unlock()
+	a.audit(user, "SHARE_CREATE", relPath, 200, ip)
+	o := newOmap()
+	o.set("ok", true)
+	o.set("token", token)
+	o.set("exp", t+ttl)
+	o.set("name", display)
+	o.set("is_dir", dir)
+	o.set("max_uses", maxUses)
+	o.set("has_password", password != "")
+	q.json(o, 200, nil)
+}
+
+func valueOr(body *omap, k string, def any) any {
+	if v, ok := body.get(k); ok {
+		return v
+	}
+	return def
+}
+
+func (q *apiReq) homeosBackup() {
+	a, ip := q.a, q.ip
+	// Signed like the Home OS sign-in (one-time ticket in X-HomeOS-Ticket): the read-only API token never writes
+	key := ip + "|homeos"
+	account, why := "", "locked"
+	if !a.fails.locked(key) {
+		account, why = a.homeosTicketCheck(q.r.Header.Get("X-HomeOS-Ticket"))
+	}
+	if account == "" {
+		if why == "sig" {
+			a.fails.failed(key)
+		}
+		msg := "Ticket refused: " + why
+		if why == "sig" || why == "off" {
+			msg = "Home OS sign-in code is wrong or off (OmniDrive -> Security -> Sign-in from Home OS)"
+		}
+		q.json(map[string]any{"ok": false, "error": msg}, 401, nil)
+		return
+	}
+	a.fails.ok(key)
+	n, _ := strconv.ParseInt(q.r.Header.Get("Content-Length"), 10, 64)
+	if n <= 0 || n > 20*1024*1024 {
+		q.w.Header().Set("Connection", "close")
+		q.json(map[string]any{"ok": false, "error": "Backup is empty or larger than 20 MB"}, 413, nil)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(q.r.Body, n))
+	if err != nil {
+		return
+	}
+	if v, err := decodeOrdered(data); err != nil || !utf8.Valid(data) {
+		q.json(map[string]any{"ok": false, "error": "Not a Home OS backup (JSON object expected)"}, 400, nil)
+		return
+	} else if _, ok := v.(*omap); !ok {
+		q.json(map[string]any{"ok": false, "error": "Not a Home OS backup (JSON object expected)"}, 400, nil)
+		return
+	}
+	folder := q.qget("folder", "")
+	if folder == "" {
+		folder = "/"
+	}
+	out, err := a.homeosBackupSave(account, folder, data)
+	if err != nil {
+		code := 500
+		switch kindOf(err) {
+		case errPerm:
+			code = 403
+		case errValue, errNotFound:
+			code = 404
+		}
+		q.json(map[string]any{"ok": false, "error": err.Error()}, code, nil)
+		return
+	}
+	a.audit(account, "HOMEOS_BACKUP", out["file"].(string), 200, ip)
+	o := newOmap()
+	o.set("file", out["file"])
+	o.set("kept", out["kept"])
+	o.set("removed", out["removed"])
+	o.set("ok", true)
+	q.json(o, 200, nil)
+}

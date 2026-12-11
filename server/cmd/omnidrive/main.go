@@ -51,6 +51,10 @@ type config struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "api" {
+		runAPI(os.Args[2:])
+		return
+	}
 	c := config{}
 	var maxUp string
 	flag.StringVar(&c.Listen, "listen", ":8090", "address to listen on")

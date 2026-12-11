@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -98,5 +100,38 @@ func TestHiddenDot(t *testing.T) {
 		if got := hiddenDot(p); got != want {
 			t.Errorf("hiddenDot(%q) = %v, want %v", p, got, want)
 		}
+	}
+}
+
+// realpath must give what Python's os.path.realpath gives (the API's share boundary checks depend on it).
+func TestRealpathLikePython(t *testing.T) {
+	d := t.TempDir()
+	d, _ = filepath.EvalSymlinks(d)
+	must := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(filepath.Join(d, "share/sub"), 0o755))
+	must(os.Symlink(filepath.Join(d, "share"), filepath.Join(d, "link")))
+	must(os.Symlink("/etc/no-such-file", filepath.Join(d, "share/out"))) // outside, target missing
+	must(os.Symlink("sub/../..", filepath.Join(d, "share/up")))          // relative, climbs out
+	must(os.Symlink("loop2", filepath.Join(d, "share/loop1")))
+	must(os.Symlink("loop1", filepath.Join(d, "share/loop2")))
+	cases := map[string]string{
+		filepath.Join(d, "link/sub"):        filepath.Join(d, "share/sub"),
+		filepath.Join(d, "link/out"):        "/etc/no-such-file",
+		filepath.Join(d, "link/out/x"):      "/etc/no-such-file/x",
+		filepath.Join(d, "link/up"):         d,
+		filepath.Join(d, "link/missing/a"):  filepath.Join(d, "share/missing/a"),
+		filepath.Join(d, "link/sub/../sub"): filepath.Join(d, "share/sub"),
+	}
+	for in, want := range cases {
+		if got := realpath(in); got != want {
+			t.Errorf("realpath(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := realpath(filepath.Join(d, "link/loop1")); got != filepath.Join(d, "share/loop1") {
+		t.Errorf("loop: %q", got)
 	}
 }
