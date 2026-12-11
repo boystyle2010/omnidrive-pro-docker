@@ -1,6 +1,6 @@
 /* OmniDrive Pro — Settings screen (full screen, iOS Settings style, same structure as Home OS / AppManager Pro).
    Loaded by footer.html after the page is ready; talks to the page through window.ODP (footer.html, section 11).
-   Pages: home (Tools, Security, Display, About, Sign Out), appearance, about, shares (admin: Shared folders).
+   Pages: home (Tools, Security, Display, About, Sign Out), appearance, about, shares (admin: Shared folders, opened from Connect).
    Tools reuse the existing buttons of the (hidden) tools bar, so every tool keeps its own code in footer.html.
    Appearance is per device: localStorage "odp_ui" = {theme, accent, text, radius, bg, density, tools, blur, opacity}; header.html
    applies it before the first paint (html[data-theme|data-accent|data-text|data-radius|data-bg|data-density|data-tools];
@@ -227,8 +227,8 @@
       row({ act: 'tool:btnSysSnap', icon: IC.zip, tone: 't-orange', title: 'Quick Zip', sub: 'Back up this folder to /backup' });
     if (document.getElementById('btnSysTerm')) tools += row({ act: 'tool:btnSysTerm', icon: IC.term, tone: 't-gray', title: 'Terminal', sub: 'Run commands on the server (admin)' });
     h += group('Tools', tools);
-    h += group('Security', row({ act: 'tool:btnSysAudit', icon: IC.shield, tone: 't-green', title: 'Security &amp; Sharing', sub: 'Devices, share links, API Tokens, log' }) +
-      (info.role === 'admin' ? row({ act: 'page:shares', icon: IC.share, tone: 't-blue', title: 'Shared folders', sub: 'Which folders WebDAV and SMB show, read only or not' }) : ''));
+    // Shared folders opens from Tools -> Connect (ODP.openSettingsPage('shares')), not from here.
+    h += group('Security', row({ act: 'tool:btnSysAudit', icon: IC.shield, tone: 't-green', title: 'Security &amp; Sharing', sub: 'Devices, share links, API Tokens, log' }));
     h += group('Display',
       row({ act: 'page:appearance', icon: IC.brush, tone: 't-acc', title: 'Appearance',
         val: esc((themeFollowsHomeOS() ? 'Home OS' : optName('theme', ui.theme)) + ' · ' + (followsHomeOS ? 'Home OS' : optName('accent', ui.accent))) }) +
