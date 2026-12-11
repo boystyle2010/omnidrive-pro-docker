@@ -455,7 +455,7 @@ html .ios-dlg-input {
   padding:0 13px;
   border:1px solid rgba(255,255,255,.14);
   font-size:15px;
-  outline:none; border-radius: 14px; background: var(--input-bg); border-color: var(--glass-border); }
+  outline:none; border-radius: 14px; background: var(--input-bg); border-color: var(--glass-border); color: var(--text-primary); }
 html .ios-group-card, html .legend-item, html .snap-card { background: var(--glass-surface); border-color: var(--glass-border); }
 html .clip-info b, html .bga-sub, html .bga-pill { color: var(--acc-l); }
 html .toast {
@@ -1282,7 +1282,7 @@ html .odp-skel .sk-ic { width: 40px; height: 40px; border-radius: var(--r-row-ic
   .ios-dlg-title{margin:0 0 6px;font-size:17.5px;font-weight:700;color:#fff;line-height:1.25}
   .ios-dlg-msg{margin:0 0 16px;font-size:13.5px;color:var(--muted);line-height:1.45;word-break:break-word}
   .ios-dlg-input{
-    width:100%;height:42px;color:#fff;display:none;
+    width:100%;height:42px;display:none;
   }
   .ios-dlg-input.show{display:block}
   .ios-dlg-btns{display:flex;flex-direction:column;gap:8px}
