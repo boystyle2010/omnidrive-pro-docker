@@ -111,6 +111,119 @@
     showToast._t = setTimeout(function () { t.classList.remove('show'); }, 2400);
   }
 
+  // Copy text. navigator.clipboard first (started inside the tap, as Safari wants); if it is refused, the old
+  // textarea + execCommand('copy') way; if that fails too, a dialog shows the text to copy by hand. The toast says
+  // "copied" only after a copy really happened (it used to show even when Safari refused the copy).
+  function copyByCommand(text) {
+    var ok = false, ta = document.createElement('textarea'), ae = document.activeElement;
+    ta.value = text; ta.contentEditable = 'true';
+    ta.className = 'fixed top-0 left-0 w-px h-px p-0 border-0 opacity-0 text-[16px]';   // 16px: no iOS zoom on focus
+    document.body.appendChild(ta);
+    try {
+      var r = document.createRange(); r.selectNodeContents(ta);
+      var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      ta.setSelectionRange(0, text.length);
+      ok = document.execCommand('copy');
+    } catch (e) { ok = false; }
+    try { window.getSelection().removeAllRanges(); } catch (e) {}
+    ta.remove();
+    if (ae && ae.focus && ae !== document.body) { try { ae.focus({ preventScroll: true }); } catch (e) {} }
+    return ok;
+  }
+  function copyText(text, okMsg) {
+    text = String(text == null ? '' : text);
+    function done() { showToast(okMsg || 'Copied'); return true; }
+    function fallback() {
+      if (copyByCommand(text)) return done();
+      showIosDialog({ title: 'Copy manually', message: 'This browser blocked copying. Select the text below and copy it:',
+        input: true, defaultValue: text, buttons: [{ label: 'Done', role: 'primary' }] });
+      return false;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext !== false) {
+      var pr;
+      try { pr = navigator.clipboard.writeText(text); } catch (e) { pr = Promise.reject(e); }
+      return pr.then(done, fallback);
+    }
+    return Promise.resolve(fallback());
+  }
+  // ---- Downloads in the iPhone home-screen app (PWA) ------------------------------------------------------------
+  // There, a download link or iframe makes iOS open the file full screen (Quick Look) with no way back to the app.
+  // So the app fetches the file itself, then offers it through the share sheet (Save to Files / AirDrop / ...),
+  // which has its own close button. A normal browser keeps the plain download.
+  var IS_PWA = document.documentElement.classList.contains('pwa');
+  var PWA_SAVE_MAX = 500 * 1048576;   // the file is held in memory until shared
+  function dispositionName(r, fallback) {
+    var cd = r.headers.get('Content-Disposition') || '', m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+    if (m) { try { return decodeURIComponent(m[1]); } catch (e) {} }
+    m = /filename="?([^";]+)"?/i.exec(cd);
+    return m ? m[1] : fallback;
+  }
+  function pwaOpenOutside(url, why) {
+    showIosDialog({ type: 'warn', title: 'Open in Safari?', message: why + ' Safari can download it.',
+      buttons: [{ label: 'Open in Safari', role: 'primary', onClick: function () { window.open(url, '_blank'); } }, { label: 'Cancel', role: 'cancel' }] });
+  }
+  // Fetch one file into memory -> File (null when it was handed to Safari instead).
+  function pwaFetch(url, name, label) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    return fetch(url, { credentials: 'same-origin', signal: ctl ? ctl.signal : undefined }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      name = dispositionName(r, name);
+      var total = parseInt(r.headers.get('Content-Length') || '0', 10) || 0;
+      if (total > PWA_SAVE_MAX) { if (ctl) ctl.abort(); pwaOpenOutside(url, name + ' is ' + fmtBytes(total) + ', too large to save inside the app.'); return null; }
+      var type = (r.headers.get('Content-Type') || 'application/octet-stream').split(';')[0];
+      function done(blob) { try { return new File([blob], name, { type: type }); } catch (e) { return null; } }
+      if (!r.body || !r.body.getReader) return r.blob().then(done);
+      var reader = r.body.getReader(), parts = [], got = 0, shown = 0;
+      return (function pump() {
+        return reader.read().then(function (st) {
+          if (st.done) return done(new Blob(parts, { type: type }));
+          parts.push(st.value); got += st.value.length;
+          if (got > PWA_SAVE_MAX) { reader.cancel(); pwaOpenOutside(url, name + ' is too large to save inside the app.'); return null; }
+          var now = Date.now();
+          if (now - shown > 700) { shown = now; showToast('Downloading ' + (label || name) + '... ' + (total ? Math.round(got * 100 / total) + '%' : fmtBytes(got))); }
+          return pump();
+        });
+      })();
+    });
+  }
+  // list = [{ url, name }]: fetched one after another, then offered together in one share sheet.
+  function pwaSave(list) {
+    var files = [], n = list.length;
+    showToast(n > 1 ? 'Preparing ' + n + ' files...' : 'Preparing ' + list[0].name + '...');
+    list.reduce(function (pr, it, k) {
+      return pr.then(function (go) {
+        if (!go) return false;
+        return pwaFetch(it.url, it.name, n > 1 ? (k + 1) + '/' + n : '').then(function (f) { if (!f) return false; files.push(f); return true; });
+      });
+    }, Promise.resolve(true)).then(function (ok) {
+      if (!ok) return;
+      if (!files.length || files.indexOf(null) >= 0) { showToast('Download failed'); return; }
+      var canShare = navigator.share && (!navigator.canShare || navigator.canShare({ files: files }));
+      if (!canShare) {
+        if (n === 1) pwaOpenOutside(list[0].url, 'This device cannot save files from inside the app.');
+        else showToast('This device cannot save files from inside the app. Use Safari.');
+        return;
+      }
+      var bytes = files.reduce(function (a, f) { return a + f.size; }, 0);
+      clearTimeout(showToast._t); document.getElementById('toast').classList.remove('show');
+      showIosDialog({ title: 'Ready to save',
+        message: '<b>' + esc(n > 1 ? n + ' files' : files[0].name) + '</b> \u00b7 ' + fmtBytes(bytes) + '<br>Choose <b>Save to Files</b> in the next sheet.',
+        buttons: [
+          { label: 'Save / Share', role: 'primary', onClick: function () {
+            navigator.share({ files: files }).catch(function (err) { if (!err || err.name !== 'AbortError') showToast('Could not share: ' + ((err && err.message) || 'error')); });
+          } },
+          { label: 'Cancel', role: 'cancel' }
+        ] });
+    }).catch(function (err) { if (!err || err.name !== 'AbortError') showToast('Download failed: ' + ((err && err.message) || 'network error')); });
+  }
+  // One file: plain download in a browser, share sheet in the home-screen app.
+  function downloadFile(url, name) {
+    if (IS_PWA) { pwaSave([{ url: url, name: name }]); return; }
+    var a = document.createElement('a'); a.href = url; a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 1000);
+  }
+
   // Hệ thống Hộp thoại iOS Glassmorphism
   var iosDialogMask = document.getElementById('iosDialogMask');
   var iosDlgIcon = document.getElementById('iosDlgIcon');
@@ -351,7 +464,7 @@
     var a = e.target.closest('a[href]');
     if (a && plainClick(e)) { e.preventDefault(); navigate(a.href, true); return; }
     var b = e.target.closest('b[data-copy]');
-    if (b && navigator.clipboard) { navigator.clipboard.writeText(b.getAttribute('data-copy')); showToast('Copied path: ' + b.getAttribute('data-copy')); }
+    if (b) copyText(b.getAttribute('data-copy'), 'Copied path: ' + b.getAttribute('data-copy'));
   });
 
   // 4. Danh sách hàng, Multi-Select & Git Status Integration
@@ -873,8 +986,7 @@
     );
     
     document.getElementById('optCopyExt').addEventListener('click', function () {
-      if (navigator.clipboard) navigator.clipboard.writeText(extU);
-      showToast('Copied Public Share URL!');
+      copyText(extU, 'Copied Public Share URL!');
     });
 
     // Gắn sự kiện cho nút thứ 2 tuỳ theo môi trường
@@ -882,8 +994,7 @@
       var ingBtn = document.getElementById('optCopyIng');
       if (ingBtn) {
         ingBtn.addEventListener('click', function () {
-          if (navigator.clipboard) navigator.clipboard.writeText(ingU);
-          showToast('Copied Ingress Share URL!');
+          copyText(ingU, 'Copied Ingress Share URL!');
         });
       }
     } else {
@@ -899,14 +1010,12 @@
             }).catch(function(err) {
               // Người dùng bấm Cancel trên bảng Share của iOS/Android thì không báo lỗi
               if (err.name !== 'AbortError') {
-                if (navigator.clipboard) navigator.clipboard.writeText(extU);
-                showToast('Link copied to clipboard!');
+                copyText(extU, 'Link copied to clipboard!');
               }
             });
           } else {
             // Fallback cho các trình duyệt cũ không hỗ trợ Web Share API (như Chrome trên PC)
-            if (navigator.clipboard) navigator.clipboard.writeText(extU);
-            showToast('Browser does not support native share. Link copied to clipboard!');
+            copyText(extU, 'Browser does not support native share. Link copied to clipboard!');
           }
         });
       }
@@ -1196,13 +1305,11 @@
   document.getElementById('actCopyPath').addEventListener('click', function () {
     if (!selectedItem) return; closeActionSheet();
     var cleanPath = decodeURIComponent(selectedItem.internalPath);
-    if (navigator.clipboard) navigator.clipboard.writeText(cleanPath);
-    showToast('Copied: ' + cleanPath);
+    copyText(cleanPath, 'Copied: ' + cleanPath);
   });
   document.getElementById('actDownload').addEventListener('click', function () {
     if (!selectedItem) return; closeActionSheet();
-    var link = document.createElement('a'); link.href = buildWebdavUrl(selectedItem.href); link.download = selectedItem.name;
-    document.body.appendChild(link); link.click(); link.remove();
+    downloadFile(buildWebdavUrl(selectedItem.href), selectedItem.name);
   });
   // ---- Permissions (chmod / chown) ------------------------------------------------------------
   // mode bits: owner rwx = 0o700, group = 0o070, public = 0o007; special: setuid 04000, setgid 02000, sticky 01000.
@@ -1448,6 +1555,7 @@
       .then(function (r) { return r.json().catch(function () { return {}; }); })
       .then(function (j) {
         if (!j || !j.ok || !j.token) { showToast((j && j.error) || 'Download failed'); return; }
+        if (IS_PWA) { pwaSave([{ url: apiUrl('zip_selected?token=' + encodeURIComponent(j.token)), name: 'download.zip' }]); return; }
         var fr = document.createElement('iframe');
         fr.style.display = 'none';
         fr.src = apiUrl('zip_selected?token=' + encodeURIComponent(j.token));
@@ -1458,16 +1566,10 @@
   }
   // Separate downloads: one file after another (browsers may ask once to allow multiple downloads).
   function startSeparateDownloads(items) {
+    if (IS_PWA) { pwaSave(items.map(function (it) { return { url: ingressPrefix + it.internalPath, name: it.name }; })); return; }
     showToast('Downloading ' + plural(items.length, 'file') + '...');
     items.forEach(function (it, i) {
-      setTimeout(function () {
-        var a = document.createElement('a');
-        a.href = ingressPrefix + it.internalPath;
-        a.download = it.name;
-        a.style.display = 'none';
-        document.body.appendChild(a); a.click();
-        setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 1000);
-      }, i * 800);
+      setTimeout(function () { downloadFile(ingressPrefix + it.internalPath, it.name); }, i * 800);
     });
   }
   document.getElementById('btnBatchDl').addEventListener('click', function () {
@@ -1696,6 +1798,7 @@
   X.renderMarkdownSafe = renderMarkdownSafe;
   X.showIosDialog = showIosDialog;
   X.showToast = showToast;
+  X.copyText = copyText;
   X.startBackgroundAudio = startBackgroundAudio;
   X.suiteBody = suiteBody;
   X.path = function () { return p; };

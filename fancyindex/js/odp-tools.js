@@ -305,8 +305,7 @@
       [].slice.call(suiteBody.querySelectorAll('.proto-copy')).forEach(function (b) {
         b.addEventListener('click', function () {
           var val = this.getAttribute('data-copy');
-          if (navigator.clipboard) navigator.clipboard.writeText(val);
-          showToast('Copied: ' + val);
+          X.copyText(val, 'Copied: ' + val);
         });
       });
     });
