@@ -11,8 +11,9 @@ COPY fancyindex ./fancyindex
 RUN npx @tailwindcss/cli -i fancyindex/tailwind.input.css -o /out/tailwind.css --minify \
     && test -s /out/tailwind.css
 
-# Go web server (server/, Go migration wave 1): built on the build machine for each target architecture (no QEMU).
-# Off by default: ODP_SERVER=go (or WEB_SERVER=go) in the container settings uses it instead of nginx.
+# Go web server + API (server/, Go migration): built on the build machine for each target architecture (no QEMU).
+# Default since wave 2 ("omnidrive" = web server, "omnidrive api" = API); ODP_SERVER=nginx goes back to nginx + the
+# Python API (both stay in the image until wave 3).
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS web
 ARG TARGETOS
 ARG TARGETARCH
@@ -92,7 +93,8 @@ COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-    CMD (pgrep nginx >/dev/null || pgrep -x omnidrive >/dev/null) && pgrep -f wpro_api.py >/dev/null || exit 1
+    CMD (pgrep nginx >/dev/null || pgrep -f '^/usr/local/bin/omnidrive -' >/dev/null) && \
+        (pgrep -f wpro_api.py >/dev/null || pgrep -f '^/usr/local/bin/omnidrive api' >/dev/null) || exit 1
 
 EXPOSE 8090 445 2222 2121 21000-21002
 

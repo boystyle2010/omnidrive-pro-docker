@@ -53,9 +53,11 @@ services:
       # - TRUSTED_PROXIES=172.17.0.0/16
       # - REAL_IP_HEADER=X-Forwarded-For
 
-      # Thử nghiệm (Go migration, đợt 1, image :dev): máy chủ web viết bằng Go thay cho nginx (cùng cổng, cùng
-      # tính năng). Bỏ dòng này (hoặc đặt nginx) để quay lại. WEB_SERVER=go cũng được.
-      # - ODP_SERVER=go
+      # Máy chủ web + API viết bằng Go (Go migration, từ đợt 2 là mặc định): thay nginx + API Python, cùng cổng, cùng
+      # tính năng, cùng dữ liệu (không bị đăng xuất khi đổi). Quay lại nginx + API Python:
+      # - ODP_SERVER=nginx
+      # Chỉ đổi API (ODP_API=go | python, mặc định theo ODP_SERVER):
+      # - ODP_API=python
 
       # SMB cho iPhone / iPad (app Tệp) + macOS Finder: bật sẵn phần tương thích Apple (vfs_fruit). Ổ exFAT / NTFS
       # (không có xattr) gặp lỗi ghi qua SMB thì tắt:

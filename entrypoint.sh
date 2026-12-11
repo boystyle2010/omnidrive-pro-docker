@@ -2452,10 +2452,29 @@ if __name__ == "__main__":
 PYEOF
 chmod 700 /usr/local/bin/wpro_api.py
 
-# 10. Khởi chạy Python API ở chế độ nền
-supervise "OmniDrive API" 0 python3 /usr/local/bin/wpro_api.py "${API_PORT}"
-API_PID=$SUPERVISE_PID
-log_info "Started OmniDrive Pro API & RBAC Auth Engine on 127.0.0.1:${API_PORT}"
+# 10. API (sign-in, permissions, /__wpro_api/*) on 127.0.0.1, as root. Go migration wave 2: ODP_API=go runs the Go API
+# ("omnidrive api", same routes, answers and data files as wpro_api.py above), ODP_API=python the Python one.
+# Default: go with the Go web server (ODP_SERVER=go), python with nginx. Either can take over from the other:
+# same sessions.json / session.secret, so nobody is signed out.
+# Web server: Go by default since wave 2 (ODP_SERVER=nginx or WEB_SERVER=nginx goes back to nginx + the Python API).
+ODP_SERVER="${ODP_SERVER:-${WEB_SERVER:-go}}"
+ODP_SERVER="${ODP_SERVER,,}"
+if [ "$ODP_SERVER" = "go" ]; then ODP_API="${ODP_API:-go}"; else ODP_API="${ODP_API:-python}"; fi
+ODP_API="${ODP_API,,}"
+if [ "$ODP_API" = "go" ] && [ -x /usr/local/bin/omnidrive ]; then
+    API_ARGS=(api -listen "127.0.0.1:${API_PORT}" -root "${ROOT_DIR}" -data "${WPRO_DATA}" -config /data/options.json)
+    if ! /usr/local/bin/omnidrive "${API_ARGS[@]}" -check; then
+        exit_nok "Stopping container due to an API configuration error."
+    fi
+    supervise "OmniDrive API" 0 /usr/local/bin/omnidrive "${API_ARGS[@]}"
+    API_PID=$SUPERVISE_PID
+    log_info "Started OmniDrive Pro API (Go) on 127.0.0.1:${API_PORT}"
+else
+    [ "$ODP_API" = "go" ] && log_warn "ODP_API=go but this image has no Go server; using the Python API."
+    supervise "OmniDrive API" 0 python3 /usr/local/bin/wpro_api.py "${API_PORT}"
+    API_PID=$SUPERVISE_PID
+    log_info "Started OmniDrive Pro API & RBAC Auth Engine on 127.0.0.1:${API_PORT}"
+fi
 
 # 10b. Real client IP behind reverse proxy / Cloudflare Tunnel
 REAL_IP_CONF=""
@@ -2624,11 +2643,9 @@ ${ROOT_LOCK_RULES}
 EOF
 chmod 600 "$NGINX_CONF"
 
-# 12a. Go web server (server/, Go migration wave 1): ODP_SERVER=go (or WEB_SERVER=go) runs it instead of nginx, same
+# 12a. Go web server (server/, Go migration): ODP_SERVER=go (or WEB_SERVER=go) runs it instead of nginx, same
 # port and rules (WebDAV, listings, UI files, API proxy + sign-in check, audit log, root lock, real IP, TLS).
-# Default: nginx.
-ODP_SERVER="${ODP_SERVER:-${WEB_SERVER:-nginx}}"
-ODP_SERVER="${ODP_SERVER,,}"
+# Default: Go since wave 2; ODP_SERVER=nginx for nginx. (ODP_SERVER is read in step 10, it also picks the API.)
 if [ "$ODP_SERVER" = "go" ] && [ -x /usr/local/bin/omnidrive ]; then
     # WebDAV properties (PROPPATCH): own folder, written by the server after it switched to RUN_USER
     mkdir -p "${WPRO_DATA}/webdav" && chown "${RUN_USER}:${RUN_GROUP}" "${WPRO_DATA}/webdav" && chmod 700 "${WPRO_DATA}/webdav"
