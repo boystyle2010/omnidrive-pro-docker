@@ -831,18 +831,30 @@ def get_user_role(username):
 def is_admin(username):
     return bool(username) and get_user_role(username) == "admin"
 
+MNT_DIR = "/mnt"
+# Folders the image mounts by default (docker-compose volumes): offered in Settings -> Shared folders
+SHARE_DEFAULT_DIRS = ("/storage", "/media", "/share", "/backup")
+
+def share_enabled(s):
+    return s.get("enabled", True) is not False
+
 def get_share_map():
     m = {}
+    off_names, off_paths = set(), set()
     for s in get_config().get("shares", []):
         name = str(s.get("name", "")).strip()
         if not name: continue
+        if not share_enabled(s):
+            # Turned off in Settings -> Shared folders: hidden everywhere (also stops the /mnt/<name> auto share)
+            off_names.add(name); off_paths.add(os.path.realpath(str(s.get("path", ""))))
+            continue
         allowed = [str(x).strip() for x in (s.get("allowed_users") or []) if x and str(x).strip()]
         m[name] = {
             "name": name,
             "path": os.path.realpath(str(s.get("path", ""))),
             "read_only": bool(s.get("read_only", False)),
             "allowed_users": allowed,
-            "admin_only": False,
+            "admin_only": bool(s.get("admin_only", False)),
         }
     # /host_system luôn là admin_only
     if os.path.exists(os.path.join(ROOT_DIR, "host_system")):
@@ -854,10 +866,10 @@ def get_share_map():
             "admin_only": True,
         }
     # Các volume tự động gắn trong /mnt/* mặc định là admin_only nếu chưa khai báo trong options.json shares
-    if os.path.isdir("/mnt"):
-        for d in sorted(os.listdir("/mnt")):
-            full_mnt = os.path.join("/mnt", d)
-            if os.path.isdir(full_mnt) and d not in m:
+    if os.path.isdir(MNT_DIR):
+        for d in sorted(os.listdir(MNT_DIR)):
+            full_mnt = os.path.join(MNT_DIR, d)
+            if os.path.isdir(full_mnt) and d not in m and d not in off_names and os.path.realpath(full_mnt) not in off_paths:
                 m[d] = {
                     "name": d,
                     "path": os.path.realpath(full_mnt),
@@ -866,6 +878,75 @@ def get_share_map():
                     "admin_only": True,
                 }
     return m
+
+SHARE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
+
+def share_folders():
+    """Settings -> Shared folders: every share in options.json (on or off), every /mnt/<name> mount and the
+    default folders, with what each one is now."""
+    cfg_shares = get_config().get("shares", [])
+    out, seen_names, seen_paths = [], set(), set()
+    for s in cfg_shares:
+        name = str(s.get("name", "")).strip()
+        if not name or name == "host_system": continue
+        path = str(s.get("path", ""))
+        out.append({"name": name, "path": path, "enabled": share_enabled(s), "read_only": bool(s.get("read_only", False)),
+                    "admin_only": bool(s.get("admin_only", False)),
+                    "users": len([x for x in (s.get("allowed_users") or []) if x]), "exists": os.path.isdir(path)})
+        seen_names.add(name); seen_paths.add(os.path.realpath(path))
+    extra = []
+    if os.path.isdir(MNT_DIR):
+        extra += [(d, os.path.join(MNT_DIR, d), True) for d in sorted(os.listdir(MNT_DIR))]
+    extra += [(os.path.basename(d), d, False) for d in SHARE_DEFAULT_DIRS]
+    for name, path, mnt in extra:
+        if not os.path.isdir(path) or name in seen_names or os.path.realpath(path) in seen_paths: continue
+        if not SHARE_NAME_RE.match(name) or name == "host_system": continue
+        # /mnt mounts are shared to admins until set otherwise; the default folders are off until turned on
+        out.append({"name": name, "path": path, "enabled": mnt, "read_only": False, "admin_only": mnt, "users": 0, "exists": True})
+        seen_names.add(name); seen_paths.add(os.path.realpath(path))
+    return out
+
+def sync_root_links():
+    """Make the links at the root (/var/webdav_root/<share>) match the shares (like entrypoint.sh step 2)."""
+    want = {name: ("/host_root" if name == "host_system" else info["path"]) for name, info in get_share_map().items()}
+    for e in os.listdir(ROOT_DIR):
+        full = os.path.join(ROOT_DIR, e)
+        if os.path.islink(full) and (e not in want or os.readlink(full) != want[e]):
+            os.unlink(full)  # only links: real files / folders at the root are never touched
+    for name, target in want.items():
+        full = os.path.join(ROOT_DIR, name)
+        if not os.path.lexists(full) and os.path.isdir(target):
+            os.symlink(target, full)
+
+def apply_share_change(name, enabled, read_only):
+    """Turn one share on / off or make it read-only / read & write: options.json, root links, Samba."""
+    folder = next((f for f in share_folders() if f["name"] == name), None)
+    if folder is None: return False, "Unknown folder"
+    with CONFIG_LOCK:
+        cfg = get_config()
+        shares = cfg.setdefault("shares", [])
+        entry = next((s for s in shares if str(s.get("name", "")).strip() == name), None)
+        if entry is None:
+            entry = {"name": name, "path": folder["path"], "read_only": False, "allowed_users": []}
+            if folder["admin_only"]: entry["admin_only"] = True
+            shares.append(entry)
+        entry["read_only"] = bool(read_only)
+        if enabled: entry.pop("enabled", None)
+        else: entry["enabled"] = False
+        tmp = CONFIG_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(cfg, f, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CONFIG_PATH)
+    warn = ""
+    try: sync_root_links()
+    except Exception as e: warn = "Folder links: %s" % e
+    smb = "/usr/local/bin/wpro_smbconf.sh"
+    if os.path.exists(smb) and cfg.get("smb_enabled", True):
+        try:
+            r = subprocess.run([smb, "--reload"], capture_output=True, text=True, timeout=30)
+            if r.returncode != 0: warn = (warn + "; " if warn else "") + "SMB: " + (r.stderr or r.stdout).strip()[:200]
+        except Exception as e: warn = (warn + "; " if warn else "") + "SMB: %s" % e
+    return True, warn
 
 def user_can_access_share(username, share_name, write=False):
     smap = get_share_map()
