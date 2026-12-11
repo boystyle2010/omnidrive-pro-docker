@@ -217,6 +217,20 @@ def go_checks(port, www, procs, go_args):
           "go: ._name follows its file on MOVE")
     s, _, _ = req(port, "DELETE", "/ws/renamed.txt", A)
     check(s == 204 and not os.path.exists(os.path.join(ws, "._renamed.txt")), "go: ._name goes with its file on DELETE")
+    # PROPFIND of a big folder (Finder / Files app / rclone open it this way): 3000 files
+    # before the per-request caches (2026-12-11: ~135 ms here, 4 folders deep), ~60 ms after; nginx ~10 ms
+    big = os.path.join(ws, "deep/er/folder/big")  # cost grew with depth before the caches
+    os.makedirs(big)
+    for i in range(3000):
+        open(os.path.join(big, "file-%04d.txt" % i), "w").write("x")
+    times = []
+    for _ in range(5):
+        t0 = time.time()
+        s, _, b = req(port, "PROPFIND", "/ws/deep/er/folder/big/", dict(A, Depth="1"))
+        times.append(time.time() - t0)
+    n = b.count(b"<D:response>") + b.count(b"<d:response>")
+    check(s == 207 and n == 3001, "go: PROPFIND of 3000 files lists them all (%d)" % n)
+    check(min(times) < 0.12, "go: PROPFIND of 3000 files is fast (best %.0f ms)" % (min(times) * 1000))
 
 
 def main():

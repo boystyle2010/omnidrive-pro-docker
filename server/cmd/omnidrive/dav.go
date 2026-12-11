@@ -91,7 +91,8 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		}
 		r.Body = &trackedBody{ReadCloser: body, st: st}
 	}
-	h := &webdav.Handler{FileSystem: &davFS{s: s, st: st}, LockSystem: s.locks}
+	fs := &davFS{s: s, st: st, real: realCache{}, lazy: r.Method == "PROPFIND", stats: map[string]os.FileInfo{}}
+	h := &webdav.Handler{FileSystem: fs, LockSystem: s.locks}
 	r.URL.Path = p
 	// X-OC-Mtime (ownCloud / Nextcloud clients, rclone vendor=owncloud): keep the client's modification time, so a
 	// sync tool sees an edit that keeps the size. Applied once the upload is in place.
@@ -187,8 +188,27 @@ func (t *trackedBody) Read(p []byte) (int, error) {
 // user:rw group:rw all:r), missing parent folders of a PUT created (create_full_put_path on).
 
 type davFS struct {
-	s  *server
-	st *bodyState
+	s    *server
+	st   *bodyState
+	real realCache // made for each request (see realCache)
+	// PROPFIND only (reads nothing, changes nothing): webdav opens every entry twice just to read its properties,
+	// so a read-only open is put off until something is read, and stat results are kept for the request.
+	lazy  bool
+	stats map[string]os.FileInfo
+}
+
+// stat: os.Stat, remembered for the request while d.lazy.
+func (d *davFS) stat(p string) (os.FileInfo, error) {
+	if d.lazy {
+		if fi, ok := d.stats[p]; ok {
+			return fi, nil
+		}
+	}
+	fi, err := os.Stat(p)
+	if err == nil && d.lazy {
+		d.stats[p] = fi
+	}
+	return fi, err
 }
 
 func (d *davFS) resolve(name string) (string, error) {
@@ -196,13 +216,14 @@ func (d *davFS) resolve(name string) (string, error) {
 		return "", os.ErrInvalid
 	}
 	p := filepath.Join(d.s.c.Root, filepath.FromSlash(path.Clean("/"+name)))
-	if !d.s.inShare(p) {
+	if !d.s.inShareCached(p, d.real) {
 		return "", os.ErrPermission
 	}
 	return p, nil
 }
 
 func (d *davFS) Mkdir(_ context.Context, name string, _ os.FileMode) error {
+	clear(d.real) // the folder tree changes: look paths up again
 	p, err := d.resolve(name)
 	if err != nil {
 		return err
@@ -218,14 +239,22 @@ func (d *davFS) OpenFile(_ context.Context, name string, flag int, _ os.FileMode
 	if flag&os.O_CREATE != 0 && flag&os.O_TRUNC != 0 && flag&(os.O_WRONLY|os.O_RDWR) != 0 {
 		return d.newUpload(p, name)
 	}
+	if d.lazy && flag == os.O_RDONLY {
+		fi, err := d.stat(p) // same "not found" / "no permission" answer as opening it
+		if err != nil {
+			return nil, err
+		}
+		return &davFile{fs: d, dir: p, name: name, flag: flag, info: fi}, nil
+	}
 	f, err := os.OpenFile(p, flag, 0o664)
 	if err != nil {
 		return nil, err
 	}
-	return &davFile{File: f, fs: d, dir: p, name: name}, nil
+	return &davFile{File: f, fs: d, dir: p, name: name, flag: flag}, nil
 }
 
 func (d *davFS) RemoveAll(_ context.Context, name string) error {
+	clear(d.real) // the folder tree changes: look paths up again
 	p, err := d.resolve(name)
 	if err != nil {
 		return err
@@ -244,6 +273,7 @@ func (d *davFS) RemoveAll(_ context.Context, name string) error {
 }
 
 func (d *davFS) Rename(_ context.Context, oldName, newName string) error {
+	clear(d.real) // the folder tree changes: look paths up again
 	o, err := d.resolve(oldName)
 	if err != nil {
 		return err
@@ -271,7 +301,7 @@ func (d *davFS) Stat(_ context.Context, name string) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	fi, err := os.Stat(p)
+	fi, err := d.stat(p)
 	if err != nil {
 		return nil, err
 	}
@@ -289,10 +319,55 @@ func (i davInfo) ContentType(context.Context) (string, error) {
 }
 
 type davFile struct {
-	*os.File
-	fs   *davFS
-	dir  string
-	name string
+	*os.File // nil until first used when opened lazily (davFS.lazy)
+	fs       *davFS
+	dir      string // full path on disk
+	name     string
+	flag     int
+	info     os.FileInfo // lazily opened: what stat said
+}
+
+// file: the open file, opened now if it was opened lazily.
+func (f *davFile) file() (*os.File, error) {
+	if f.File == nil {
+		fh, err := os.OpenFile(f.dir, f.flag, 0o664)
+		if err != nil {
+			return nil, err
+		}
+		f.File = fh
+	}
+	return f.File, nil
+}
+
+func (f *davFile) Read(p []byte) (int, error) {
+	fh, err := f.file()
+	if err != nil {
+		return 0, err
+	}
+	return fh.Read(p)
+}
+
+func (f *davFile) Seek(off int64, whence int) (int64, error) {
+	fh, err := f.file()
+	if err != nil {
+		return 0, err
+	}
+	return fh.Seek(off, whence)
+}
+
+func (f *davFile) Write(p []byte) (int, error) {
+	fh, err := f.file()
+	if err != nil {
+		return 0, err
+	}
+	return fh.Write(p)
+}
+
+func (f *davFile) Close() error {
+	if f.File == nil {
+		return nil
+	}
+	return f.File.Close()
 }
 
 // Dead properties (PROPPATCH), kept in the server's property store under the WebDAV path.
@@ -309,7 +384,11 @@ func (u *upload) Patch(p []webdav.Proppatch) ([]webdav.Propstat, error) {
 
 // Readdir follows links (shares at the root are links to folders) and hides what the listing hides.
 func (f *davFile) Readdir(count int) ([]os.FileInfo, error) {
-	names, err := f.File.Readdirnames(count)
+	fh, err := f.file()
+	if err != nil {
+		return nil, err
+	}
+	names, err := fh.Readdirnames(count)
 	if err != nil && (err != io.EOF || len(names) == 0) {
 		return nil, err
 	}
@@ -318,7 +397,7 @@ func (f *davFile) Readdir(count int) ([]os.FileInfo, error) {
 		if n[0] == '.' && (!f.fs.s.c.ShowDotfiles || strings.HasPrefix(n, uploadTemp)) {
 			continue
 		}
-		fi, err := os.Stat(filepath.Join(f.dir, n))
+		fi, err := f.fs.stat(filepath.Join(f.dir, n))
 		if err != nil {
 			continue
 		}
@@ -328,7 +407,14 @@ func (f *davFile) Readdir(count int) ([]os.FileInfo, error) {
 }
 
 func (f *davFile) Stat() (os.FileInfo, error) {
-	fi, err := f.File.Stat()
+	if f.File == nil && f.info != nil {
+		return davInfo{f.info}, nil
+	}
+	fh, err := f.file()
+	if err != nil {
+		return nil, err
+	}
+	fi, err := fh.Stat()
 	if err != nil {
 		return nil, err
 	}
