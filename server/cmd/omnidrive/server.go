@@ -346,7 +346,7 @@ func rootLock(r *http.Request, p string) string {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Sign-in check: the Python API decides (nginx auth_request /__wpro_auth_check)
+// Sign-in check: the API decides (like nginx auth_request /__wpro_auth_check did)
 
 func (s *server) authorize(w http.ResponseWriter, r *http.Request) (string, bool) {
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "http://"+s.c.API+"/__wpro_api/auth_check", nil)

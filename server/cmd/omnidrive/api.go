@@ -1,10 +1,9 @@
 package main
 
-// "omnidrive api": the OmniDrive Pro API in Go (Go migration, wave 2), in place of the Python API that
-// entrypoint.sh writes to /usr/local/bin/wpro_api.py. Same routes, answers and data files, so either one can run
-// and the web server (nginx or Go) does not notice which.
+// "omnidrive api": the OmniDrive Pro API (Go migration, wave 2; it replaced the Python API wpro_api.py with the
+// same routes, answers and data files, checked request by request against it before the Python one was removed).
 //
-// It runs as its own process, as root, on 127.0.0.1 like the Python API: it reads options.json (0600, password
+// It runs as its own process, as root, on 127.0.0.1 like the Python API did: it reads options.json (0600, password
 // hashes), sets SFTP / FTP / SMB passwords and Samba shares, while the web server has switched to PUID / PGID so
 // every file it writes belongs to the user. Commands on user files (zip, du, terminal) run as PUID / PGID.
 

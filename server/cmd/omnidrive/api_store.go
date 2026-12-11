@@ -1,7 +1,7 @@
 package main
 
 // The API's data: options.json (users, shares), share permissions, paths, wrong-password lockout, audit log and
-// commands run as the file owner (PUID / PGID). Same files and rules as the Python API in entrypoint.sh.
+// commands run as the file owner (PUID / PGID). Same files and rules as the Python API had.
 
 import (
 	"bytes"

@@ -5,7 +5,7 @@
 #   curl -sL https://registry.npmjs.org/<pkg>/-/<name>-<ver>.tgz | sha256sum
 set -eu
 
-DEST="${1:-/usr/share/nginx/fancyindex/vendor}"
+DEST="${1:-/usr/share/omnidrive/ui/vendor}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 REG="https://registry.npmjs.org"

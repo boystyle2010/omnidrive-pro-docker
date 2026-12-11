@@ -1,15 +1,15 @@
-// omnidrive: the OmniDrive Pro web server in one Go binary (Go migration, wave 1).
-//
-// It takes over nginx's job and keeps the Python API as it is:
+// omnidrive: the OmniDrive Pro web server and, as "omnidrive api", its API (api*.go), in one Go binary. They
+// replaced nginx (+ fancyindex, dav-ext) and the Python API (Go migration, 2026-12); the web server does:
 //   - WebDAV on / (PROPFIND, PUT, MKCOL, COPY, MOVE, DELETE, LOCK, UNLOCK, OPTIONS)
 //   - folder listings in the exact HTML nginx fancyindex writes (header.html + table + footer.html)
 //   - the UI files under /.fancyindex/ (gzip, one-year cache for ?v=<build id>)
-//   - /__wpro_api/* and /s/* proxied to the Python API, sign-in checked by the API's
-//     /__wpro_api/auth_check exactly like nginx auth_request did
+//   - /__wpro_api/* and /s/* proxied to the API, sign-in checked by the API's /__wpro_api/auth_check (one
+//     internal request, like nginx auth_request did)
 //   - audit log (audit.jsonl), rate limits, root lock, hidden dotfiles, real client IP, TLS
 //
-// The behaviour follows the nginx configuration written by entrypoint.sh; webdav_test.py runs litmus and
-// compares listings against the real nginx.
+// The behaviour follows the nginx configuration entrypoint.sh used to write (comments say "like nginx" where it
+// matters). Tests: go test, and .github/scripts (server_test.py: listings byte for byte as nginx fancyindex wrote
+// them + HTTP behaviour; webdav_litmus.py; webdav_real_test.py with the real API and rclone; nav_test.py).
 package main
 
 import (
@@ -59,8 +59,8 @@ func main() {
 	var maxUp string
 	flag.StringVar(&c.Listen, "listen", ":8090", "address to listen on")
 	flag.StringVar(&c.Root, "root", "/var/webdav_root", "folder served over WebDAV")
-	flag.StringVar(&c.UIDir, "ui", "/usr/share/nginx/fancyindex", "UI files served at /.fancyindex/")
-	flag.StringVar(&c.API, "api", "127.0.0.1:8098", "Python API address")
+	flag.StringVar(&c.UIDir, "ui", "/usr/share/omnidrive/ui", "UI files served at /.fancyindex/")
+	flag.StringVar(&c.API, "api", "127.0.0.1:8098", "API address (omnidrive api)")
 	flag.StringVar(&c.AuditFile, "audit", "", "audit log (JSON lines); empty = off")
 	flag.BoolVar(&c.AccessLog, "access-log", true, "access log on stdout")
 	flag.StringVar(&maxUp, "max-upload", "0", "largest request body (nginx size: 0 = no limit, 500m, 10g)")

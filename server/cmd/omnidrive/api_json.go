@@ -1,8 +1,8 @@
 package main
 
 // JSON helpers for the API: options.json keeps its key order and is written exactly like Python's
-// json.dump(cfg, f, indent=2), so the Go API and the Python API (still the default with nginx) can take turns
-// editing it without reshuffling the file.
+// json.dump(cfg, f, indent=2) (the Python API wrote it that way, entrypoint.sh's wpro_users.py still does), so
+// the file is not reshuffled on the first change.
 
 import (
 	"bytes"

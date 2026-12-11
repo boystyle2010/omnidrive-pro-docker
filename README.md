@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.29-blue.svg" alt="Version" />
-  <img src="https://img.shields.io/badge/nginx-1.30.6--r0-009639.svg" alt="Nginx" />
+  <img src="https://img.shields.io/badge/web%20server-Go-00ADD8.svg" alt="Web server: Go" />
   <img src="https://img.shields.io/badge/alpine%20base-3.24-0D597F.svg" alt="Alpine Base" />
   <img src="https://img.shields.io/badge/protocols-WebDAV%20%7C%20SMB%20%7C%20SFTP%20%7C%20FTP-8b5cf6.svg" alt="Protocols" />
   <img src="https://img.shields.io/badge/platform-Docker%20%7C%20CasaOS%20%7C%20Portainer-0db7ed.svg" alt="Platform" />
@@ -24,7 +24,7 @@
 
 Mount your entire Linux host filesystem or custom volumes as a native network drive inside **iOS/iPadOS Files**, **macOS Finder**, **Windows Explorer**, **Infuse / VLC**, or **SFTP/FTP clients** (over LAN, Tailscale, or Cloudflare Zero Trust Tunnels), or manage files, run terminal commands, and edit code directly from any modern browser.
 
-This repository automatically tracks official **Alpine Linux** and **Nginx** upstream releases via GitHub Actions and publishes multi-architecture Docker images (`linux/amd64` and `linux/arm64`) to GitHub Container Registry (`ghcr.io`).
+This repository automatically tracks official **Alpine Linux** upstream releases (and its security patches) via GitHub Actions and publishes multi-architecture Docker images (`linux/amd64` and `linux/arm64`) to GitHub Container Registry (`ghcr.io`).
 
 ---
 
@@ -193,7 +193,7 @@ Open your browser and navigate to:
 
 ### Changing the web port
 
-Only change the number on the **left** of the colon (the port on your server). Keep the right side at `8090`, because that is the port nginx listens on inside the container:
+Only change the number on the **left** of the colon (the port on your server). Keep the right side at `8090`, because that is the port the web server listens on inside the container:
 
 ```yaml
 ports:
@@ -217,7 +217,7 @@ The workflows in this repository keep the image up to date by themselves and com
 
 | What | When | How it stays safe |
 | :--- | :--- | :--- |
-| Alpine base, nginx and **Alpine security patches** (Samba, OpenSSH, vsftpd, OpenSSL, Python…) | daily | A fingerprint of the package versions changes → image rebuilt with `apk upgrade` for `amd64` + `arm64`, patch release |
+| Alpine base and **Alpine security patches** (Samba, OpenSSH, vsftpd, OpenSSL, Python…) | daily | A fingerprint of the package versions changes → image rebuilt with `apk upgrade` for `amd64` + `arm64`, patch release |
 | **Web UI libraries** (`vendor-fetch.sh`: Ace, marked, DOMPurify, js-yaml, JSZip, pdf.js, xterm.js) | daily | Checksum-verified against npm, then a headless-browser test opens the real UI. If the newest major fails, the newest version of the same major is tried; if that fails too, nothing changes |
 | **GitHub Actions** used by the workflows (pinned by commit SHA) | weekly (Monday) | Only updated when the new release runs on Node.js 24+ and still has every input/output the workflows use |
 
@@ -427,4 +427,4 @@ Open **Settings (gear icon) → Connect** in the OmniDrive Pro Web UI at any tim
 
 Copyright © 2026 [boystyle2010](https://github.com/boystyle2010) (Minh Hua). All rights reserved.
 
-The OmniDrive Pro name, logo, interface design and source code are the work of the author; copying or redistributing them, in full or in part, needs the author's permission. Bundled open-source components (Nginx, Alpine Linux, Samba, OpenSSH, vsftpd, Python, Ace, marked, DOMPurify, js-yaml, JSZip, PDF.js, xterm.js) keep their own licenses.
+The OmniDrive Pro name, logo, interface design and source code are the work of the author; copying or redistributing them, in full or in part, needs the author's permission. Bundled open-source components (Go and golang.org/x/net, Alpine Linux, Samba, OpenSSH, vsftpd, Python, Ace, marked, DOMPurify, js-yaml, JSZip, PDF.js, xterm.js) keep their own licenses.

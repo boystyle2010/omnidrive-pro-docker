@@ -44,11 +44,12 @@ jobs:
         run: |
           set -e
           CUR_ALPINE=$(grep -E '^ARG ALPINE_VERSION=' Dockerfile | cut -d'=' -f2 | tr -d '" \r\n')
-          CUR_NGINX=$(grep -E '^ARG NGINX_VERSION=' Dockerfile | cut -d'=' -f2 | tr -d '" \r\n')
+          # Web server + API: Go, built into the image (server/go.mod; nginx and the Python API are gone)
+          GO_VER=$(grep -E '^go ' server/go.mod | awk '{print $2}' | tr -d ' \r\n')
+          [ -z "$GO_VER" ] && GO_VER="1.x"
           CUR_APP=$(grep -E '^ARG APP_VERSION=' Dockerfile | cut -d'=' -f2 | tr -d '" \r\n')
 
           [ -z "$CUR_ALPINE" ] && CUR_ALPINE="3.24"
-          [ -z "$CUR_NGINX" ] && CUR_NGINX="1.30.6-r0"
           [ -z "$CUR_APP" ] && CUR_APP="1.0.30"
 
           alpine_multiarch_ok() {
@@ -76,8 +77,6 @@ jobs:
             awk -F: -v pkg="$1" '$1=="P" && $2==pkg {getline; if ($1=="V") {print $2; exit}}' /tmp/apk_all | tr -d ' \r\n'
           }
 
-          LATEST_NGINX=$(get_pkg_ver "nginx")
-          [[ ! "$LATEST_NGINX" =~ ^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$ ]] && LATEST_NGINX="$CUR_NGINX"
           SAMBA_VER=$(get_pkg_ver "samba");     [ -z "$SAMBA_VER" ] && SAMBA_VER="latest"
           OPENSSH_VER=$(get_pkg_ver "openssh"); [ -z "$OPENSSH_VER" ] && OPENSSH_VER="latest"
           VSFTPD_VER=$(get_pkg_ver "vsftpd");   [ -z "$VSFTPD_VER" ] && VSFTPD_VER="latest"
@@ -85,7 +84,7 @@ jobs:
 
           # Dấu vân tay phiên bản các gói quan trọng (dịch vụ mạng + thư viện mã hóa + nền tảng):
           # bất kỳ bản vá bảo mật nào của Alpine cho các gói này -> build lại image (patch release)
-          SEC_PKGS="nginx nginx-mod-http-dav-ext nginx-mod-http-fancyindex samba samba-server openssh-server vsftpd python3 git zip openssl libssl3 libcrypto3 musl busybox zlib curl libcurl jq bash shadow sqlite-libs expat"
+          SEC_PKGS="samba samba-server openssh-server vsftpd python3 git zip openssl libssl3 libcrypto3 musl busybox zlib curl libcurl jq bash shadow sqlite-libs expat"
           FP_SRC="alpine=${LATEST_ALPINE};"
           for p in $SEC_PKGS; do FP_SRC="${FP_SRC}${p}=$(get_pkg_ver "$p");"; done
           CUR_FP=$(grep -oP '^ARG APK_FINGERPRINT=\K\S+' Dockerfile | head -n1 | tr -d '[:space:]')
@@ -100,7 +99,7 @@ jobs:
           echo "Packages fingerprint: ${CUR_FP:-none} -> ${LATEST_FP:-unknown} (changed=${PKGS_CHANGED})"
 
           UPSTREAM_CHANGED="false"
-          if [ "$CUR_ALPINE" != "$LATEST_ALPINE" ] || [ "$CUR_NGINX" != "$LATEST_NGINX" ]; then
+          if [ "$CUR_ALPINE" != "$LATEST_ALPINE" ]; then
             UPSTREAM_CHANGED="true"
           fi
 
@@ -116,10 +115,6 @@ jobs:
             NEW_APP="${MAJOR}.$((MINOR + 1)).0"
             NEED_VERSION_BUMP="true"
             UPDATE_TYPE="🚀 MINOR Upgrade (Alpine ${CUR_ALPINE} ➡️ ${LATEST_ALPINE})"
-          elif [ "$CUR_NGINX" != "$LATEST_NGINX" ]; then
-            NEW_APP="${MAJOR}.${MINOR}.$((PATCH + 1))"
-            NEED_VERSION_BUMP="true"
-            UPDATE_TYPE="⬆️ PATCH Upgrade (Nginx ${CUR_NGINX} ➡️ ${LATEST_NGINX})"
           elif [ "$PKGS_CHANGED" = "true" ] || [ "$VENDOR_CHANGED" = "true" ]; then
             NEW_APP="${MAJOR}.${MINOR}.$((PATCH + 1))"
             NEED_VERSION_BUMP="true"
@@ -140,10 +135,9 @@ jobs:
 
           {
             echo "cur_alpine=${CUR_ALPINE}"
-            echo "cur_nginx=${CUR_NGINX}"
             echo "cur_app=${CUR_APP}"
             echo "latest_alpine=${LATEST_ALPINE}"
-            echo "latest_nginx=${LATEST_NGINX}"
+            echo "go_ver=${GO_VER}"
             echo "samba_ver=${SAMBA_VER}"
             echo "openssh_ver=${OPENSSH_VER}"
             echo "vsftpd_ver=${VSFTPD_VER}"
@@ -162,10 +156,9 @@ jobs:
         if: steps.check.outputs.should_build == 'true'
         env:
           CUR_ALPINE: ${{ steps.check.outputs.cur_alpine }}
-          CUR_NGINX: ${{ steps.check.outputs.cur_nginx }}
           CUR_APP: ${{ steps.check.outputs.cur_app }}
           LATEST_ALPINE: ${{ steps.check.outputs.latest_alpine }}
-          LATEST_NGINX: ${{ steps.check.outputs.latest_nginx }}
+          GO_VER: ${{ steps.check.outputs.go_ver }}
           SAMBA_VER: ${{ steps.check.outputs.samba_ver }}
           OPENSSH_VER: ${{ steps.check.outputs.openssh_ver }}
           VSFTPD_VER: ${{ steps.check.outputs.vsftpd_ver }}
@@ -185,13 +178,10 @@ jobs:
           if [ "$PKGS_CHANGED" = "true" ] && [ -n "$LATEST_FP" ]; then
             sed -i "s|^ARG APK_FINGERPRINT=.*|ARG APK_FINGERPRINT=${LATEST_FP}|" Dockerfile
           fi
-          sed -i "s|^ARG NGINX_VERSION=.*|ARG NGINX_VERSION=${LATEST_NGINX}|" Dockerfile
           sed -i "s|^ARG APP_VERSION=.*|ARG APP_VERSION=${NEW_APP}|" Dockerfile
 
           if [ -f "README.md" ]; then
-            SAFE_NGINX=$(echo "$LATEST_NGINX" | sed 's/-/--/g')
             sed -i -E "s#badge/version-[0-9][0-9.]*-#badge/version-${NEW_APP}-#g" README.md
-            sed -i -E "s#badge/nginx-[0-9][0-9.]*(--r[0-9]+)?-#badge/nginx-${SAFE_NGINX}-#g" README.md
             sed -i -E "s#badge/alpine(%20|_| )base-[0-9][0-9.]*-#badge/alpine\1base-${LATEST_ALPINE}-#g" README.md
           fi
 
@@ -210,12 +200,11 @@ jobs:
             ALPINE_LINE="\`Alpine ${LATEST_ALPINE}\`"
             [ "$LATEST_ALPINE" != "$CUR_ALPINE" ] && ALPINE_LINE="Upgraded from \`Alpine ${CUR_ALPINE}\` ➡️ **\`Alpine ${LATEST_ALPINE}\`**"
 
-            NGINX_LINE="\`${LATEST_NGINX}\`"
-            [ "$LATEST_NGINX" != "$CUR_NGINX" ] && NGINX_LINE="Updated from \`${CUR_NGINX}\` ➡️ **\`${LATEST_NGINX}\`**"
+            WEB_LINE="OmniDrive web server + API in Go (\`go ${GO_VER}\`, built in)"
 
             NOTES_LINES=""
             if [ "$UPSTREAM_CHANGED" = "true" ]; then
-              NOTES_LINES="- **Upstream Base & Engines:** Refreshed Alpine (\`${LATEST_ALPINE}\`), Nginx (\`${LATEST_NGINX}\`), Samba (\`${SAMBA_VER}\`), OpenSSH (\`${OPENSSH_VER}\`), and vsftpd (\`${VSFTPD_VER}\`) with latest security patches."
+              NOTES_LINES="- **Upstream Base & Engines:** Refreshed Alpine (\`${LATEST_ALPINE}\`), Samba (\`${SAMBA_VER}\`), OpenSSH (\`${OPENSSH_VER}\`), and vsftpd (\`${VSFTPD_VER}\`) with latest security patches."
             else
               COMMIT_MSG=$(git log -1 --pretty=%s | tr -d '"`')
               # Merge pull request: lấy tiêu đề commit thật của nhánh được merge thay vì "Merge pull request #..."
@@ -248,7 +237,7 @@ jobs:
           - **Docker Image Release:** ${VER_LINE}
           - **Supported Architectures:** \`linux/amd64\` & \`linux/arm64\` *(Multi-Arch GHCR Manifest)*
           - **Alpine Base Image:** ${ALPINE_LINE}
-          - **Nginx Engine:** ${NGINX_LINE}
+          - **Web Server:** ${WEB_LINE}
           - **Protocol Stack:** \`Samba ${SAMBA_VER}\` • \`OpenSSH ${OPENSSH_VER}\` • \`vsftpd ${VSFTPD_VER}\` • \`Python ${PYTHON_VER}\`
 
           ### 🔐 Package Integrity (GHCR Multi-Arch)
@@ -315,7 +304,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEW_APP: ${{ steps.check.outputs.new_app }}
           LATEST_ALPINE: ${{ steps.check.outputs.latest_alpine }}
-          LATEST_NGINX: ${{ steps.check.outputs.latest_nginx }}
           IMAGE: ${{ steps.check.outputs.image }}
           DIGEST: ${{ steps.build_push.outputs.digest }}
         run: |
@@ -338,7 +326,7 @@ jobs:
           git add Dockerfile CHANGELOG.md README.md vendor-fetch.sh .github/.keepalive 2>/dev/null || git add Dockerfile CHANGELOG.md vendor-fetch.sh
 
           if ! git diff --staged --quiet; then
-            export COMMIT_MSG="chore(release): v${NEW_APP} (Alpine ${LATEST_ALPINE} / Nginx ${LATEST_NGINX}) [skip ci]"
+            export COMMIT_MSG="chore(release): v${NEW_APP} (Alpine ${LATEST_ALPINE}) [skip ci]"
 
             python3 - <<'PY'
           import base64, json, os, subprocess, sys, time, urllib.request, urllib.error
@@ -457,7 +445,7 @@ jobs:
           | :--- | :--- | :--- | :--- |
           | **App Version** | \`v${{ steps.check.outputs.cur_app }}\` | \`v${{ steps.check.outputs.new_app }}\` | ${{ steps.check.outputs.update_type }} |
           | **Alpine Base** | \`${{ steps.check.outputs.cur_alpine }}\` | \`${{ steps.check.outputs.latest_alpine }}\` | ✅ Multi-Arch Verified |
-          | **Nginx Engine** | \`${{ steps.check.outputs.cur_nginx }}\` | \`${{ steps.check.outputs.latest_nginx }}\` | ✅ Synced |
+          | **Web Server** | — | \`Go ${{ steps.check.outputs.go_ver }}\` (built in) | ✅ Built |
           | **Protocol Stack** | — | \`Samba ${{ steps.check.outputs.samba_ver }}\` • \`OpenSSH ${{ steps.check.outputs.openssh_ver }}\` • \`vsftpd ${{ steps.check.outputs.vsftpd_ver }}\` | ✅ Ready |
           | **GHCR Publish** | — | \`${{ steps.check.outputs.image }}:${{ steps.check.outputs.new_app }}\` | ${{ steps.build_push.outcome == 'success' && '🟢 Published (amd64 + arm64)' || '⏭️ Skipped / Failed' }} |
           EOF

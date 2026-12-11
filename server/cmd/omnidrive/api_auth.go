@@ -1,7 +1,7 @@
 package main
 
-// Sign-in for the API: web sessions (cookie wpro_sess, same session.secret / sessions.json as the Python API, so
-// switching ODP_SERVER / ODP_API keeps everyone signed in), PBKDF2 passwords, new-device notice, read-only API
+// Sign-in for the API: web sessions (cookie wpro_sess, same session.secret / sessions.json as the Python API had,
+// so nobody was signed out by the switch), PBKDF2 passwords, new-device notice, read-only API
 // tokens and the signed "Sign-in from Home OS" tickets.
 
 import (
