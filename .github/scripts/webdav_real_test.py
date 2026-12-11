@@ -16,6 +16,7 @@ write to docs.
 These tests only talk HTTP, so the same file checks a future server (Go) against what nginx does today.
 
   python3 .github/scripts/webdav_real_test.py      (needs nginx + fancyindex + dav-ext modules, rclone)
+  ODP_BACKEND=go python3 .github/scripts/webdav_real_test.py   (the Go server, see nav_test.py start_server)
 """
 import base64, hashlib, http.client, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time
 
@@ -141,7 +142,8 @@ def part_api():
 
 
 def rclone(*args, user="admin", check_rc=True):
-    env = dict(os.environ, RCLONE_CONFIG_OD_TYPE="webdav", RCLONE_CONFIG_OD_VENDOR="other",
+    # Go keeps modification times sent as X-OC-Mtime (ownCloud style), so rclone is told it is that kind of server
+    env = dict(os.environ, RCLONE_CONFIG_OD_TYPE="webdav", RCLONE_CONFIG_OD_VENDOR="owncloud" if N.BACKEND == "go" else "other",
                RCLONE_CONFIG_OD_URL="http://127.0.0.1:%d/" % N.SITE_PORT, RCLONE_CONFIG_OD_USER=user,
                RCLONE_CONFIG_OD_PASS=subprocess.run(["rclone", "obscure", PW[user]], capture_output=True, text=True).stdout.strip())
     p = subprocess.run(["rclone", "--config", "/dev/null", "--retries", "1", "--low-level-retries", "2"] + list(args),
@@ -201,7 +203,10 @@ def part_rclone(work):
     open(same, "wb").write(bytes(255 - b for b in old))
     rclone("sync", src, "od:media/sync")
     synced = open(os.path.join(on_disk, "ít dấu", "ghi chú.md"), "rb").read() != old
-    print("  note same-size edit %s by rclone sync (nginx: no modification times on the server)" % ("uploaded" if synced else "NOT uploaded"))
+    if N.BACKEND == "go":   # required with Go (modification times kept)
+        check("rclone sync uploads a same-size edit (modification times kept)", synced)
+    else:
+        print("  note same-size edit %s by rclone sync (nginx: no modification times on the server)" % ("uploaded" if synced else "NOT uploaded"))
     p = rclone("sync", src, "od:media/sync", "--ignore-times")
     check("rclone sync --ignore-times uploads the same-size edit", p.returncode == 0 and tree_sha(on_disk) == tree_sha(src), p.returncode)
     p = rclone("moveto", "od:media/sync/big.bin", "od:media/sync/many/big moved.bin")
@@ -255,14 +260,8 @@ def main():
         api_port = free_port()
         api = subprocess.Popen([sys.executable, api_py, str(api_port)], env=dict(os.environ, LOCK_ROOT="true", RUN_AS_ROOT="true"))
         lock_rules = entry_block("    ROOT_LOCK_RULES=$(cat <<'LOCKEOF'", "LOCKEOF")
-        conf = os.path.join(site, "nginx.conf")
-        open(conf, "w").write(N.nginx_conf(site, www, api_port, ingress=False, ROOT_LOCK_RULES=lock_rules, MAX_UPLOAD="0",
-                                           DOTFILES_RULE=""))
-        t = subprocess.run(["nginx", "-t", "-c", conf, "-p", site], capture_output=True, text=True)
-        if t.returncode:
-            print(t.stderr)
-            return 1
-        nginx = subprocess.Popen(["nginx", "-c", conf, "-p", site, "-g", "daemon off;"])
+        print("server:", N.BACKEND)
+        nginx = N.start_server(site, www, api_port, ROOT_LOCK_RULES=lock_rules, MAX_UPLOAD="0", DOTFILES_RULE="")
         for _ in range(50):
             try:
                 socket.create_connection(("127.0.0.1", api_port), 0.2).close()
@@ -281,10 +280,11 @@ def main():
         print("WEBDAV REAL TEST PASSED")
         return 0
     finally:
-        for proc in (nginx, api):
-            if proc:
-                proc.terminate()
-                proc.wait(10)
+        if nginx:
+            N.stop(nginx)
+        if api:
+            api.terminate()
+            api.wait(10)
         shutil.rmtree(work, ignore_errors=True)
 
 

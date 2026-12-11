@@ -1,41 +1,28 @@
 #!/usr/bin/env python3
-"""WebDAV + web server test: the nginx of the image against the Go server (server/, Go migration).
+"""nginx vs Go server (server/, Go migration): the same requests to both, the answers must match.
 
-  webdav_test.py <vendor_dir> [--go BIN] [--nginx] [--keep]
+  server_compare_test.py <vendor_dir>         (Go binary: ODP_GO_BIN, or built from server/)
 
-For each server asked for (default: both when nginx and the Go binary are there):
-  1. litmus (basic, copymove, props, locks, http) through the sign-in check, with Basic auth like WebDAV
-     clients (Windows, macOS Finder, rclone) use. Every test must pass except the ones listed in
-     LITMUS_KNOWN for that server (same failures as nginx today, or better).
-  2. HTTP behaviour: sign-in redirect / Basic challenge, hidden dotfiles, forced download, cache headers,
-     UI files, upload with missing parent folders, root lock, uploads cut off halfway.
-Then, with both: folder listings of a tree full of awkward names must be byte for byte the same (every sort
-order the UI offers).
+1. Folder listings of a tree full of awkward names: byte for byte the same as nginx fancyindex (every sort order
+   the UI offers, broken links, long / escaped / Vietnamese / emoji names, folder without the final slash).
+2. HTTP behaviour on both: sign-in redirect / Basic challenge, hidden dotfiles, forced download, cache headers, UI
+   files, upload into new folders, byte ranges, API refusal, MOVE, upload cut off halfway, PROPFIND of the root.
+3. Go only (nginx does not do it): no way out of a share through a symbolic link, WebDAV properties (PROPPATCH)
+   kept across a restart and moved with their file, modification time from X-OC-Mtime.
 
-Needs: nginx + libnginx-mod-http-fancyindex + libnginx-mod-http-dav-ext, litmus, curl. Exit 0 = pass.
+The WebDAV suites (litmus, real API + rclone) and the UI test run on either server with ODP_BACKEND=go.
+Needs nginx + libnginx-mod-http-fancyindex + libnginx-mod-http-dav-ext, curl. Exit 0 = pass.
 """
-import base64, http.client, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse
+import base64, http.client, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import nav_test as nt  # noqa: E402  (same site + nginx configuration as the navigation test)
+import nav_test as nt  # noqa: E402  (same site, nginx configuration and Go binary as the navigation test)
 
 NGINX_PORT, GO_PORT = 18190, 18191
-USER, PASSWORD = "admin", "litmus-pass"
+USER, PASSWORD = "admin", "compare-pass"
 BASIC = "Basic " + base64.b64encode(("%s:%s" % (USER, PASSWORD)).encode()).decode()
 
-# litmus tests allowed to fail, per server. nginx dav-ext has no PROPPATCH (dead properties) and answers some
-# edge cases its own way; the Go server must do at least as well.
-LITMUS_KNOWN = {
-    "nginx": None,   # the reference: its results are only printed (today: no DAV header on OPTIONS, COPY / MOVE
-                     # over a folder refused, no PROPPATCH)
-    # x/net/webdav keeps no dead properties (PROPPATCH) and has no shared locks: the same gaps as nginx dav-ext
-    # put_no_parent / mkcol_no_parent (newer litmus): PUT creates missing parent folders on purpose (nginx
-    # create_full_put_path on; the UI uploads folders this way), so the later MKCOL finds its parent too.
-    "go": {"basic": {"put_no_parent", "mkcol_no_parent"},
-           "props": {"propfind_invalid2", "propget", "propmanyns", "propset"},
-           "locks": {"lock_shared", "owner_modify"}},
-}
 
 FAILS = []
 
@@ -76,33 +63,9 @@ def wait_port(port, t=10):
 def nginx_site_conf(site, www, api_port, port):
     conf = nt.nginx_conf(site, www, api_port, ingress=False)
     conf = conf.replace("listen 127.0.0.1:%d;" % nt.SITE_PORT, "listen 127.0.0.1:%d;" % port)
-    return conf.replace("zone=dav_auth_limit:10m rate=20r/s", "zone=dav_auth_limit:10m rate=10000r/s")  # litmus is a burst client
+    return conf
 
 
-def run_litmus(url, workdir):
-    env = dict(os.environ, TESTS="basic copymove props locks http")
-    r = subprocess.run(["litmus", "-k", url, USER, PASSWORD], env=env, capture_output=True, timeout=600, cwd=workdir)  # writes debug.log / child.log there
-    out = (r.stdout + r.stderr).decode("utf-8", "replace")
-    results = {}
-    suite = None
-    for line in out.splitlines():
-        m = re.match(r"-> running `(\w+)'", line)
-        if m:
-            suite = m.group(1)
-            results.setdefault(suite, {"pass": set(), "fail": set(), "warn": set()})
-            continue
-        m = re.match(r"\s*\d+\.\s+(\S+?)\.*\s+(pass|FAIL|WARNING|SKIPPED)", line)
-        if m and suite:
-            name, st = m.group(1), m.group(2)
-            if st == "pass":
-                results[suite]["pass"].add(name)
-            elif st == "FAIL":
-                results[suite]["fail"].add(name)
-            elif st == "WARNING":
-                results[suite]["warn"].add(name)
-            else:
-                results[suite]["pass"].add(name)
-    return results, out
 
 
 def req(port, method, path, headers=None, body=None):
@@ -193,41 +156,72 @@ def make_tree(www):
     os.makedirs(os.path.join(www, "empty"))
 
 
+def go_checks(port, www, procs, go_args):
+    A = {"Authorization": BASIC}
+    ws = os.path.join(www, "ws")
+    os.makedirs(os.path.join(ws, "inside"), exist_ok=True)
+    open(os.path.join(ws, "inside", "f.txt"), "w").write("in")
+    os.symlink("/etc", os.path.join(ws, "escape"))
+    os.symlink(os.path.join(ws, "inside"), os.path.join(ws, "inlink"))
+    s, _, _ = req(port, "GET", "/ws/escape/hostname", A)
+    check(s == 403, "go: no reading outside the share through a link")
+    s, _, _ = req(port, "PUT", "/ws/escape/odp-test", A, b"x")
+    check(s == 403 and not os.path.exists("/etc/odp-test"), "go: no writing outside the share through a link")
+    s, _, _ = req(port, "COPY", "/ws/page.html", dict(A, Destination="/ws/escape/odp-copy"))
+    check(s == 403, "go: no COPY to outside the share through a link")
+    s, _, b = req(port, "GET", "/ws/inlink/f.txt", A)
+    check(s == 200 and b == b"in", "go: links that stay inside the share still work")
+    body = (b'<?xml version="1.0"?><D:propertyupdate xmlns:D="DAV:" xmlns:t="urn:odp-test"><D:set><D:prop>'
+            b'<t:color>blue</t:color></D:prop></D:set></D:propertyupdate>')
+    s, _, b = req(port, "PROPPATCH", "/ws/page.html", dict(A, **{"Content-Type": "application/xml"}), body)
+    check(s == 207 and b"200" in b, "go: PROPPATCH sets a property")
+    s, _, _ = req(port, "MOVE", "/ws/page.html", dict(A, Destination="/ws/page-moved.html"))
+    check(s in (201, 204), "go: MOVE the file with a property")
+    old = procs.pop()
+    nt.stop([old])
+    procs.append(subprocess.Popen(go_args))
+    wait_port(port)
+    find = b'<?xml version="1.0"?><D:propfind xmlns:D="DAV:" xmlns:t="urn:odp-test"><D:prop><t:color/></D:prop></D:propfind>'
+    s, _, b = req(port, "PROPFIND", "/ws/page-moved.html", dict(A, Depth="0"), find)
+    check(s == 207 and b"blue" in b, "go: property kept across a restart and moved with its file")
+    s, _, _ = req(port, "DELETE", "/ws/page-moved.html", A)
+    s2, _, b = req(port, "PUT", "/ws/page-moved.html", A, b"new")
+    s, _, b = req(port, "PROPFIND", "/ws/page-moved.html", dict(A, Depth="0"), find)
+    check(b"blue" not in b, "go: property gone with its deleted file")
+    s, h, _ = req(port, "PUT", "/ws/mtime.txt", dict(A, **{"X-OC-Mtime": "1600000000"}), b"m")
+    check(s in (201, 204) and h.get("x-oc-mtime") == "accepted" and int(os.path.getmtime(os.path.join(ws, "mtime.txt"))) == 1600000000,
+          "go: X-OC-Mtime keeps the client's modification time")
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         sys.exit(__doc__)
     vendor = os.path.abspath(args[0])
-    go_bin = args[args.index("--go") + 1] if "--go" in args else None
-    want_nginx = "--nginx" in args or not go_bin
-    if "--go" in args and "--nginx" not in args and "--go-only" not in args:
-        want_nginx = shutil.which("nginx") is not None
-    site = tempfile.mkdtemp(prefix="omni-dav-")
+    site = tempfile.mkdtemp(prefix="omni-cmp-")
     os.chmod(site, 0o755)
     procs = []
+    go_port = GO_PORT
     try:
         www = nt.build_site(vendor, site)
         make_tree(www)
         api = nt.QuietServer(("127.0.0.1", 0), Api)
         threading.Thread(target=api.serve_forever, daemon=True).start()
         api_port = api.server_address[1]
-        servers = []
-        if want_nginx:
-            conf = os.path.join(site, "nginx.conf")
-            open(conf, "w").write(nginx_site_conf(site, www, api_port, NGINX_PORT))
-            procs.append(subprocess.Popen(["nginx", "-c", conf, "-p", site, "-g", "daemon off;"]))
-            servers.append(("nginx", NGINX_PORT))
-        if go_bin:
-            procs.append(subprocess.Popen([go_bin, "-listen", "127.0.0.1:%d" % GO_PORT, "-root", www,
-                                           "-ui", os.path.join(site, "fancyindex"), "-api", "127.0.0.1:%d" % api_port,
-                                           "-audit", os.path.join(site, "data", "audit-go.jsonl"), "-access-log=false",
-                                           "-max-upload", "100m", "-files-rate", "0"]))
-            servers.append(("go", GO_PORT))
+        conf = os.path.join(site, "nginx.conf")
+        open(conf, "w").write(nginx_site_conf(site, www, api_port, NGINX_PORT))
+        procs.append(subprocess.Popen(["nginx", "-c", conf, "-p", site, "-g", "daemon off;"]))
+        go_args = [nt.go_binary(site), "-listen", "127.0.0.1:%d" % GO_PORT, "-root", www,
+                   "-ui", os.path.join(site, "fancyindex"), "-api", "127.0.0.1:%d" % api_port,
+                   "-audit", os.path.join(site, "data", "audit-go.jsonl"), "-access-log=false",
+                   "-max-upload", "100m", "-props", os.path.join(site, "data", "props.db")]
+        procs.append(subprocess.Popen(go_args))
+        servers = [("nginx", NGINX_PORT), ("go", GO_PORT)]
         for name, port in servers:
             check(wait_port(port), name + ": listening")
 
         # Folder listings: Go must write what nginx fancyindex writes
-        if len(servers) == 2:
+        if True:
             fi = os.path.join(site, "fancyindex")
             q = urllib.parse.quote("Ünï 😀 &%")
             for path in ["/", "/tree/" + q + "/", "/tree/" + q, "/empty/", "/ws/"] + \
@@ -247,37 +241,16 @@ def main():
             print("--- %s: HTTP behaviour" % name)
             http_checks(name, port, www)
 
-        for name, port in servers:
-            print("--- %s: litmus" % name)
-            res, out = run_litmus("http://127.0.0.1:%d/ws/" % port, site)
-            if not res:
-                print(out[-3000:])
-                check(False, name + ": litmus ran")
-                continue
-            known = LITMUS_KNOWN.get(name)
-            for suite, r in res.items():
-                total = len(r["pass"]) + len(r["fail"])
-                print("  %-9s %d/%d passed%s%s" % (suite, len(r["pass"]), total,
-                                                  (" | failed: " + ", ".join(sorted(r["fail"]))) if r["fail"] else "",
-                                                  (" | warnings: " + ", ".join(sorted(r["warn"]))) if r["warn"] else ""))
-                if known is None:
-                    continue
-                unexpected = r["fail"] - known.get(suite, set())
-                check(not unexpected, "%s: litmus %s%s" % (name, suite, (" unexpected failures " + ", ".join(sorted(unexpected))) if unexpected else ""))
-            if "--verbose" in args:
-                print(out)
+        if go_port:
+            print("--- go only")
+            go_checks(go_port, www, procs, go_args)
     finally:
-        for p in procs:
-            p.terminate()
-            try:
-                p.wait(10)
-            except subprocess.TimeoutExpired:
-                p.kill()
+        nt.stop(procs)
         if "--keep" in args:
             print("site kept in", site)
         else:
             shutil.rmtree(site, ignore_errors=True)
-    print("WEBDAV TEST " + ("FAILED (%d)" % len(FAILS) if FAILS else "PASSED"))
+    print("SERVER COMPARE TEST " + ("FAILED (%d)" % len(FAILS) if FAILS else "PASSED"))
     return 1 if FAILS else 0
 
 

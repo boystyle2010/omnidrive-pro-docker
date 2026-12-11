@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Navigation test of the OmniDrive file screen on a REAL nginx (fancyindex + WebDAV), as in the image.
 
-  nav_test.py <vendor_dir> [--go BIN]
+  nav_test.py <vendor_dir>
+  ODP_BACKEND=go nav_test.py <vendor_dir>     # the Go server (server/, Go migration) serves the site instead
 
---go BIN: the Go web server (server/, Go migration) serves the site instead of nginx; nginx only plays Ingress.
+ODP_BACKEND=nginx (default) | go picks the server, for this test and the WebDAV tests that import start_server()
+from here. With go, the binary is ODP_GO_BIN or built from server/ (needs Go); nginx then only plays Ingress.
 
 Needs nginx with the fancyindex and dav-ext modules (Debian/Ubuntu: nginx libnginx-mod-http-fancyindex
 libnginx-mod-http-dav-ext), node + Playwright. The nginx configuration is the one entrypoint.sh writes (same
@@ -133,6 +135,73 @@ http {
 """ % (site, site, site, INGRESS_PORT, SITE_PORT)
 
 
+BACKEND = os.environ.get("ODP_BACKEND", "nginx").lower()
+
+
+def go_binary(site):
+    """The Go server binary: ODP_GO_BIN, or built from server/ into the test folder."""
+    if os.environ.get("ODP_GO_BIN"):
+        return os.path.abspath(os.environ["ODP_GO_BIN"])
+    out = os.path.join(site, "omnidrive")
+    subprocess.run(["go", "build", "-o", out, "./cmd/omnidrive"], cwd=os.path.join(ROOT, "server"), check=True,
+                   env=dict(os.environ, CGO_ENABLED="0"))
+    return out
+
+
+def wait_port(port, t=10):
+    import socket
+    end = time.time() + t
+    while time.time() < end:
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.3).close()
+            return True
+        except OSError:
+            time.sleep(0.05)
+    return False
+
+
+def start_server(site, www, api_port, ingress=False, **over):
+    """Starts the site on SITE_PORT with the ODP_BACKEND server, configured like entrypoint.sh (over: entrypoint
+    variables set differently, as for nginx_conf). Returns the processes to stop."""
+    procs = []
+    conf = os.path.join(site, "nginx.conf")
+    if BACKEND == "go":
+        args = [go_binary(site), "-listen", "127.0.0.1:%d" % SITE_PORT, "-root", www, "-ui", os.path.join(site, "fancyindex"),
+                "-api", "127.0.0.1:%d" % api_port, "-audit", os.path.join(site, "data", "audit.jsonl"), "-access-log=false",
+                "-max-upload", over.get("MAX_UPLOAD", "100m")]
+        if over.get("ROOT_LOCK_RULES"):
+            args.append("-lock-root")
+        if over.get("DOTFILES_RULE", "x") == "":
+            args.append("-show-dotfiles")
+        props = os.path.join(site, "data", "props.db")
+        args += ["-props", props]
+        procs.append(subprocess.Popen(args))
+        if ingress:
+            open(conf, "w").write(ingress_only_conf(site))
+    else:
+        open(conf, "w").write(nginx_conf(site, www, api_port, ingress=ingress, **over))
+    if BACKEND != "go" or ingress:
+        t = subprocess.run(["nginx", "-t", "-c", conf, "-p", site], capture_output=True, text=True)
+        if t.returncode:
+            for p in procs:
+                p.terminate()
+            raise SystemExit(t.stderr)
+        procs.append(subprocess.Popen(["nginx", "-c", conf, "-p", site, "-g", "daemon off;"]))
+    if not wait_port(SITE_PORT) or (ingress and not wait_port(INGRESS_PORT)):
+        raise SystemExit("server did not start (%s)" % BACKEND)
+    time.sleep(0.3)
+    return procs
+
+
+def stop(procs):
+    for p in procs:
+        p.terminate()
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
 def build_site(vendor, site):
     if not os.path.exists(os.path.join(ROOT, "fancyindex", "tailwind.css")):
         sys.exit("fancyindex/tailwind.css is missing: run  sh tailwind-build.sh  first (Tailwind v4 build)")
@@ -157,27 +226,15 @@ def build_site(vendor, site):
 
 def main():
     vendor = os.path.abspath(sys.argv[1])
-    go_bin = sys.argv[sys.argv.index("--go") + 1] if "--go" in sys.argv else None
     site = tempfile.mkdtemp(prefix="omni-nav-")
     os.chmod(site, 0o755)
-    nginx = gosrv = None
+    procs = []
     try:
         www = build_site(vendor, site)
         api = QuietServer(("127.0.0.1", 0), FakeApi)
         threading.Thread(target=api.serve_forever, daemon=True).start()
-        conf = os.path.join(site, "nginx.conf")
-        if go_bin:
-            open(conf, "w").write(ingress_only_conf(site))
-            gosrv = subprocess.Popen([os.path.abspath(go_bin), "-listen", "127.0.0.1:%d" % SITE_PORT, "-root", www,
-                                      "-ui", os.path.join(site, "fancyindex"), "-api", "127.0.0.1:%d" % api.server_address[1],
-                                      "-access-log=false"])
-        else:
-            open(conf, "w").write(nginx_conf(site, www, api.server_address[1], ingress=True))
-        t = subprocess.run(["nginx", "-t", "-c", conf, "-p", site], capture_output=True, text=True)
-        if t.returncode:
-            print(t.stderr); return 1
-        nginx = subprocess.Popen(["nginx", "-c", conf, "-p", site, "-g", "daemon off;"])
-        time.sleep(1)
+        print("server:", BACKEND)
+        procs = start_server(site, www, api.server_address[1], ingress=True)
         env = dict(os.environ, NAV_WWW=www, NAV_COOKIE=COOKIE)
         rc = subprocess.call(["node", os.path.join(HERE, "nav_test.mjs"),
                               "http://127.0.0.1:%d" % SITE_PORT, "http://127.0.0.1:%d/api/hassio_ingress/tok" % INGRESS_PORT], env=env)
@@ -185,9 +242,7 @@ def main():
             print("--- nginx error.log (tail)"); print(open(os.path.join(site, "error.log")).read()[-3000:])
         return rc
     finally:
-        for p in (nginx, gosrv):
-            if p:
-                p.terminate(); p.wait(10)
+        stop(procs)
         shutil.rmtree(site, ignore_errors=True)
 
 

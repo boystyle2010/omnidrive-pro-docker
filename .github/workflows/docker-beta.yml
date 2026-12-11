@@ -1,4 +1,4 @@
-name: OmniDrive Pro Docker - Beta image (branch beta)
+name: OmniDrive Pro Docker - Beta / dev image (branches beta, dev)
 
 # Every push to the "beta" branch builds a test image (amd64 + arm64):
 #   ghcr.io/<owner>/omnidrive-pro-docker:beta            (always the newest beta)
@@ -6,10 +6,14 @@ name: OmniDrive Pro Docker - Beta image (branch beta)
 # Plus a GitHub PRE-release "v<next patch>-beta.<run>" with the changelog (commits since the last stable release):
 # AppManager Pro shows it for the BETA channel. Pre-releases never become "Latest" (stable update checks ignore them).
 # No version bump, no commit to main, ":latest" is never touched (that stays main-only).
+#
+# Branch "dev" (Go migration, docs/PLAN.md): same checks + build, image ":dev" (+ ":dev-<sha7>"), version
+# "<next patch>-dev.<run>", NO pre-release (AppManager / update checks never see it). Every test runs on both web
+# servers: nginx and the Go server (ODP_BACKEND=go).
 
 on:
   push:
-    branches: [ "beta" ]
+    branches: [ "beta", "dev" ]
     paths-ignore:
       - "README.md"
       - "docs/**"
@@ -20,14 +24,14 @@ permissions:
   packages: write
 
 concurrency:
-  group: omnidrive-docker-beta
+  group: omnidrive-docker-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   beta:
-    name: "🧪 Beta image"
+    name: "🧪 ${{ github.ref_name }} image"
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
     steps:
       - name: "📥 Checkout"
@@ -62,6 +66,15 @@ jobs:
           # WebDAV with the real sign-in / permission API (passwords, lockout, read-only / private shares, root lock)
           # + a real sync client (rclone: copy, byte compare, sync, move, purge)
           PATH="$PATH:/usr/sbin" python3 .github/scripts/webdav_real_test.py
+          # Go web server (server/, ODP_SERVER=go in the image): build, then the SAME tests with ODP_BACKEND=go, plus the
+          # listing / behaviour comparison with nginx
+          (cd server && test -z "$(gofmt -l .)" && go vet ./... && go test ./... \
+            && CGO_ENABLED=0 go build -trimpath -o "$WORK/omnidrive" ./cmd/omnidrive)
+          export ODP_GO_BIN="$WORK/omnidrive"
+          PATH="$PATH:/usr/sbin" python3 .github/scripts/server_compare_test.py "$WORK/vendor"
+          PATH="$PATH:/usr/sbin" ODP_BACKEND=go NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/nav_test.py "$WORK/vendor"
+          PATH="$PATH:/usr/sbin" ODP_BACKEND=go python3 .github/scripts/webdav_litmus.py
+          PATH="$PATH:/usr/sbin" ODP_BACKEND=go python3 .github/scripts/webdav_real_test.py
 
       - name: "🏷️ Tags"
         id: meta
@@ -73,10 +86,12 @@ jobs:
           NEXT="${MA}.${MI}.$((PA + 1))"
           SHORT=$(git rev-parse --short=7 HEAD)
           IMAGE="ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          CHANNEL="${{ github.ref_name }}"; [ "$CHANNEL" = "dev" ] || CHANNEL="beta"
           {
             echo "image=${IMAGE}"
             echo "short=${SHORT}"
-            echo "version=${NEXT}-beta.${{ github.run_number }}"
+            echo "channel=${CHANNEL}"
+            echo "version=${NEXT}-${CHANNEL}.${{ github.run_number }}"
           } >> "$GITHUB_OUTPUT"
 
       - name: "⚙️ QEMU"
@@ -92,7 +107,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: "🐳 Build & push beta image"
+      - name: "🐳 Build & push ${{ steps.meta.outputs.channel }} image"
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -103,12 +118,13 @@ jobs:
           build-args: |
             APP_VERSION=${{ steps.meta.outputs.version }}
           tags: |
-            ${{ steps.meta.outputs.image }}:beta
-            ${{ steps.meta.outputs.image }}:beta-${{ steps.meta.outputs.short }}
-          cache-from: type=gha,scope=beta
-          cache-to: type=gha,mode=max,scope=beta
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.channel }}
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.short }}
+          cache-from: type=gha,scope=${{ steps.meta.outputs.channel }}
+          cache-to: type=gha,mode=max,scope=${{ steps.meta.outputs.channel }}
 
       - name: "📝 Beta changelog + GitHub pre-release"
+        if: steps.meta.outputs.channel == 'beta'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.meta.outputs.version }}
@@ -153,8 +169,8 @@ jobs:
         if: always()
         run: |
           cat << EOF >> "$GITHUB_STEP_SUMMARY"
-          # 🧪 OmniDrive Pro beta
+          # 🧪 OmniDrive Pro ${{ steps.meta.outputs.channel }}
           - Version shown in the app: \`v${{ steps.meta.outputs.version }}\`
-          - Image: \`${{ steps.meta.outputs.image }}:beta\` (also \`:beta-${{ steps.meta.outputs.short }}\`)
+          - Image: \`${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.channel }}\` (also \`:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.short }}\`)
           - \`:latest\` and releases are not changed (main only).
           EOF

@@ -6,6 +6,7 @@ auth_request path as in the container; the stand-in API accepts Basic auth for o
 Windows, rclone...) would send it.
 
   python3 .github/scripts/webdav_litmus.py            # runs every litmus suite, fails on an unexpected result
+  ODP_BACKEND=go python3 .github/scripts/webdav_litmus.py   # the same against the Go server (server/)
 
 KNOWN lists the tests that may fail because of how nginx's dav + dav-ext modules (or one deliberate OmniDrive setting)
 work. litmus versions differ (Ubuntu 24.04's has more tests than older ones), so a known test that passes is only
@@ -43,6 +44,18 @@ KNOWN = {
     "props:propmanyns": "dav-ext: no PROPPATCH",
     "props:propget": "dav-ext: no PROPPATCH, so the property is not there",
 }
+
+
+# Go server (golang.org/x/net/webdav): what it does not pass, with the reason. Everything else must pass, the lock
+# tests included (it sends "DAV: 1, 2").
+KNOWN_GO = {
+    "basic:put_no_parent": "config: create_full_put_path on (like nginx)",
+    "basic:mkcol_no_parent": "config: create_full_put_path on (like nginx)",
+    "props:propfind_invalid2": "x/net/webdav: no namespace check in PROPFIND body",
+    "locks:lock_shared": "x/net/webdav: exclusive locks only (Finder, Windows, Office use exclusive locks)",
+}
+if N.BACKEND == "go":
+    KNOWN = KNOWN_GO
 
 
 class Api(N.FakeApi):
@@ -121,18 +134,13 @@ def main():
         os.makedirs(os.path.join(www, "dav"))
         api = N.QuietServer(("127.0.0.1", 0), Api)
         threading.Thread(target=api.serve_forever, daemon=True).start()
-        conf = os.path.join(site, "nginx.conf")
-        text = N.nginx_conf(site, www, api.server_address[1], ingress=False)
-        # The request limits stay as in the container: litmus sends a few hundred requests as fast as it can, like a
-        # file app copying a folder, so a limit that is too tight (503) fails here.
-        assert "zone=files_limit" in text, "entrypoint.sh: location / has no files_limit"
-        open(conf, "w").write(text)
-        t = subprocess.run(["nginx", "-t", "-c", conf, "-p", site], capture_output=True, text=True)
-        if t.returncode:
-            print(t.stderr)
-            return 1
-        nginx = subprocess.Popen(["nginx", "-c", conf, "-p", site, "-g", "daemon off;"])
-        time.sleep(1)
+        if N.BACKEND == "nginx":
+            text = N.nginx_conf(site, www, api.server_address[1], ingress=False)
+            # The request limits stay as in the container: litmus sends a few hundred requests as fast as it can,
+            # like a file app copying a folder, so a limit that is too tight (503) fails here.
+            assert "zone=files_limit" in text, "entrypoint.sh: location / has no files_limit"
+        print("server:", N.BACKEND)
+        nginx = N.start_server(site, www, api.server_address[1])
         url = "http://127.0.0.1:%d/dav/" % N.SITE_PORT
         env = dict(os.environ, TESTS="basic copymove props locks http")
         p = subprocess.run(["litmus", "-k", url, USER, PASSWORD], capture_output=True, text=True, errors="replace", env=env, timeout=300,
@@ -151,7 +159,7 @@ def main():
         for k in bad:
             print("UNEXPECTED FAIL:", k)
         for k in fixed:
-            print("note: known failure passes with this litmus / nginx:", k)
+            print("note: known failure passes with this litmus / %s:" % N.BACKEND, k)
         copy_bad = folder_copy(url)
         for k in copy_bad[:10]:
             print("FOLDER COPY FAILED:", k)
@@ -161,8 +169,7 @@ def main():
         return 0
     finally:
         if nginx:
-            nginx.terminate()
-            nginx.wait(10)
+            N.stop(nginx)
         shutil.rmtree(site, ignore_errors=True)
 
 
