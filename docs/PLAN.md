@@ -28,6 +28,10 @@ không đổi. Nhánh phiên Claude `claude/jolly-ride-n3ssr3` = `dev` (thêm 1 
 Finder; Windows; Shared folders trên máy thật (Read only → app Tệp chép vào phải bị chặn; tắt → thư mục biến mất);
 SFTP / FTP với thư mục tắt / chỉ đọc (chưa test).
 
+**Việc nhỏ chủ repo dặn (2026-12-11, làm đầu phiên tới):** bỏ dòng **Shared folders** khỏi nhóm Security trong
+Cài đặt (`pageHome()` trong `fancyindex/odp-settings.js`, dòng `page:shares`) vì trang Connect đã có nút mở nó. Giữ
+trang `shares` + `ODP.openSettingsPage('shares')` (Connect dùng); sửa `shares.js` / ảnh chụp nếu còn bấm từ Security.
+
 **Ngày mai — bắt đầu đợt 2 (bỏ API Python, xem "Đợt 2" bên dưới):** đọc mục này + "Đợt 2"; thứ tự đề xuất:
 1. Đăng nhập + phiên + khoá sai mật khẩu + CSRF + Basic auth trong Go (đọc đúng `sessions.json` / `session.secret` /
    `options.json` hiện có), thay `auth_check` nội bộ → đổi qua lại `ODP_SERVER` không bị đăng xuất.
