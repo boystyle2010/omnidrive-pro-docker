@@ -3,7 +3,44 @@
 Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1.3, 2026-12-05).
 Đánh dấu `[x]` khi xong.
 
-## ⏭️ ĐỢT 2 CODE XONG 2026-12-11 (phiên 2) — chờ chủ repo thử thật lần 2
+## ⏭️ ĐỢT 3 (DỌN) CODE XONG 2026-12-11 (phiên 3) — Go là máy chủ duy nhất
+
+**Trạng thái:** nhánh `dev` (image `:dev`). Chủ repo đã thử thật lần 2 (đợt 2 + sửa 4 lỗi giao diện) và báo "ổn",
+rồi yêu cầu làm đợt 3 ngay (không chờ vài bản beta như kế hoạch cũ). `beta` / `main` không đổi; gộp `dev` → `beta`
+→ `main` do chủ repo quyết.
+
+**Đã làm (phiên 3):**
+- Image: bỏ gói `nginx`, `nginx-mod-http-dav-ext`, `nginx-mod-http-fancyindex` (+ `ARG NGINX_VERSION`). Giao diện
+  chuyển từ `/usr/share/nginx/fancyindex` sang `/usr/share/omnidrive/ui` (URL `/.fancyindex/...` giữ nguyên).
+  HEALTHCHECK chỉ nhận 2 tiến trình Go.
+- `entrypoint.sh` (2685 → ~820 dòng): bỏ API Python (khối `PYEOF`), cấu hình nginx, kiểm tra module realip,
+  `ODP_SERVER` / `ODP_API` (đặt `nginx` / `python` → chỉ cảnh báo, vẫn chạy Go). Bước mới: 8 API, 9 IP thật
+  (`TRUSTED_PROXIES` / `REAL_IP_HEADER` như cũ), 10 máy chủ web.
+- **Python giữ lại** (quyết lúc làm đợt 3): `wpro_users.py` (tạo / cập nhật tài khoản lúc khởi động: mật khẩu
+  SFTP / FTP / SMB, ghi options.json) + `wpro_compose_scrub.py` (xoá mật khẩu khỏi compose). Chuyển sang Go là việc
+  riêng, chỉ làm nếu muốn bỏ hẳn Python khỏi image (~40 MB).
+- Test: chỉ chạy Go. `server_compare_test.py` → `server_test.py`: bảng `#list` so với **mẫu do nginx fancyindex
+  sinh ra** (`.github/scripts/fixtures/fancyindex_listings.json`, ghi lúc nginx còn trong repo, giờ UTC) + mọi
+  kiểm tra hành vi HTTP / Go cũ. `api_compare_test.py` (so với API Python) xoá: không còn API Python để so.
+  `nav_test` vẫn dùng nginx thường (không module) để giả Ingress của Home Assistant (Ingress thật cũng là nginx).
+  `webdav_litmus.py`: chỉ còn `KNOWN` của Go. `webdav_real_test.py`: sửa file giữ nguyên cỡ phải được `rclone sync`
+  tải lên (bắt buộc).
+- CI: `docker-beta.yml` build Go 1 lần rồi chạy mọi test (không cài module nginx). `docker-publish.yml` (chạy khi
+  push `main`): bỏ theo dõi phiên bản nginx (badge, bản vá "Nginx ➡️", dòng "Nginx Engine") → dòng "Web Server: Go"
+  (bản Go đọc từ `server/go.mod`); dấu vân tay gói Alpine bỏ 3 gói nginx (→ lần chạy đầu trên `main` sẽ coi là
+  đổi gói, bình thường). README: badge "web server Go".
+- Dọn: file `.pyc` lỡ commit trong `.github/scripts/__pycache__/` đã xoá khỏi repo.
+
+**Đã thử ở sandbox:** `go vet` / `go test`, smoke test, nav_test, server_test (bảng giống mẫu nginx từng byte),
+litmus, webdav_real_test (API thật + rclone), share_folders_test, tailwind / css_dead; chạy phần cuối của
+`entrypoint.sh` thật (bước 8–10) với file Go: API + máy chủ web lên, trang đăng nhập 200, chưa đăng nhập → 302,
+PROPFIND Basic → 207, cảnh báo `ODP_SERVER=nginx`. **Chưa thử:** build image thật (apk bị chặn trong sandbox; CI
+`:dev` sẽ build), `docker-publish.yml` (chỉ chạy trên `main`).
+
+**Bản Home Assistant Add-on:** không có trong các repo của phiên này → chưa sửa (nếu add-on dùng chung
+`vendor-fetch.sh`: đường mặc định đổi sang `/usr/share/omnidrive/ui/vendor`, add-on nào truyền đường riêng thì không ảnh hưởng).
+
+## (cũ) ĐỢT 2 CODE XONG 2026-12-11 (phiên 2) — chủ repo đã thử thật lần 2: ổn
 
 **Trạng thái:** nhánh `dev` (image `:dev`, bản `1.1.25-dev.N` sau push này). `beta` / `main` không đổi. Chưa gộp
 `dev` → `beta`: chờ chủ repo thử thật lần 2 (mục "Chủ repo thử thật" bên dưới) rồi chủ repo quyết.
@@ -128,7 +165,7 @@ thay vì 3. Không làm workflow riêng: `docker-beta.yml` nhận thêm nhánh `
   - Cuối đợt: `ODP_SERVER=go` mặc định trên `dev` → gộp `dev` → `beta` (vẫn còn `nginx` để quay lại).
   - Đạt khi: mọi test qua với cả 2 máy chủ, đổi `ODP_SERVER` qua lại không bị đăng xuất / không mất link chia sẻ.
     → **Chủ repo thử thật lần 2** (toàn bộ: giao diện iPhone / PWA / Home OS / Home Assistant + app WebDAV).
-- [ ] **Đợt 3 — Dọn (nhỏ, sau vài bản beta không lỗi):** xoá gói `nginx*` + `wpro_api.py` + nhánh `nginx` trong test;
+- [x] **Đợt 3 — Dọn (xong 2026-12-11 phiên 3, xem đầu file):** xoá gói `nginx*` + `wpro_api.py` + nhánh `nginx` trong test;
   `wpro_users.py` giữ Python hoặc chuyển Go (quyết lúc đó); cập nhật `docker-publish.yml` (badge / theo dõi bản nginx),
   README, bản Home Assistant Add-on. Không cần chủ repo thử riêng (giống hệt bản đã thử ở đợt 2).
 
