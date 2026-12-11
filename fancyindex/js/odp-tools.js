@@ -265,40 +265,42 @@
 
       var webdavUrl = info.public_url ? (String(info.public_url).replace(/\/+$/, '') + '/') : ingressPrefix ? (location.protocol + '//' + lanHost + ':' + extPort + '/') : (location.origin + '/');
       var smbPortStr = (smbPort && smbPort !== 445) ? (':' + smbPort) : '';
-      // Server address (lists every share) + one link per share: "OmniDrive" is the root, read-only while the
-      // root lock is on, and Samba applies that to every folder opened through it -> open the share itself.
+      // Server address: the file app then lists every shared folder (which ones, and read only or not, is set in
+      // Settings -> Shared folders). "OmniDrive" is the root, read-only while the root lock is on.
       var smbUrl = 'smb://' + lanHost + smbPortStr + '/';
       var winUnc = '\\\\' + lanHost + (smbPort !== 445 ? ('@' + smbPort) : '');
-      var smbShares = (info.shares || []).map(function (n) {
-        var u = 'smb://' + lanHost + smbPortStr + '/' + encodeURIComponent(n);
-        return '<button class="ed-chip proto-copy" data-copy="' + esc(u) + '" type="button">' + esc(n) + '</button>';
-      }).join('');
-      var smbNote = (info.root_locked ? 'Open a share to copy files in: the root (<code>OmniDrive</code>) is read-only while Root lock is on. ' : '') +
-        (smbPort !== 445 ? 'The iPhone / iPad Files app only uses port 445.' : '');
       var sftpUrl = 'sftp://' + user + '@' + lanHost + ':' + sftpPort + '/';
       var ftpUrl = 'ftp://' + user + '@' + lanHost + ':' + ftpPort + '/';
-
+      var COPY = '<svg class="chev w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+      var IC_PC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
+      var IC_WIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5l7-1v7H3zM13 4l8-1.2V11.5h-8zM3 13.5h7v7l-7-1zM13 13.5h8v8.7L13 21z"/></svg>';
+      function protoRow(icon, tone, name, sub, url, on) {
+        return '<button type="button" class="odp-row proto-copy' + (on ? '' : ' opacity-50') + '" data-copy="' + esc(url) + '" aria-label="Copy ' + esc(name) + ' address">' +
+          '<span class="tile ' + tone + '">' + icon + '</span>' +
+          '<span class="txt min-w-0"><b>' + name + (on ? '' : ' <span class="odp-tag warn">Off</span>') + '</b>' +
+          '<small class="truncate font-mono text-[12.5px]">' + esc(url) + '</small>' +
+          '<small class="text-[12px]">' + sub + '</small></span>' + COPY + '</button>';
+      }
+      var shares = info.shares || [];
+      var foot = shares.length ? (shares.length + ' shared folder' + (shares.length === 1 ? '' : 's') + ': ' + esc(shares.slice(0, 4).join(', ')) + (shares.length > 4 ? ' +' + (shares.length - 4) : '') + '. ') : '';
+      foot += info.root_locked ? 'Add files inside a folder: the top level is read only. ' : '';
+      foot += smbPort !== 445 ? 'The iPhone / iPad Files app only uses SMB port 445. ' : '';
       suiteBody.innerHTML =
-        '<p class="m-0 mb-3 text-(color:--muted) text-[13px] leading-[1.45]">Tap any protocol card below to copy its connection address. Direct TCP protocols (SMB/SFTP/FTP) use your LAN/Tailscale IP (<b>' + esc(lanHost) + '</b>), while WebDAV works over both LAN and Cloudflare Tunnel.</p>' +
-        '<div class="snap-stack">' +
-          '<button class="snap-card primary proto-copy" data-copy="' + esc(smbUrl) + '" type="button">' +
-            '<div class="snap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></div>' +
-            '<div class="snap-txt"><b>SMB / Samba • Port ' + esc(smbPort) + ' (' + (info.smb ? 'Active' : 'Disabled') + ')</b><span>iPhone Files, macOS Finder, FE File Explorer &amp; Infuse: <code>' + esc(smbUrl) + '</code><br>Windows Explorer: <code>' + esc(winUnc) + '</code></span></div>' +
-          '</button>' +
-          (smbShares || smbNote ? '<div class="text-[12.5px] text-(color:--muted) leading-[1.45]">' + (smbShares ? '<div class="flex gap-1.5 flex-wrap mb-1.5">' + smbShares + '</div>' : '') + smbNote + '</div>' : '') +
-          '<button class="snap-card proto-copy" data-copy="' + esc(sftpUrl) + '" type="button">' +
-            '<div class="snap-ic">' + IC_TERM + '</div>' +
-            '<div class="snap-txt"><b>SFTP (SSH File Transfer) • Port ' + esc(sftpPort) + ' (' + (info.sftp ? 'Active' : 'Disabled') + ')</b><span>Termius, Cyberduck, FileZilla, FE File Explorer: <code>' + esc(sftpUrl) + '</code></span></div>' +
-          '</button>' +
-          '<button class="snap-card proto-copy" data-copy="' + esc(ftpUrl) + '" type="button">' +
-            '<div class="snap-ic">' + IC_SHARE + '</div>' +
-            '<div class="snap-txt"><b>FTP Server • Port ' + esc(ftpPort) + ' (' + (info.ftp ? 'Active' : 'Disabled') + ')</b><span>Standard FTP Clients &amp; Network Scanners: <code>' + esc(ftpUrl) + '</code></span></div>' +
-          '</button>' +
-          '<button class="snap-card proto-copy" data-copy="' + esc(webdavUrl) + '" type="button">' +
-            '<div class="snap-ic">' + IC_GLOBE + '</div>' +
-            '<div class="snap-txt"><b>WebDAV / HTTPS • Remote &amp; LAN (Active)</b><span>Cloudflare Tunnel &amp; WebDAV Clients: <code>' + esc(webdavUrl) + '</code></span></div>' +
-          '</button>' +
-        '</div>';
+        '<p class="m-0 mb-3 text-(color:--muted) text-[13px] leading-[1.45]">Tap to copy. WebDAV works from anywhere; SMB, SFTP and FTP on your LAN or Tailscale (<b>' + esc(lanHost) + '</b>).</p>' +
+        '<div class="odp-group mb-0">' +
+          protoRow(IC_GLOBE, 't-blue', 'WebDAV', 'Owlfiles, Documents, rclone', webdavUrl, true) +
+          protoRow(IC_PC, 't-purple', 'SMB', 'iPhone Files, Mac Finder, Infuse', smbUrl, info.smb) +
+          protoRow(IC_WIN, 't-indigo', 'SMB · Windows', 'File Explorer address bar', winUnc, info.smb) +
+          protoRow(IC_TERM, 't-gray', 'SFTP', 'Termius, FileZilla, Cyberduck', sftpUrl, info.sftp) +
+          protoRow(IC_SHARE, 't-orange', 'FTP', 'FTP apps and network scanners', ftpUrl, info.ftp) +
+        '</div>' +
+        (foot ? '<p class="mt-3 mb-0 text-(color:--muted) text-[12.5px] leading-[1.45]">' + foot + '</p>' : '') +
+        (info.role === 'admin' && window.ODP && ODP.openSettingsPage ? '<div class="odp-group mt-3 mb-0"><button type="button" class="odp-row" id="btnConnShares">' +
+          '<span class="tile t-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>' +
+          '<span class="txt"><b>Shared folders</b><small>Which folders, read only or not</small></span>' +
+          '<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg></button></div>' : '');
+      var cs = document.getElementById('btnConnShares');
+      if (cs) cs.addEventListener('click', function () { document.getElementById('suiteClose').click(); ODP.openSettingsPage('shares'); });
 
       [].slice.call(suiteBody.querySelectorAll('.proto-copy')).forEach(function (b) {
         b.addEventListener('click', function () {

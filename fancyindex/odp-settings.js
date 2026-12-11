@@ -592,4 +592,5 @@
   if (btn) btn.addEventListener('click', open);
   applyUi();
   ODP.openSettings = open;
+  ODP.openSettingsPage = function (p) { open(); go(p); };
 })();
