@@ -136,6 +136,21 @@ func (s *server) openLogs() error {
 
 var reIgnoreDot = regexp.MustCompile(`/\.`)
 
+// macFile: the files macOS Finder writes next to the real ones (AppleDouble "._name", ".DS_Store").
+func macFile(name string) bool {
+	return name == ".DS_Store" || (len(name) > 2 && strings.HasPrefix(name, "._"))
+}
+
+// hiddenDot reports a path the dotfile rule refuses (SHOW_DOTFILES=false). Finder's files are let through
+// when only the last segment is one (else Finder fails copies with error -36); listings still hide them.
+func hiddenDot(p string) bool {
+	if !reIgnoreDot.MatchString(p) {
+		return false
+	}
+	dir, base := path.Split(p)
+	return !macFile(base) || reIgnoreDot.MatchString(dir)
+}
+
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w, status: 200}
@@ -211,7 +226,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.proxyAPI(rec, r, 1<<20)
 		return
 	}
-	if !s.c.ShowDotfiles && reIgnoreDot.MatchString(p) {
+	if !s.c.ShowDotfiles && hiddenDot(p) {
 		h.Set("Cache-Control", noStore)
 		errorPage(rec, http.StatusForbidden)
 		return

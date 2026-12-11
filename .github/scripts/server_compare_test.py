@@ -191,6 +191,26 @@ def go_checks(port, www, procs, go_args):
     s, h, _ = req(port, "PUT", "/ws/mtime.txt", dict(A, **{"X-OC-Mtime": "1600000000"}), b"m")
     check(s in (201, 204) and h.get("x-oc-mtime") == "accepted" and int(os.path.getmtime(os.path.join(ws, "mtime.txt"))) == 1600000000,
           "go: X-OC-Mtime keeps the client's modification time")
+    # Finder (owner's choice 2026-12-11): "._name" / ".DS_Store" can be written, are hidden from listings,
+    # and follow their file on DELETE / MOVE; other dotfiles stay refused
+    s1, _, _ = req(port, "PUT", "/ws/._mtime.txt", A, b"apple")
+    s2, _, _ = req(port, "PUT", "/ws/.DS_Store", A, b"ds")
+    s3, _, b = req(port, "GET", "/ws/._mtime.txt", A)
+    check(s1 in (201, 204) and s2 in (201, 204) and s3 == 200 and b == b"apple", "go: Finder can write ._name and .DS_Store")
+    s, _, b = req(port, "PROPFIND", "/ws/._mtime.txt", dict(A, Depth="0"))
+    check(s == 207, "go: PROPFIND on Finder's file itself works")
+    s, _, b = req(port, "PROPFIND", "/ws/", dict(A, Depth="1"))
+    _, _, page = req(port, "GET", "/ws/", A)
+    check(s == 207 and b"DS_Store" not in b and b"._mtime" not in b and b"DS_Store" not in page and b"._mtime" not in page,
+          "go: Finder's files are hidden from PROPFIND and the web listing")
+    s1, _, _ = req(port, "PUT", "/ws/.env", A, b"x")
+    s2, _, _ = req(port, "PUT", "/ws/.git/._x", A, b"x")
+    check(s1 == 403 and s2 == 403, "go: other dotfiles are still refused")
+    s, _, _ = req(port, "MOVE", "/ws/mtime.txt", dict(A, Destination="/ws/renamed.txt"))
+    check(s in (201, 204) and os.path.exists(os.path.join(ws, "._renamed.txt")) and not os.path.exists(os.path.join(ws, "._mtime.txt")),
+          "go: ._name follows its file on MOVE")
+    s, _, _ = req(port, "DELETE", "/ws/renamed.txt", A)
+    check(s == 204 and not os.path.exists(os.path.join(ws, "._renamed.txt")), "go: ._name goes with its file on DELETE")
 
 
 def main():

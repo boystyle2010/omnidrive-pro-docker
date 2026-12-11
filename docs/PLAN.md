@@ -173,9 +173,12 @@ Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử th�
   không nhận thấy; Go stat song song nên có lợi khi đĩa chậm).
 - Khác nginx (cố ý): Destination có host khác vẫn nhận (proxy Home OS / Ingress đổi host; quyền vẫn do auth_check);
   DELETE / MOVE thư mục gốc bị chặn; PROPFIND ẩn file chấm khi SHOW_DOTFILES=false.
-- Còn lại / cần chủ repo quyết: **Finder `._*` / `.DS_Store`** (hiện: là file chấm → bị chặn 403 như nginx khi
-  SHOW_DOTFILES=false; Finder vẫn chép được nhưng có thể báo lỗi -36 → chọn: cho ghi ẩn, hay bỏ qua im lặng trả 2xx);
-  x/net/webdav trả 404 thay 403 khi hệ thống file từ chối ghi; gzip cho file `.html` người dùng (nginx có) chưa làm.
+- Finder `._*` / `.DS_Store` (chủ repo chọn 2026-12-11: **cho ghi, ẩn khỏi danh sách**): Go cho ghi / đọc / xoá
+  khi chỉ phần cuối đường dẫn là file của Finder (`.env`, `.git/…` vẫn 403); ẩn khỏi trang danh sách + PROPFIND
+  Depth 1 khi SHOW_DOTFILES=false (như mọi file chấm); `._tên` tự đi theo file khi đổi tên / xoá (kể cả từ giao diện
+  web). nginx giữ như cũ (403) — sẽ bỏ ở đợt 3. Test: `server_compare_test.py` (phần go) + `go test` (`hiddenDot`).
+- Còn lại (không chặn thử thật): không có khoá chia sẻ (`lock_shared`), `propfind_invalid2` (thư viện); x/net/webdav
+  trả 404 thay 403 khi hệ thống file từ chối ghi (vd ổ chỉ đọc); gzip cho file `.html` người dùng (nginx có).
 - [ ] **Chủ repo thử thật lần 1**: image `ghcr.io/boystyle2010/omnidrive-pro-docker:dev` + `ODP_SERVER=go` — app
   WebDAV iPhone qua Tailscale, Finder, Windows (mục "Chủ repo thử thật" ở trên) + xem nhanh giao diện web. Quay lại:
   bỏ biến (về nginx) hoặc về image `:beta`.

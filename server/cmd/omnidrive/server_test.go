@@ -89,3 +89,14 @@ func TestLimiterDelay(t *testing.T) {
 		t.Errorf("waits %d refused %d", waits, refused)
 	}
 }
+
+func TestHiddenDot(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/docs/a.txt": false, "/docs/._a.txt": false, "/docs/.DS_Store": false,
+		"/docs/.env": true, "/docs/._": true, "/.git/._a": true, "/docs/.ssh/.DS_Store": true, "/docs/._x/y": true,
+	} {
+		if got := hiddenDot(p); got != want {
+			t.Errorf("hiddenDot(%q) = %v, want %v", p, got, want)
+		}
+	}
+}

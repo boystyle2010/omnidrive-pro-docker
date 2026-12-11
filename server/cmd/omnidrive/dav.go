@@ -65,7 +65,7 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 			errorPage(w, http.StatusBadRequest)
 			return
 		}
-		if !s.c.ShowDotfiles && reIgnoreDot.MatchString(dp) {
+		if !s.c.ShowDotfiles && hiddenDot(dp) {
 			errorPage(w, http.StatusForbidden)
 			return
 		}
@@ -236,6 +236,9 @@ func (d *davFS) RemoveAll(_ context.Context, name string) error {
 	err = os.RemoveAll(p)
 	if err == nil {
 		d.s.props.removed(name)
+		if dir, base := filepath.Split(p); !macFile(base) {
+			os.Remove(filepath.Join(dir, "._"+base)) // Finder's AppleDouble file goes with its file
+		}
 	}
 	return err
 }
@@ -253,6 +256,13 @@ func (d *davFS) Rename(_ context.Context, oldName, newName string) error {
 		return err
 	}
 	d.s.props.moved(oldName, newName)
+	od, ob := filepath.Split(o)
+	nd, nb := filepath.Split(n)
+	if !macFile(ob) && !macFile(nb) { // Finder's AppleDouble file follows its file (web UI renames)
+		if _, err := os.Lstat(filepath.Join(od, "._"+ob)); err == nil {
+			os.Rename(filepath.Join(od, "._"+ob), filepath.Join(nd, "._"+nb))
+		}
+	}
 	return nil
 }
 
