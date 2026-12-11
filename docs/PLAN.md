@@ -184,6 +184,11 @@ Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử th�
   `vfs objects = catia fruit streams_xattr` + `fruit:*` (như add-on Samba Home Assistant, mặc định bật;
   `SMB_APPLE_COMPAT=false` để tắt cho ổ exFAT / NTFS không có xattr) + `log level = 1`; Terminal: báo lỗi thay vì
   im lặng, số cột vừa bề ngang (trước 80 cột → dòng bị cắt trên iPhone).
+- SMB + app Tệp (2026-12-11, đã tìm ra): nguyên nhân thật KHÔNG phải cấu hình Samba mà là cổng — OmniDrive map
+  `4450:445` vì máy chủ (Ubuntu / CasaOS) có `smbd` riêng giữ cổng 445; app Tệp bỏ qua `:4450`, nối vào Samba của
+  máy (không có share OmniDrive) → "Content Unavailable" (log Samba của OmniDrive mức 3 không có dòng nào, không có
+  kết nối). Chủ repo tắt smbd của máy + đổi `445:445` → mở được. Ghi chú trong docker-compose. Giữ `vfs_fruit` (như
+  add-on Samba HA) + `SMB_LOG_LEVEL` (mặc định 1) để tìm lỗi lần sau.
 - [ ] **Chủ repo thử thật lần 1**: image `ghcr.io/boystyle2010/omnidrive-pro-docker:dev` + `ODP_SERVER=go` — app
   WebDAV iPhone qua Tailscale, Finder, Windows (mục "Chủ repo thử thật" ở trên) + xem nhanh giao diện web. Quay lại:
   bỏ biến (về nginx) hoặc về image `:beta`.

@@ -74,6 +74,9 @@ services:
       # - SHARE_ZIP_MAX_MB=2048
     ports:
       - "8090:8090"               # Web UI, WebDAV & Share Links (có thể đổi thành "8095:8090" nếu trùng)
+      # app Tệp (Files) trên iPhone / iPad chỉ dùng cổng 445: smb://ip:4450 vẫn hiện tên share nhưng mở thì lỗi
+      # "Content Unavailable" (app nối vào cổng 445 của máy). Máy đã có Samba riêng giữ cổng 445 (Ubuntu / CasaOS):
+      # tắt nó (sudo systemctl disable --now smbd nmbd) nếu không dùng, hoặc cho OmniDrive một IP riêng (macvlan).
       - "445:445"                 # SMB / Samba
       - "2222:2222"               # SFTP (Chỉ Admin)
       - "2121:2121"               # FTP control port (Chỉ Admin)
