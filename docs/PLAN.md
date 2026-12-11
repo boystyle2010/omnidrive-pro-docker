@@ -3,6 +3,38 @@
 Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1.3, 2026-12-05).
 Đánh dấu `[x]` khi xong.
 
+## ⏸️ TẠM DỪNG 2026-12-11 — đợt 1 xong, ngày mai bắt đầu đợt 2 (chủ repo chốt)
+
+**Trạng thái:** nhánh `dev`, commit cuối `4dbafff`, image `:dev` = `1.1.25-dev.43` (CI run 43 qua). `beta` / `main`
+không đổi. Nhánh phiên Claude `claude/jolly-ride-n3ssr3` = `dev` (thêm 1 commit gộp, không có code khác).
+
+**Đợt 1 đã hoàn thành** (chi tiết: mục "Chuyển sang Go — tiến độ đợt 1" bên dưới):
+- Máy chủ Go `server/cmd/omnidrive` thay nginx, bật bằng `ODP_SERVER=go` (mặc định vẫn nginx): đủ danh sách kiểm
+  "Những gì nginx đang làm", danh sách giống từng byte fancyindex, WebDAV đầy đủ (khoá `DAV: 1, 2`, PROPPATCH lưu
+  `/data/wpro/webdav/props.db`, COPY / MOVE ghi đè thư mục, `X-OC-Mtime`), chặn thoát share qua symlink.
+- Finder `._*` / `.DS_Store`: cho ghi, ẩn khỏi danh sách (Go).
+- Test chạy cả 2 máy chủ (`ODP_BACKEND`): nav_test, smoke, webdav_litmus, webdav_real_test (API thật + rclone),
+  server_compare_test (so nginx vs Go), share_folders_test; tất cả qua trên CI. Tốc độ Go ≈ nginx.
+- Ngoài kế hoạch, làm theo yêu cầu khi chủ repo thử thật:
+  - SMB cho app Tệp iPhone: `vfs_fruit` (`SMB_APPLE_COMPAT`), `SMB_LOG_LEVEL`; nguyên nhân "Content Unavailable" là
+    cổng (app Tệp chỉ dùng 445, máy chủ có smbd riêng) → chủ repo đổi `445:445`, mở được, ghi được trong share.
+  - Terminal: báo lỗi rõ, số cột vừa màn hình iPhone.
+  - Cửa sổ **Shared folders** (Cài đặt → Bảo mật): bật / tắt từng thư mục + Read & Write / Read only, lưu ngay,
+    WebDAV / giao diện / SMB theo luôn (`wpro_smbconf.sh --reload`).
+  - Trang **Connect** gọn lại: mỗi giao thức 1 dòng (bấm để copy), nút mở Shared folders.
+- Chủ repo đã thử thật: Owlfiles (WebDAV iPhone) tạo / xoá file; app Tệp qua SMB cổng 445 mở + ghi vào `/backup`.
+
+**Còn chờ chủ repo thử (không chặn đợt 2):** file lớn / nhiều ảnh / sửa rồi lưu qua WebDAV với `ODP_SERVER=go`;
+Finder; Windows; Shared folders trên máy thật (Read only → app Tệp chép vào phải bị chặn; tắt → thư mục biến mất);
+SFTP / FTP với thư mục tắt / chỉ đọc (chưa test).
+
+**Ngày mai — bắt đầu đợt 2 (bỏ API Python, xem "Đợt 2" bên dưới):** đọc mục này + "Đợt 2"; thứ tự đề xuất:
+1. Đăng nhập + phiên + khoá sai mật khẩu + CSRF + Basic auth trong Go (đọc đúng `sessions.json` / `session.secret` /
+   `options.json` hiện có), thay `auth_check` nội bộ → đổi qua lại `ODP_SERVER` không bị đăng xuất.
+2. Các route `/__wpro_api` theo nhóm, mỗi nhóm 1 commit + test (gồm `share_folders` mới: ghi options.json, link gốc,
+   gọi `wpro_smbconf.sh --reload`).
+3. Test hiện có (đặc biệt webdav_real_test, share_folders_test) chạy với Go KHÔNG cần API Python.
+
 ## ⏭️ VIỆC TIẾP THEO — Go thay nginx + API Python (nhánh `dev`, chủ repo chốt 2026-12-11)
 
 Mục tiêu: 1 binary Go (`net/http` + `golang.org/x/net/webdav`) thay **nginx + fancyindex + dav-ext + API Python**,
@@ -196,7 +228,10 @@ Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử th�
   Danh sách = share trong options.json + `/mnt/*` (bật, chỉ Quản trị) + `/storage /media /share /backup` chưa khai báo
   (tắt). Mặc định giữ như cũ: ghi được mọi nơi trừ gốc. Test `share_folders_test.py` (API thật, nginx + Go, smb.conf +
   testparm). Chưa thử: SFTP / FTP (dùng cùng link gốc nhưng chưa test), Samba thật reload trong container.
-- [ ] **Chủ repo thử thật lần 1**: image `ghcr.io/boystyle2010/omnidrive-pro-docker:dev` + `ODP_SERVER=go` — app
+- Trang Connect gọn lại (2026-12-11, chủ repo yêu cầu): bỏ hàng chip từng share; mỗi giao thức 1 dòng kiểu Cài đặt
+  (WebDAV, SMB, SMB · Windows, SFTP, FTP; tắt → mờ + "Off"), 1 dòng ghi chú ngắn, nút Shared folders (admin,
+  `ODP.openSettingsPage('shares')`).
+- [~] **Chủ repo thử thật lần 1** (đã thử một phần: Owlfiles + app Tệp SMB, xem trên): image `ghcr.io/boystyle2010/omnidrive-pro-docker:dev` + `ODP_SERVER=go` — app
   WebDAV iPhone qua Tailscale, Finder, Windows (mục "Chủ repo thử thật" ở trên) + xem nhanh giao diện web. Quay lại:
   bỏ biến (về nginx) hoặc về image `:beta`.
 
