@@ -232,6 +232,10 @@ Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử th�
   Danh sách = share trong options.json + `/mnt/*` (bật, chỉ Quản trị) + `/storage /media /share /backup` chưa khai báo
   (tắt). Mặc định giữ như cũ: ghi được mọi nơi trừ gốc. Test `share_folders_test.py` (API thật, nginx + Go, smb.conf +
   testparm). Chưa thử: SFTP / FTP (dùng cùng link gốc nhưng chưa test), Samba thật reload trong container.
+  Sửa 2026-12-11 (chủ repo báo: đổi Read only / Read & Write qua SMB chỉ có tác dụng sau khi gỡ server và thêm lại):
+  `reload-config` không đổi quyền của kết nối đang mở → `wpro_smbconf.sh --reload <share>` thêm
+  `smbcontrol smbd close-share <share>`, app tự nối lại với quyền mới (thử trên Samba 4.19 thật: kết nối cũ bị cắt,
+  kết nối mới bị chặn ghi khi Read only, ghi lại được khi Read & Write).
 - Trang Connect gọn lại (2026-12-11, chủ repo yêu cầu): bỏ hàng chip từng share; mỗi giao thức 1 dòng kiểu Cài đặt
   (WebDAV, SMB, SMB · Windows, SFTP, FTP; tắt → mờ + "Off"), 1 dòng ghi chú ngắn, nút Shared folders (admin,
   `ODP.openSettingsPage('shares')`).

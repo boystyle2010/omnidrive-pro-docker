@@ -648,8 +648,15 @@ EOF
 done
 
 mv -f "$OUT" /etc/samba/smb.conf
+# --reload [share ...]: smbd re-reads smb.conf, but a client that is already connected keeps the old settings of a share
+# (read only / read & write, on / off) until it reconnects -> close those shares: iPhone Files, Finder and Windows
+# reconnect by themselves and get the new settings.
 if [ "${1:-}" = "--reload" ]; then
+    shift
     smbcontrol smbd reload-config >/dev/null 2>&1 || true
+    for share in "$@"; do
+        smbcontrol smbd close-share "$share" >/dev/null 2>&1 || true
+    done
 fi
 SMBCONF
     } > /usr/local/bin/wpro_smbconf.sh
@@ -973,7 +980,7 @@ def apply_share_change(name, enabled, read_only):
     smb = "/usr/local/bin/wpro_smbconf.sh"
     if os.path.exists(smb) and cfg.get("smb_enabled", True):
         try:
-            r = subprocess.run([smb, "--reload"], capture_output=True, text=True, timeout=30)
+            r = subprocess.run([smb, "--reload", name], capture_output=True, text=True, timeout=30)
             if r.returncode != 0: warn = (warn + "; " if warn else "") + "SMB: " + (r.stderr or r.stdout).strip()[:200]
         except Exception as e: warn = (warn + "; " if warn else "") + "SMB: %s" % e
     return True, warn
