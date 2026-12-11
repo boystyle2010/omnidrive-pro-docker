@@ -3,6 +3,27 @@
 Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1.3, 2026-12-05).
 Đánh dấu `[x]` khi xong.
 
+## ⏭️ BỎ HẲN PYTHON + PROPFIND NHANH 2026-12-11 (phiên 4) — trên `dev`
+
+**Yêu cầu chủ repo:** sửa PROPFIND chậm (so sánh cũ / mới: 3000 file Go ~210 ms, nginx ~10 ms) + thay 2 script
+Python còn lại bằng Go ("chỉ 2 script nhỏ mà phải tải thêm môi trường không đáng").
+
+**Đã làm:**
+- PROPFIND: bộ nhớ đệm theo từng request trong `davFS` (`dav.go`): đường dẫn thật (`realCache`, `paths.go`
+  `inShareCached`), lstat, `os.Stat`; file chỉ mở khi đọc nội dung (PROPFIND không mở file). 3000 file: ~190 →
+  ~60 ms (lời gọi stat 168k → 6k). Phần còn lại là XML của `x/net/webdav`. Mkdir / RemoveAll / Rename xoá bộ nhớ
+  đệm. Test: `inshare_test.go` (bản có đệm = bản thường, kể cả link ra ngoài share / sang share khác / link hỏng),
+  `server_test.py` đo PROPFIND 3000 file sâu 4 thư mục (< 120 ms; bản cũ ~135 ms).
+- `omnidrive users` (`server/cmd/omnidrive/users.go`) thay `wpro_users.py`; `omnidrive scrub-compose` thay
+  `wpro_compose_scrub.py`; API gọi thẳng hàm (bỏ `-compose-scrub`). Dockerfile bỏ gói `python3`; CI bỏ theo dõi
+  bản Python (dấu vân tay gói đổi → lần chạy đầu trên `main` coi là đổi gói, bình thường). Terminal trong app
+  cũng không còn lệnh `python3`.
+- So với bản Python (trích từ git, lệnh hệ thống giả): 16 tình huống (mặc định bị từ chối, OMNI_PASS mới / giữ /
+  đổi, OMNI_PASS_FILE, tên sai / tài khoản hệ thống / tên lạ, hash cũ giữ lại, không có admin, PUID ghi
+  /etc/passwd, tắt SMB, chpasswd lỗi) → giống từng byte: output, options.json, file danh sách, /etc/passwd,
+  lệnh gọi + dữ liệu vào, quyền file. Chỉ khác câu lỗi hệ thống (file thiếu / JSON hỏng) — cùng mã thoát. Compose:
+  8 tình huống giống từng byte (khác: Go giữ nguyên CRLF, Python đổi thành LF). `users_test.go` giữ các ca chính.
+
 ## ⏭️ ĐỢT 3 (DỌN) CODE XONG 2026-12-11 (phiên 3) — Go là máy chủ duy nhất
 
 **Trạng thái:** nhánh `dev` (image `:dev`). Chủ repo đã thử thật lần 2 (đợt 2 + sửa 4 lỗi giao diện) và báo "ổn",
@@ -16,7 +37,7 @@ rồi yêu cầu làm đợt 3 ngay (không chờ vài bản beta như kế ho�
 - `entrypoint.sh` (2685 → ~820 dòng): bỏ API Python (khối `PYEOF`), cấu hình nginx, kiểm tra module realip,
   `ODP_SERVER` / `ODP_API` (đặt `nginx` / `python` → chỉ cảnh báo, vẫn chạy Go). Bước mới: 8 API, 9 IP thật
   (`TRUSTED_PROXIES` / `REAL_IP_HEADER` như cũ), 10 máy chủ web.
-- **Python giữ lại** (quyết lúc làm đợt 3): `wpro_users.py` (tạo / cập nhật tài khoản lúc khởi động: mật khẩu
+- **Python giữ lại** (quyết lúc làm đợt 3; phiên 4 đã chuyển sang Go, xem trên): `wpro_users.py` (tạo / cập nhật tài khoản lúc khởi động: mật khẩu
   SFTP / FTP / SMB, ghi options.json) + `wpro_compose_scrub.py` (xoá mật khẩu khỏi compose). Chuyển sang Go là việc
   riêng, chỉ làm nếu muốn bỏ hẳn Python khỏi image (~40 MB).
 - Test: chỉ chạy Go. `server_compare_test.py` → `server_test.py`: bảng `#list` so với **mẫu do nginx fancyindex

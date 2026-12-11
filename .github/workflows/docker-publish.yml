@@ -80,11 +80,10 @@ jobs:
           SAMBA_VER=$(get_pkg_ver "samba");     [ -z "$SAMBA_VER" ] && SAMBA_VER="latest"
           OPENSSH_VER=$(get_pkg_ver "openssh"); [ -z "$OPENSSH_VER" ] && OPENSSH_VER="latest"
           VSFTPD_VER=$(get_pkg_ver "vsftpd");   [ -z "$VSFTPD_VER" ] && VSFTPD_VER="latest"
-          PYTHON_VER=$(get_pkg_ver "python3");  [ -z "$PYTHON_VER" ] && PYTHON_VER="3.x"
 
           # Dấu vân tay phiên bản các gói quan trọng (dịch vụ mạng + thư viện mã hóa + nền tảng):
           # bất kỳ bản vá bảo mật nào của Alpine cho các gói này -> build lại image (patch release)
-          SEC_PKGS="samba samba-server openssh-server vsftpd python3 git zip openssl libssl3 libcrypto3 musl busybox zlib curl libcurl jq bash shadow sqlite-libs expat"
+          SEC_PKGS="samba samba-server openssh-server vsftpd git zip openssl libssl3 libcrypto3 musl busybox zlib curl libcurl jq bash shadow sqlite-libs expat"
           FP_SRC="alpine=${LATEST_ALPINE};"
           for p in $SEC_PKGS; do FP_SRC="${FP_SRC}${p}=$(get_pkg_ver "$p");"; done
           CUR_FP=$(grep -oP '^ARG APK_FINGERPRINT=\K\S+' Dockerfile | head -n1 | tr -d '[:space:]')
@@ -141,7 +140,6 @@ jobs:
             echo "samba_ver=${SAMBA_VER}"
             echo "openssh_ver=${OPENSSH_VER}"
             echo "vsftpd_ver=${VSFTPD_VER}"
-            echo "python_ver=${PYTHON_VER}"
             echo "new_app=${NEW_APP}"
             echo "upstream_changed=${UPSTREAM_CHANGED}"
             echo "pkgs_changed=${PKGS_CHANGED}"
@@ -162,7 +160,6 @@ jobs:
           SAMBA_VER: ${{ steps.check.outputs.samba_ver }}
           OPENSSH_VER: ${{ steps.check.outputs.openssh_ver }}
           VSFTPD_VER: ${{ steps.check.outputs.vsftpd_ver }}
-          PYTHON_VER: ${{ steps.check.outputs.python_ver }}
           NEW_APP: ${{ steps.check.outputs.new_app }}
           UPSTREAM_CHANGED: ${{ steps.check.outputs.upstream_changed }}
           NEED_VERSION_BUMP: ${{ steps.check.outputs.need_version_bump }}
@@ -223,7 +220,7 @@ jobs:
             fi
             NL=$'\n'
             if [ "$PKGS_CHANGED" = "true" ] && [ "$UPSTREAM_CHANGED" != "true" ]; then
-              NOTES_LINES="${NOTES_LINES:+${NOTES_LINES}${NL}}- **Security:** Rebuilt on the latest Alpine \`${LATEST_ALPINE}\` security updates (Samba \`${SAMBA_VER}\`, OpenSSH \`${OPENSSH_VER}\`, vsftpd \`${VSFTPD_VER}\`, OpenSSL, Python \`${PYTHON_VER}\`)."
+              NOTES_LINES="${NOTES_LINES:+${NOTES_LINES}${NL}}- **Security:** Rebuilt on the latest Alpine \`${LATEST_ALPINE}\` security updates (Samba \`${SAMBA_VER}\`, OpenSSH \`${OPENSSH_VER}\`, vsftpd \`${VSFTPD_VER}\`, OpenSSL)."
             fi
             if [ "$VENDOR_CHANGED" = "true" ] && [ -n "$VENDOR_NOTES" ]; then
               NOTES_LINES="${NOTES_LINES:+${NOTES_LINES}${NL}}${VENDOR_NOTES}"
@@ -238,7 +235,7 @@ jobs:
           - **Supported Architectures:** \`linux/amd64\` & \`linux/arm64\` *(Multi-Arch GHCR Manifest)*
           - **Alpine Base Image:** ${ALPINE_LINE}
           - **Web Server:** ${WEB_LINE}
-          - **Protocol Stack:** \`Samba ${SAMBA_VER}\` • \`OpenSSH ${OPENSSH_VER}\` • \`vsftpd ${VSFTPD_VER}\` • \`Python ${PYTHON_VER}\`
+          - **Protocol Stack:** \`Samba ${SAMBA_VER}\` • \`OpenSSH ${OPENSSH_VER}\` • \`vsftpd ${VSFTPD_VER}\`
 
           ### 🔐 Package Integrity (GHCR Multi-Arch)
           - **Image Tag:** \`${IMAGE}:${NEW_APP}\`

@@ -50,7 +50,6 @@ RUN echo "Packages: ${APK_FINGERPRINT}" \
         git \
         zip \
         unzip \
-        python3 \
         shadow \
         openssl \
         samba \

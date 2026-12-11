@@ -217,7 +217,7 @@ The workflows in this repository keep the image up to date by themselves and com
 
 | What | When | How it stays safe |
 | :--- | :--- | :--- |
-| Alpine base and **Alpine security patches** (Samba, OpenSSH, vsftpd, OpenSSL, Python…) | daily | A fingerprint of the package versions changes → image rebuilt with `apk upgrade` for `amd64` + `arm64`, patch release |
+| Alpine base and **Alpine security patches** (Samba, OpenSSH, vsftpd, OpenSSL…) | daily | A fingerprint of the package versions changes → image rebuilt with `apk upgrade` for `amd64` + `arm64`, patch release |
 | **Web UI libraries** (`vendor-fetch.sh`: Ace, marked, DOMPurify, js-yaml, JSZip, pdf.js, xterm.js) | daily | Checksum-verified against npm, then a headless-browser test opens the real UI. If the newest major fails, the newest version of the same major is tried; if that fails too, nothing changes |
 | **GitHub Actions** used by the workflows (pinned by commit SHA) | weekly (Monday) | Only updated when the new release runs on Node.js 24+ and still has every input/output the workflows use |
 
@@ -427,4 +427,4 @@ Open **Settings (gear icon) → Connect** in the OmniDrive Pro Web UI at any tim
 
 Copyright © 2026 [boystyle2010](https://github.com/boystyle2010) (Minh Hua). All rights reserved.
 
-The OmniDrive Pro name, logo, interface design and source code are the work of the author; copying or redistributing them, in full or in part, needs the author's permission. Bundled open-source components (Go and golang.org/x/net, Alpine Linux, Samba, OpenSSH, vsftpd, Python, Ace, marked, DOMPurify, js-yaml, JSZip, PDF.js, xterm.js) keep their own licenses.
+The OmniDrive Pro name, logo, interface design and source code are the work of the author; copying or redistributing them, in full or in part, needs the author's permission. Bundled open-source components (Go and golang.org/x/net, Alpine Linux, Samba, OpenSSH, vsftpd, Ace, marked, DOMPurify, js-yaml, JSZip, PDF.js, xterm.js) keep their own licenses.

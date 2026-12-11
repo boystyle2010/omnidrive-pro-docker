@@ -30,15 +30,14 @@ import (
 )
 
 type apiConfig struct {
-	Listen       string
-	Root         string
-	DataDir      string
-	ConfigPath   string
-	MntDir       string
-	HostRoot     string
-	DefaultDirs  []string
-	SMBConf      string
-	ComposeScrub string
+	Listen      string
+	Root        string
+	DataDir     string
+	ConfigPath  string
+	MntDir      string
+	HostRoot    string
+	DefaultDirs []string
+	SMBConf     string
 
 	Terminal    bool
 	RunAsRoot   bool
@@ -101,7 +100,6 @@ func runAPI(args []string) {
 	fs.StringVar(&c.HostRoot, "host-root", "/host_root", "host file system for the host_system share")
 	fs.StringVar(&defaults, "default-dirs", "/storage,/media,/share,/backup", "folders offered in Settings -> Shared folders")
 	fs.StringVar(&c.SMBConf, "smbconf", "/usr/local/bin/wpro_smbconf.sh", "writes smb.conf; --reload <share> after a change")
-	fs.StringVar(&c.ComposeScrub, "compose-scrub", "/usr/local/bin/wpro_compose_scrub.py", "removes OMNI_PASS from docker-compose after a password change")
 	check := fs.Bool("check", false, "check the settings and exit")
 	_ = fs.Parse(args)
 	for _, d := range strings.Split(defaults, ",") {
@@ -1176,17 +1174,9 @@ func (q *apiReq) changePassword(user string, body *omap) {
 	revoked := a.revokeOthers(q.sid, user)
 	a.audit(user, "PASSWORD_CHANGE", "other devices signed out: "+strconv.Itoa(revoked), 200, ip)
 	// OMNI_PASS only applies when its value changes, so it no longer overrides this password; scrub it from compose
-	if os.Getenv("OMNI_PASS") != "" && exists(a.c.ComposeScrub) {
-		cmd := exec.Command("python3", a.c.ComposeScrub)
-		done := make(chan struct{})
-		go func() { _ = cmd.Run(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(15 * time.Second):
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
-			}
-		}
+	// (quietly, as before: the container log already said so at start)
+	if os.Getenv("OMNI_PASS") != "" {
+		scrubCompose(io.Discard)
 	}
 	o := newOmap()
 	o.set("ok", true)

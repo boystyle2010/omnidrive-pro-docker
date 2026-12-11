@@ -33,7 +33,7 @@ def check(name, ok, detail=""):
 
 
 def pbkdf2(pw):
-    # Same format as wpro_users.py; few iterations so the test is fast (the check code path is the same)
+    # Same format as "omnidrive users" writes; few iterations so the test is fast (the check code path is the same)
     salt = secrets.token_hex(16)
     return "pbkdf2_sha512$%d$%s$%s" % (1000, salt, hashlib.pbkdf2_hmac("sha512", pw.encode(), bytes.fromhex(salt), 1000).hex())
 

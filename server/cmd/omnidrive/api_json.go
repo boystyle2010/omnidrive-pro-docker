@@ -1,7 +1,7 @@
 package main
 
 // JSON helpers for the API: options.json keeps its key order and is written exactly like Python's
-// json.dump(cfg, f, indent=2) (the Python API wrote it that way, entrypoint.sh's wpro_users.py still does), so
+// json.dump(cfg, f, indent=2) (the Python API and wpro_users.py wrote it that way; "omnidrive users" does too), so
 // the file is not reshuffled on the first change.
 
 import (

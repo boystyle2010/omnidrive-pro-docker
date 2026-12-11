@@ -51,9 +51,18 @@ type config struct {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "api" {
-		runAPI(os.Args[2:])
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "api":
+			runAPI(os.Args[2:])
+			return
+		case "users": // accounts from options.json at container start (was wpro_users.py)
+			runUsers(os.Args[2:])
+			return
+		case "scrub-compose": // OMNI_PASS out of the mounted docker-compose.yml (was wpro_compose_scrub.py)
+			scrubCompose(os.Stdout)
+			return
+		}
 	}
 	c := config{}
 	var maxUp string
