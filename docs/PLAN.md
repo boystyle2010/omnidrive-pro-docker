@@ -5,7 +5,7 @@ Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1
 
 ## ⏸️ TẠM DỪNG 2026-12-11 — đợt 1 xong, ngày mai bắt đầu đợt 2 (chủ repo chốt)
 
-**Trạng thái:** nhánh `dev`, commit cuối `4dbafff`, image `:dev` = `1.1.25-dev.43` (CI run 43 qua). `beta` / `main`
+**Trạng thái (cập nhật cuối phiên 2026-12-11):** nhánh `dev`, image `:dev` = `1.1.25-dev.45` (CI run 45 qua). `beta` / `main`
 không đổi. Nhánh phiên Claude `claude/jolly-ride-n3ssr3` = `dev` (thêm 1 commit gộp, không có code khác).
 
 **Đợt 1 đã hoàn thành** (chi tiết: mục "Chuyển sang Go — tiến độ đợt 1" bên dưới):
@@ -22,10 +22,13 @@ không đổi. Nhánh phiên Claude `claude/jolly-ride-n3ssr3` = `dev` (thêm 1 
   - Cửa sổ **Shared folders** (Cài đặt → Bảo mật): bật / tắt từng thư mục + Read & Write / Read only, lưu ngay,
     WebDAV / giao diện / SMB theo luôn (`wpro_smbconf.sh --reload`).
   - Trang **Connect** gọn lại: mỗi giao thức 1 dòng (bấm để copy), nút mở Shared folders.
-- Chủ repo đã thử thật: Owlfiles (WebDAV iPhone) tạo / xoá file; app Tệp qua SMB cổng 445 mở + ghi vào `/backup`.
+  - Shared folders + SMB: đổi quyền có tác dụng ngay với app đang kết nối (ngắt kết nối client của share đó → app
+    nối lại với quyền mới). Chủ repo thử app Tệp iPhone: OK (đôi khi phải bấm Try Again 1 lần).
+- Chủ repo đã thử thật: Owlfiles (WebDAV iPhone) tạo / xoá file; app Tệp qua SMB cổng 445 mở + ghi vào `/backup`;
+  Shared folders đổi Read only / Read & Write qua app Tệp có tác dụng ngay.
 
 **Còn chờ chủ repo thử (không chặn đợt 2):** file lớn / nhiều ảnh / sửa rồi lưu qua WebDAV với `ODP_SERVER=go`;
-Finder; Windows; Shared folders trên máy thật (Read only → app Tệp chép vào phải bị chặn; tắt → thư mục biến mất);
+Finder; Windows; Shared folders: tắt hẳn 1 thư mục (biến mất khỏi app Tệp / WebDAV);
 SFTP / FTP với thư mục tắt / chỉ đọc (chưa test).
 
 **Việc nhỏ chủ repo dặn (2026-12-11, làm đầu phiên tới):** bỏ dòng **Shared folders** khỏi nhóm Security trong
@@ -239,8 +242,8 @@ Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử th�
   Chủ repo thử: `close-share` làm app Tệp iPhone báo "Content Unavailable" tới khi thêm server lại (không tự nối lại
   sau khi share bị đóng) → đổi sang ngắt hẳn kết nối của client đang dùng share đó (`smbstatus -S --json` → pid →
   `kill -TERM`, như mất mạng ngắn; smbd chính không bị đụng). Sandbox: kết nối cũ báo CONNECTION_DISCONNECTED,
-  kết nối mới đúng quyền. Chờ chủ repo thử app Tệp có tự nối lại không; nếu không: bỏ ngắt, quyền mới chỉ áp dụng
-  khi app nối lại lần sau.
+  kết nối mới đúng quyền. **Chủ repo thử thật (image `1.1.25-dev.45`): OK** — đổi Read only / Read & Write có tác
+  dụng ngay; đôi khi app Tệp báo "Content Unavailable" một lần, bấm Try Again là nhận quyền mới (chấp nhận được).
 - Trang Connect gọn lại (2026-12-11, chủ repo yêu cầu): bỏ hàng chip từng share; mỗi giao thức 1 dòng kiểu Cài đặt
   (WebDAV, SMB, SMB · Windows, SFTP, FTP; tắt → mờ + "Off"), 1 dòng ghi chú ngắn, nút Shared folders (admin,
   `ODP.openSettingsPage('shares')`).
