@@ -1938,6 +1938,7 @@ button:active { transform:scale(.98); }
                 "default_user": user,
                 "role": "admin" if adm else "user",
                 "shares": user_allowed_shares(user),
+                "root_locked": bool(LOCK_ROOT),
                 "lan_ip": os.environ.get("LAN_IP", os.environ.get("FTP_PASV_ADDRESS", "")),
                 "public_url": os.environ.get("PUBLIC_URL", ""),
                 "smb_port": int(os.environ.get("SMB_PORT", "445")),

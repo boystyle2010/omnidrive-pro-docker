@@ -265,8 +265,16 @@
 
       var webdavUrl = info.public_url ? (String(info.public_url).replace(/\/+$/, '') + '/') : ingressPrefix ? (location.protocol + '//' + lanHost + ':' + extPort + '/') : (location.origin + '/');
       var smbPortStr = (smbPort && smbPort !== 445) ? (':' + smbPort) : '';
-      var smbUrl = 'smb://' + lanHost + smbPortStr + '/OmniDrive';
-      var winUnc = '\\\\' + lanHost + (smbPort !== 445 ? ('@' + smbPort) : '') + '\\OmniDrive';
+      // Server address (lists every share) + one link per share: "OmniDrive" is the root, read-only while the
+      // root lock is on, and Samba applies that to every folder opened through it -> open the share itself.
+      var smbUrl = 'smb://' + lanHost + smbPortStr + '/';
+      var winUnc = '\\\\' + lanHost + (smbPort !== 445 ? ('@' + smbPort) : '');
+      var smbShares = (info.shares || []).map(function (n) {
+        var u = 'smb://' + lanHost + smbPortStr + '/' + encodeURIComponent(n);
+        return '<button class="ed-chip proto-copy" data-copy="' + esc(u) + '" type="button">' + esc(n) + '</button>';
+      }).join('');
+      var smbNote = (info.root_locked ? 'Open a share to copy files in: the root (<code>OmniDrive</code>) is read-only while Root lock is on. ' : '') +
+        (smbPort !== 445 ? 'The iPhone / iPad Files app only uses port 445.' : '');
       var sftpUrl = 'sftp://' + user + '@' + lanHost + ':' + sftpPort + '/';
       var ftpUrl = 'ftp://' + user + '@' + lanHost + ':' + ftpPort + '/';
 
@@ -275,8 +283,9 @@
         '<div class="snap-stack">' +
           '<button class="snap-card primary proto-copy" data-copy="' + esc(smbUrl) + '" type="button">' +
             '<div class="snap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></div>' +
-            '<div class="snap-txt"><b>SMB / Samba • Port ' + esc(smbPort) + ' (' + (info.smb ? 'Active' : 'Disabled') + ')</b><span>macOS Finder, FE File Explorer &amp; Infuse: <code>' + esc(smbUrl) + '</code><br>Windows Explorer: <code>' + esc(winUnc) + '</code></span></div>' +
+            '<div class="snap-txt"><b>SMB / Samba • Port ' + esc(smbPort) + ' (' + (info.smb ? 'Active' : 'Disabled') + ')</b><span>iPhone Files, macOS Finder, FE File Explorer &amp; Infuse: <code>' + esc(smbUrl) + '</code><br>Windows Explorer: <code>' + esc(winUnc) + '</code></span></div>' +
           '</button>' +
+          (smbShares || smbNote ? '<div class="text-[12.5px] text-(color:--muted) leading-[1.45]">' + (smbShares ? '<div class="flex gap-1.5 flex-wrap mb-1.5">' + smbShares + '</div>' : '') + smbNote + '</div>' : '') +
           '<button class="snap-card proto-copy" data-copy="' + esc(sftpUrl) + '" type="button">' +
             '<div class="snap-ic">' + IC_TERM + '</div>' +
             '<div class="snap-txt"><b>SFTP (SSH File Transfer) • Port ' + esc(sftpPort) + ' (' + (info.sftp ? 'Active' : 'Disabled') + ')</b><span>Termius, Cyberduck, FileZilla, FE File Explorer: <code>' + esc(sftpUrl) + '</code></span></div>' +
