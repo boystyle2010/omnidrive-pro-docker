@@ -128,6 +128,17 @@ def listing_mid(port, path, site_fi):
     return b[len(h):len(b) - len(f)]
 
 
+def by_size_key(path, page):
+    """Sorted by size, folders are ordered by their own size (st_size), which depends on the file system (ext4:
+    4096 each, others grow with the entries), so the fixture's folder order is only right where it was recorded.
+    Compared instead: every row, the file rows in order, and where the folder rows sit."""
+    if "C=S" not in path:
+        return None
+    rows = page.split(b"\r\n")
+    is_dir = [b'class="size">-<' in r for r in rows]
+    return [b"<folder>" if d else r for r, d in zip(rows, is_dir)], sorted(r for r, d in zip(rows, is_dir) if d)
+
+
 def make_tree(www):
     ws = os.path.join(www, "ws")
     os.makedirs(ws, exist_ok=True)
@@ -234,7 +245,7 @@ def main():
         want = json.load(open(FIXTURE, encoding="utf-8"))
         for path in sorted(want):
             a, b = want[path].encode("utf-8"), listing_mid(GO_PORT, path, fi)
-            same = a == b
+            same = a == b or (b is not None and by_size_key(path, a) == by_size_key(path, b))
             check(same, "listing identical to nginx fancyindex: " + path)
             if not same and b is not None:
                 al, bl = a.split(b"\r\n"), b.split(b"\r\n")
