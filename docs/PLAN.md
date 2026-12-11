@@ -236,6 +236,11 @@ Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử th�
   `reload-config` không đổi quyền của kết nối đang mở → `wpro_smbconf.sh --reload <share>` thêm
   `smbcontrol smbd close-share <share>`, app tự nối lại với quyền mới (thử trên Samba 4.19 thật: kết nối cũ bị cắt,
   kết nối mới bị chặn ghi khi Read only, ghi lại được khi Read & Write).
+  Chủ repo thử: `close-share` làm app Tệp iPhone báo "Content Unavailable" tới khi thêm server lại (không tự nối lại
+  sau khi share bị đóng) → đổi sang ngắt hẳn kết nối của client đang dùng share đó (`smbstatus -S --json` → pid →
+  `kill -TERM`, như mất mạng ngắn; smbd chính không bị đụng). Sandbox: kết nối cũ báo CONNECTION_DISCONNECTED,
+  kết nối mới đúng quyền. Chờ chủ repo thử app Tệp có tự nối lại không; nếu không: bỏ ngắt, quyền mới chỉ áp dụng
+  khi app nối lại lần sau.
 - Trang Connect gọn lại (2026-12-11, chủ repo yêu cầu): bỏ hàng chip từng share; mỗi giao thức 1 dòng kiểu Cài đặt
   (WebDAV, SMB, SMB · Windows, SFTP, FTP; tắt → mờ + "Off"), 1 dòng ghi chú ngắn, nút Shared folders (admin,
   `ODP.openSettingsPage('shares')`).

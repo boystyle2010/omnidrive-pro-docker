@@ -649,13 +649,17 @@ done
 
 mv -f "$OUT" /etc/samba/smb.conf
 # --reload [share ...]: smbd re-reads smb.conf, but a client that is already connected keeps the old settings of a share
-# (read only / read & write, on / off) until it reconnects -> close those shares: iPhone Files, Finder and Windows
-# reconnect by themselves and get the new settings.
+# (read only / read & write, on / off) until it reconnects. Closing only the share ("close-share") leaves the iPhone
+# Files app on "Content Unavailable" until the server is added again, so the client's whole connection is dropped
+# instead (like a short network loss): the Files app, Finder and Windows reconnect by themselves with the new settings.
 if [ "${1:-}" = "--reload" ]; then
     shift
     smbcontrol smbd reload-config >/dev/null 2>&1 || true
     for share in "$@"; do
-        smbcontrol smbd close-share "$share" >/dev/null 2>&1 || true
+        smbstatus -S --json 2>/dev/null | jq -r --arg s "$share" '.tcons[]? | select(.service == $s) | .server_id.pid' 2>/dev/null \
+            | sort -u | while read -r pid; do
+                [ -n "$pid" ] && [ "$pid" != "$$" ] && kill -TERM "$pid" 2>/dev/null || true
+            done
     done
 fi
 SMBCONF
