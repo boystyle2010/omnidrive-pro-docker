@@ -1,6 +1,6 @@
 /* OmniDrive Pro — Settings screen (full screen, iOS Settings style, same structure as Home OS / AppManager Pro).
    Loaded by footer.html after the page is ready; talks to the page through window.ODP (footer.html, section 11).
-   Pages: home (Tools, Security, Display, About, Sign Out), appearance, about.
+   Pages: home (Tools, Security, Display, About, Sign Out), appearance, about, shares (admin: Shared folders).
    Tools reuse the existing buttons of the (hidden) tools bar, so every tool keeps its own code in footer.html.
    Appearance is per device: localStorage "odp_ui" = {theme, accent, text, radius, bg, density, tools, blur, opacity}; header.html
    applies it before the first paint (html[data-theme|data-accent|data-text|data-radius|data-bg|data-density|data-tools];
@@ -108,7 +108,9 @@
     heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-10-9.3C.4 8.5 2.2 4.5 6 4.5c2.1 0 3.4 1.2 4 2.2.6-1 1.9-2.2 4-2.2 3.8 0 5.6 4 4 7.2C19.5 16.4 12 21 12 21z"/></svg>',
     close: svg('<path d="M18 6L6 18M6 6l12 12"/>', ' stroke-width="2.4"'),
     chev: svg('<path d="M9 6l6 6-6 6"/>'),
-    back: svg('<path d="M15 5l-7 7 7 7"/>', ' stroke-width="2.4"')
+    back: svg('<path d="M15 5l-7 7 7 7"/>', ' stroke-width="2.4"'),
+    folder: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+    share: svg('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>')
   };
   var CHEV = '<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg>';
   var EXT = '<svg class="chev w-[13px] h-[13px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg>';
@@ -214,7 +216,7 @@
 
   // ---- Pages ----------------------------------------------------------------------------------------------
   var page = 'home', homeScroll = 0;
-  var TITLES = { home: 'Settings', appearance: 'Appearance', about: 'About' };
+  var TITLES = { home: 'Settings', appearance: 'Appearance', about: 'About', shares: 'Shared folders' };
 
   function pageHome() {
     var h = '<div class="odp-hero tap" data-act="page:about" role="button" aria-label="About">' + BADGE + '<div class="min-w-0"><b>' + esc(ODP.appTitle) + '</b><span>' +
@@ -225,7 +227,8 @@
       row({ act: 'tool:btnSysSnap', icon: IC.zip, tone: 't-orange', title: 'Quick Zip', sub: 'Back up this folder to /backup' });
     if (document.getElementById('btnSysTerm')) tools += row({ act: 'tool:btnSysTerm', icon: IC.term, tone: 't-gray', title: 'Terminal', sub: 'Run commands on the server (admin)' });
     h += group('Tools', tools);
-    h += group('Security', row({ act: 'tool:btnSysAudit', icon: IC.shield, tone: 't-green', title: 'Security &amp; Sharing', sub: 'Devices, share links, API Tokens, log' }));
+    h += group('Security', row({ act: 'tool:btnSysAudit', icon: IC.shield, tone: 't-green', title: 'Security &amp; Sharing', sub: 'Devices, share links, API Tokens, log' }) +
+      (info.role === 'admin' ? row({ act: 'page:shares', icon: IC.share, tone: 't-blue', title: 'Shared folders', sub: 'Which folders WebDAV and SMB show, read only or not' }) : ''));
     h += group('Display',
       row({ act: 'page:appearance', icon: IC.brush, tone: 't-acc', title: 'Appearance',
         val: esc((themeFollowsHomeOS() ? 'Home OS' : optName('theme', ui.theme)) + ' · ' + (followsHomeOS ? 'Home OS' : optName('accent', ui.accent))) }) +
@@ -346,6 +349,57 @@
     return h;
   }
 
+  // ---- Shared folders (admin): turn each folder on / off and choose Read &amp; Write or Read only ----------------
+  // GET / POST /__wpro_api/share_folders: the server writes options.json, the links at the root and smb.conf
+  // (Samba re-reads it), so a change works at once in WebDAV, SMB and the file list.
+  var shr = { list: null, smb: true, busy: '', error: '' };
+  function loadShares() {
+    shr.error = '';
+    fetch(ODP.apiUrl('share_folders'), { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status)); return d; }); })
+      .then(function (d) { shr.list = d.folders || []; shr.smb = d.smb !== false; if (page === 'shares') render(); })
+      .catch(function (e) { shr.error = e.message || 'Could not load'; if (page === 'shares') render(); });
+  }
+  function setShare(name, enabled, readOnly) {
+    if (shr.busy) return;
+    shr.busy = name; render();
+    fetch(ODP.apiUrl('share_folders'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, enabled: enabled, read_only: readOnly }) })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status)); return d; }); })
+      .then(function (d) {
+        shr.list = d.folders || shr.list; shr.busy = '';
+        ODP.toast(d.warning ? 'Saved, but ' + d.warning : (enabled ? name + ': ' + (readOnly ? 'read only' : 'read & write') : name + ' is off'));
+        render();
+      })
+      .catch(function (e) { shr.busy = ''; render(); ODP.toast('Not saved: ' + (e.message || 'error')); });
+  }
+  function pageShares() {
+    if (shr.error) return group('', row({ icon: IC.info, tone: 't-red', title: 'Could not load the folders', sub: esc(shr.error) }) +
+      row({ act: 'shares-reload', icon: IC.refresh, tone: 't-gray', title: 'Try again', noChev: true }));
+    if (!shr.list) return '<div class="odp-block"><span class="odp-spin"></span></div>';
+    var rows = shr.list.map(function (f) {
+      var busy = shr.busy === f.name, n = esc(f.name);
+      var tags = (f.admin_only ? '<span class="odp-tag">Admins only</span>' : '') + (f.exists ? '' : '<span class="odp-tag warn">Missing</span>');
+      var h = '<label class="odp-row' + (busy ? ' opacity-60' : '') + '"><span class="tile ' + (f.enabled ? 't-blue' : 't-gray') + '">' + IC.folder + '</span>' +
+        '<span class="txt"><b>' + n + tags + '</b><small>' + esc(f.path) + '</small></span>' +
+        (busy ? '<span class="odp-spin"></span>' : '') +
+        '<span class="odp-switch"><input type="checkbox" data-share-on="' + n + '"' + (f.enabled ? ' checked' : '') + (shr.busy ? ' disabled' : '') +
+        ' aria-label="Share ' + n + '"><span></span></span></label>';
+      if (f.enabled) {
+        h += '<div class="odp-block pt-0 border-t-0"><div class="odp-seg">' + [[false, 'Read &amp; Write'], [true, 'Read only']].map(function (o) {
+          return '<button type="button" data-share-ro="' + n + '" data-v="' + (o[0] ? 1 : 0) + '" class="' + (f.read_only === o[0] ? 'on' : '') + '"' + (shr.busy ? ' disabled' : '') + '>' + o[1] + '</button>';
+        }).join('') + '</div></div>';
+      }
+      return h;
+    }).join('');
+    return '<p class="odp-sub">Turned on folders show at the root of OmniDrive, in WebDAV and as their own SMB share' +
+      (shr.smb ? ' (on the iPhone Files app: connect to the server and pick the folder)' : '') + '.</p>' +
+      group('Folders', rows || row({ icon: IC.info, tone: 't-gray', title: 'No folders found' }),
+        'Off: the folder is hidden everywhere and its files cannot be opened (nothing is deleted). ' +
+        'Read only: nobody can add, change or delete files in it, admins included. ' +
+        'The top folder of OmniDrive stays read only while the root is locked; the folders inside it follow the setting here.');
+  }
+
   // ---- Screen ---------------------------------------------------------------------------------------------
   var el = document.createElement('div');
   el.id = 'odpSettings'; el.className = 'odp-set'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
@@ -361,7 +415,7 @@
       ? '<h1>Settings</h1>' + closeBtn
       : '<button type="button" class="odp-round" data-act="back" aria-label="Back">' + IC.back + '</button><h2>' + TITLES[page] + '</h2>' + closeBtn;
     inner.innerHTML = (page === 'home' ? '<p class="odp-sub">Make ' + esc(ODP.appTitle === 'File Manager' ? 'File Manager' : 'OmniDrive') + ' work your way</p>' : '') +
-      (page === 'appearance' ? pageAppearance() : (page === 'about' ? pageAbout() : pageHome()));
+      (page === 'appearance' ? pageAppearance() : page === 'about' ? pageAbout() : page === 'shares' ? pageShares() : pageHome());
     renderSave();
   }
 
@@ -427,6 +481,7 @@
     page = p; render();
     scroller.scrollTop = p === 'home' ? homeScroll : 0;
     if (p === 'about') { checkUpdate(false); if (inFrame) hosPost('homeos:update-info'); }
+    if (p === 'shares') loadShares();
   }
   function open() {
     page = 'home'; el.classList.add('show'); document.body.classList.add('odp-set-open');
@@ -436,6 +491,12 @@
   function close() { if (changedKeys().length) askClose(); else reallyClose(); }
 
   el.addEventListener('click', function (e) {
+    var sr = e.target.closest('[data-share-ro]');
+    if (sr && el.contains(sr)) {
+      var sn = sr.getAttribute('data-share-ro'), sf = (shr.list || []).filter(function (f) { return f.name === sn; })[0];
+      if (sf && !sr.classList.contains('on')) setShare(sn, true, sr.getAttribute('data-v') === '1');
+      return;
+    }
     var b = e.target.closest('[data-act],[data-set]');
     if (!b || !el.contains(b)) return;
     var act = b.getAttribute('data-act');
@@ -456,6 +517,7 @@
     else if (act.indexOf('page:') === 0) go(act.slice(5));
     else if (act.indexOf('tool:') === 0) { var t = document.getElementById(act.slice(5)); if (t) t.click(); }
     else if (act === 'update-check') checkUpdate(true);
+    else if (act === 'shares-reload') { shr.list = null; render(); loadShares(); }
     else if (act === 'splash-preview') { if (window.ODP_SPLASH_PREVIEW) window.ODP_SPLASH_PREVIEW(); }
     else if (act === 'hos-update') { hos.phase = 'running'; hos.percent = 2; hos.error = ''; hos.label = ''; render(); hosPost('homeos:update'); }
     else if (act === 'logout') { var lo = document.getElementById('btnLogout'); if (lo) lo.click(); }
@@ -478,6 +540,12 @@
   });
   el.addEventListener('change', function (e) {
     if (e.target.getAttribute && e.target.getAttribute('data-slider')) { renderSave(); return; }
+    var so = e.target.getAttribute && e.target.getAttribute('data-share-on');
+    if (so) {
+      var cur = (shr.list || []).filter(function (f) { return f.name === so; })[0];
+      if (cur) setShare(so, !!e.target.checked, !!cur.read_only);
+      return;
+    }
     var k = e.target.getAttribute && e.target.getAttribute('data-toggle');
     if (k === 'hidden') { ODP.setHidden(e.target.checked); }
     else if (k === 'tools') { setUi('tools', !!e.target.checked); }

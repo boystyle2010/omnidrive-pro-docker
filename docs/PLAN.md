@@ -189,6 +189,13 @@ Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử th�
   máy (không có share OmniDrive) → "Content Unavailable" (log Samba của OmniDrive mức 3 không có dòng nào, không có
   kết nối). Chủ repo tắt smbd của máy + đổi `445:445` → mở được. Ghi chú trong docker-compose. Giữ `vfs_fruit` (như
   add-on Samba HA) + `SMB_LOG_LEVEL` (mặc định 1) để tìm lỗi lần sau.
+- Cửa sổ **Shared folders** (2026-12-11, chủ repo yêu cầu): Cài đặt → Bảo mật → Shared folders (chỉ Quản trị, phiên
+  web). Mỗi thư mục: bật / tắt + Read & Write / Read only, lưu ngay (`GET/POST /__wpro_api/share_folders`). API ghi
+  `options.json` (`"enabled": false` khi tắt, `admin_only` cho `/mnt/*`), sửa link ở gốc, chạy
+  `/usr/local/bin/wpro_smbconf.sh --reload` (entrypoint sinh script này; Samba đọc lại cấu hình, không khởi động lại).
+  Danh sách = share trong options.json + `/mnt/*` (bật, chỉ Quản trị) + `/storage /media /share /backup` chưa khai báo
+  (tắt). Mặc định giữ như cũ: ghi được mọi nơi trừ gốc. Test `share_folders_test.py` (API thật, nginx + Go, smb.conf +
+  testparm). Chưa thử: SFTP / FTP (dùng cùng link gốc nhưng chưa test), Samba thật reload trong container.
 - [ ] **Chủ repo thử thật lần 1**: image `ghcr.io/boystyle2010/omnidrive-pro-docker:dev` + `ODP_SERVER=go` — app
   WebDAV iPhone qua Tailscale, Finder, Windows (mục "Chủ repo thử thật" ở trên) + xem nhanh giao diện web. Quay lại:
   bỏ biến (về nginx) hoặc về image `:beta`.
