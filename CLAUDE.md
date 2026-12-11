@@ -2,7 +2,7 @@
 
 Ghi chú bàn giao cho phiên Claude mới. **Đọc `docs/PLAN.md` trước** (kế hoạch tuần từ 2026-12-07).
 
-**Việc tiếp theo (2026-12-11): Go thay nginx + API Python trên nhánh `dev`** — kế hoạch 3 đợt (1: Go thay nginx + WebDAV đầy đủ; 2: bỏ API Python; 3: dọn) + danh sách những gì nginx đang làm ở đầu `docs/PLAN.md`. Thước đo: các test hiện có chạy trên cả 2 máy chủ (`ODP_BACKEND`), image chọn máy chủ bằng `ODP_SERVER` (mặc định `nginx` tới cuối đợt 2).
+**Tạm dừng 2026-12-11: đợt 1 xong (image `:dev` 1.1.25-dev.43), tiếp theo là ĐỢT 2 (bỏ API Python) — đọc mục "⏸️ TẠM DỪNG" đầu `docs/PLAN.md`.** Kế hoạch chung: **Go thay nginx + API Python trên nhánh `dev`** — kế hoạch 3 đợt (1: Go thay nginx + WebDAV đầy đủ; 2: bỏ API Python; 3: dọn) + danh sách những gì nginx đang làm ở đầu `docs/PLAN.md`. Thước đo: các test hiện có chạy trên cả 2 máy chủ (`ODP_BACKEND`), image chọn máy chủ bằng `ODP_SERVER` (mặc định `nginx` tới cuối đợt 2).
 
 ## Chủ dự án & cách làm việc
 - Chủ repo **boystyle2010**: trả lời **tiếng Việt**, ngắn gọn, nói rõ đã test thật gì / chưa test gì; gửi ảnh Playwright 390×844, deviceScaleFactor 2.
