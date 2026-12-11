@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
-"""nginx vs Go server (server/, Go migration): the same requests to both, the answers must match.
+"""Web server (Go, server/) behaviour test.
 
-  server_compare_test.py <vendor_dir>         (Go binary: ODP_GO_BIN, or built from server/)
+  server_test.py <vendor_dir>         (binary: ODP_GO_BIN, or built from server/)
 
-1. Folder listings of a tree full of awkward names: byte for byte the same as nginx fancyindex (every sort order
-   the UI offers, broken links, long / escaped / Vietnamese / emoji names, folder without the final slash).
-2. HTTP behaviour on both: sign-in redirect / Basic challenge, hidden dotfiles, forced download, cache headers, UI
-   files, upload into new folders, byte ranges, API refusal, MOVE, upload cut off halfway, PROPFIND of the root.
-3. Go only (nginx does not do it): no way out of a share through a symbolic link, WebDAV properties (PROPPATCH)
-   kept across a restart and moved with their file, modification time from X-OC-Mtime.
+1. Folder listings of a tree full of awkward names: byte for byte the same as nginx fancyindex wrote them (the UI
+   parses this table). fixtures/fancyindex_listings.json holds nginx's own output for this exact tree (every sort
+   order the UI offers, broken links, long / escaped / Vietnamese / emoji names, folder without the final slash),
+   recorded while nginx was still in the image; times are UTC.
+2. HTTP behaviour: sign-in redirect / Basic challenge, hidden dotfiles, forced download, cache headers, UI files,
+   upload into new folders, byte ranges, API refusal, MOVE, upload cut off halfway, PROPFIND of the root.
+3. No way out of a share through a symbolic link, WebDAV properties (PROPPATCH) kept across a restart and moved
+   with their file, modification time from X-OC-Mtime, Finder's ._name / .DS_Store files.
 
-The WebDAV suites (litmus, real API + rclone) and the UI test run on either server with ODP_BACKEND=go.
-Needs nginx + libnginx-mod-http-fancyindex + libnginx-mod-http-dav-ext, curl. Exit 0 = pass.
+Needs curl. Exit 0 = pass.
 """
-import base64, http.client, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse
+import base64, http.client, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import nav_test as nt  # noqa: E402  (same site, nginx configuration and Go binary as the navigation test)
+import nav_test as nt  # noqa: E402  (same site and Go binary as the navigation test)
 
-NGINX_PORT, GO_PORT = 18190, 18191
+GO_PORT = 18191
+FIXTURE = os.path.join(HERE, "fixtures", "fancyindex_listings.json")
+os.environ["TZ"] = "UTC"   # listing times in the fixture are UTC
 USER, PASSWORD = "admin", "compare-pass"
 BASIC = "Basic " + base64.b64encode(("%s:%s" % (USER, PASSWORD)).encode()).decode()
 
@@ -58,14 +61,6 @@ def wait_port(port, t=10):
         except OSError:
             time.sleep(0.05)
     return False
-
-
-def nginx_site_conf(site, www, api_port, port):
-    conf = nt.nginx_conf(site, www, api_port, ingress=False)
-    conf = conf.replace("listen 127.0.0.1:%d;" % nt.SITE_PORT, "listen 127.0.0.1:%d;" % port)
-    return conf
-
-
 
 
 def req(port, method, path, headers=None, body=None):
@@ -218,59 +213,48 @@ def main():
     if not args:
         sys.exit(__doc__)
     vendor = os.path.abspath(args[0])
-    site = tempfile.mkdtemp(prefix="omni-cmp-")
+    site = tempfile.mkdtemp(prefix="omni-srv-")
     os.chmod(site, 0o755)
     procs = []
-    go_port = GO_PORT
     try:
         www = nt.build_site(vendor, site)
         make_tree(www)
         api = nt.QuietServer(("127.0.0.1", 0), Api)
         threading.Thread(target=api.serve_forever, daemon=True).start()
         api_port = api.server_address[1]
-        conf = os.path.join(site, "nginx.conf")
-        open(conf, "w").write(nginx_site_conf(site, www, api_port, NGINX_PORT))
-        procs.append(subprocess.Popen(["nginx", "-c", conf, "-p", site, "-g", "daemon off;"]))
         go_args = [nt.go_binary(site), "-listen", "127.0.0.1:%d" % GO_PORT, "-root", www,
                    "-ui", os.path.join(site, "fancyindex"), "-api", "127.0.0.1:%d" % api_port,
                    "-audit", os.path.join(site, "data", "audit-go.jsonl"), "-access-log=false",
                    "-max-upload", "100m", "-props", os.path.join(site, "data", "props.db")]
         procs.append(subprocess.Popen(go_args))
-        servers = [("nginx", NGINX_PORT), ("go", GO_PORT)]
-        for name, port in servers:
-            check(wait_port(port), name + ": listening")
+        check(wait_port(GO_PORT), "go: listening")
 
-        # Folder listings: Go must write what nginx fancyindex writes
-        if True:
-            fi = os.path.join(site, "fancyindex")
-            q = urllib.parse.quote("Ünï 😀 &%")
-            for path in ["/", "/tree/" + q + "/", "/tree/" + q, "/empty/", "/ws/"] + \
-                        ["/tree/%s/?%s" % (q, a) for a in ("C=N&O=A", "C=N&O=D", "C=M&O=D", "C=M&O=A", "C=S&O=D", "C=S&O=A", "C=M")]:
-                a, b = listing_mid(NGINX_PORT, path, fi), listing_mid(GO_PORT, path, fi)
-                same = a is not None and a == b
-                check(same, "listing identical to nginx: " + path)
-                if not same and a is not None and b is not None:
-                    al, bl = a.split(b"\r\n"), b.split(b"\r\n")
-                    for x, y in zip(al, bl):
-                        if x != y:
-                            print("     nginx:", x[:300]); print("     go:   ", y[:300]); break
-                    if len(al) != len(bl):
-                        print("     rows: nginx %d go %d" % (len(al), len(bl)))
+        # Folder listings: what nginx fancyindex wrote for the same tree
+        fi = os.path.join(site, "fancyindex")
+        want = json.load(open(FIXTURE, encoding="utf-8"))
+        for path in sorted(want):
+            a, b = want[path].encode("utf-8"), listing_mid(GO_PORT, path, fi)
+            same = a == b
+            check(same, "listing identical to nginx fancyindex: " + path)
+            if not same and b is not None:
+                al, bl = a.split(b"\r\n"), b.split(b"\r\n")
+                for x, y in zip(al, bl):
+                    if x != y:
+                        print("     nginx:", x[:300]); print("     go:   ", y[:300]); break
+                if len(al) != len(bl):
+                    print("     rows: nginx %d go %d" % (len(al), len(bl)))
 
-        for name, port in servers:
-            print("--- %s: HTTP behaviour" % name)
-            http_checks(name, port, www)
-
-        if go_port:
-            print("--- go only")
-            go_checks(go_port, www, procs, go_args)
+        print("--- go: HTTP behaviour")
+        http_checks("go", GO_PORT, www)
+        print("--- go: shares, WebDAV properties, Finder files")
+        go_checks(GO_PORT, www, procs, go_args)
     finally:
         nt.stop(procs)
         if "--keep" in args:
             print("site kept in", site)
         else:
             shutil.rmtree(site, ignore_errors=True)
-    print("SERVER COMPARE TEST " + ("FAILED (%d)" % len(FAILS) if FAILS else "PASSED"))
+    print("SERVER TEST " + ("FAILED (%d)" % len(FAILS) if FAILS else "PASSED"))
     return 1 if FAILS else 0
 
 

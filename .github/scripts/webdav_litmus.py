@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""WebDAV conformance test: runs litmus (the WebDAV test suite) against the real nginx WebDAV config from entrypoint.sh.
+"""WebDAV conformance test: runs litmus (the WebDAV test suite) against the Go web server (server/), set up like
+entrypoint.sh does (see nav_test.start_server; ODP_GO_BIN or built from server/).
 
-Needs nginx + libnginx-mod-http-fancyindex + libnginx-mod-http-dav-ext + litmus (apt). Sign-in goes through the same
-auth_request path as in the container; the stand-in API accepts Basic auth for one user, like a file app (Finder,
-Windows, rclone...) would send it.
+Needs litmus (apt). Sign-in goes through the same auth_check path as in the container; the stand-in API accepts
+Basic auth for one user, like a file app (Finder, Windows, rclone...) would send it.
 
   python3 .github/scripts/webdav_litmus.py            # runs every litmus suite, fails on an unexpected result
-  ODP_BACKEND=go python3 .github/scripts/webdav_litmus.py   # the same against the Go server (server/)
 
-KNOWN lists the tests that may fail because of how nginx's dav + dav-ext modules (or one deliberate OmniDrive setting)
-work. litmus versions differ (Ubuntu 24.04's has more tests than older ones), so a known test that passes is only
+KNOWN lists the tests that may fail because of how golang.org/x/net/webdav (or one deliberate OmniDrive setting)
+works. litmus versions differ (Ubuntu 24.04's has more tests than older ones), so a known test that passes is only
 noted. Any other failure fails the check.
 """
 import base64, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
@@ -22,40 +21,16 @@ N.SITE_PORT = 18095              # own port: can run next to nav_test
 USER, PASSWORD = "litmus", "litmus-pass"
 BASIC = "Basic " + base64.b64encode(("%s:%s" % (USER, PASSWORD)).encode()).decode()
 
-# Tests nginx (dav + dav-ext) does not pass, with the reason. Keyed "suite:test name".
+# What the Go server (golang.org/x/net/webdav) does not pass, with the reason. Keyed "suite:test name". Everything
+# else must pass, the lock tests included (it sends "DAV: 1, 2").
 KNOWN = {
-    # OmniDrive config: "create_full_put_path on" (an upload into a new sub folder creates it), so PUT / MKCOL into a
+    # OmniDrive setting (as with nginx before): an upload into a new sub folder creates it, so PUT / MKCOL into a
     # missing folder succeed where RFC 4918 wants 409 (newer litmus only)
-    "basic:put_no_parent": "config: create_full_put_path on",
-    "basic:mkcol_no_parent": "config: create_full_put_path on",
-    # dav-ext sends "DAV: 2" when locks are on, without "1": litmus then thinks it is no WebDAV server and skips the
-    # lock tests. File apps used with OmniDrive so far (Files app, Finder, rclone) work with it.
-    "basic:options": "dav-ext: DAV header is '2', not '1, 2'",
-    "locks:options": "dav-ext: DAV header is '2', not '1, 2'",
-    # nginx dav: COPY / MOVE with Overwrite: T onto an existing folder (or a folder onto a file) answers 409
-    "copymove:copy_overwrite": "nginx dav: no overwrite of a collection",
-    "copymove:move": "nginx dav: no overwrite of a collection",
-    "copymove:move_coll": "nginx dav: no overwrite of a collection",
-    # nginx dav: COPY of a folder with Depth: 0 copies its content too (newer litmus only)
-    "copymove:copy_shallow": "nginx dav: Depth 0 COPY copies the content",
-    # dav-ext does not check XML namespaces in a PROPFIND body, and has no PROPPATCH (dead properties)
-    "props:propfind_invalid2": "dav-ext: no namespace check in PROPFIND body",
-    "props:propset": "dav-ext: no PROPPATCH",
-    "props:propmanyns": "dav-ext: no PROPPATCH",
-    "props:propget": "dav-ext: no PROPPATCH, so the property is not there",
-}
-
-
-# Go server (golang.org/x/net/webdav): what it does not pass, with the reason. Everything else must pass, the lock
-# tests included (it sends "DAV: 1, 2").
-KNOWN_GO = {
-    "basic:put_no_parent": "config: create_full_put_path on (like nginx)",
-    "basic:mkcol_no_parent": "config: create_full_put_path on (like nginx)",
+    "basic:put_no_parent": "config: create_full_put_path",
+    "basic:mkcol_no_parent": "config: create_full_put_path",
     "props:propfind_invalid2": "x/net/webdav: no namespace check in PROPFIND body",
     "locks:lock_shared": "x/net/webdav: exclusive locks only (Finder, Windows, Office use exclusive locks)",
 }
-if N.BACKEND == "go":
-    KNOWN = KNOWN_GO
 
 
 class Api(N.FakeApi):
@@ -124,7 +99,7 @@ def main():
         sys.exit("litmus not found (apt-get install litmus)")
     site = tempfile.mkdtemp(prefix="omni-litmus-")
     os.chmod(site, 0o755)
-    nginx = None
+    srv = None
     try:
         fi = os.path.join(site, "fancyindex")
         os.makedirs(fi)
@@ -134,13 +109,9 @@ def main():
         os.makedirs(os.path.join(www, "dav"))
         api = N.QuietServer(("127.0.0.1", 0), Api)
         threading.Thread(target=api.serve_forever, daemon=True).start()
-        if N.BACKEND == "nginx":
-            text = N.nginx_conf(site, www, api.server_address[1], ingress=False)
-            # The request limits stay as in the container: litmus sends a few hundred requests as fast as it can,
-            # like a file app copying a folder, so a limit that is too tight (503) fails here.
-            assert "zone=files_limit" in text, "entrypoint.sh: location / has no files_limit"
-        print("server:", N.BACKEND)
-        nginx = N.start_server(site, www, api.server_address[1])
+        # The request limits are the server's own: litmus sends a few hundred requests as fast as it can, like a
+        # file app copying a folder, so a limit that is too tight (503) fails here.
+        srv = N.start_server(site, www, api.server_address[1])
         url = "http://127.0.0.1:%d/dav/" % N.SITE_PORT
         env = dict(os.environ, TESTS="basic copymove props locks http")
         p = subprocess.run(["litmus", "-k", url, USER, PASSWORD], capture_output=True, text=True, errors="replace", env=env, timeout=300,
@@ -159,7 +130,7 @@ def main():
         for k in bad:
             print("UNEXPECTED FAIL:", k)
         for k in fixed:
-            print("note: known failure passes with this litmus / %s:" % N.BACKEND, k)
+            print("note: known failure passes with this litmus:", k)
         copy_bad = folder_copy(url)
         for k in copy_bad[:10]:
             print("FOLDER COPY FAILED:", k)
@@ -168,8 +139,8 @@ def main():
         print("WebDAV litmus test PASSED")
         return 0
     finally:
-        if nginx:
-            N.stop(nginx)
+        if srv:
+            N.stop(srv)
         shutil.rmtree(site, ignore_errors=True)
 
 

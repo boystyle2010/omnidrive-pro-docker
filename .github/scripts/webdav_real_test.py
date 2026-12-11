@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """WebDAV end-to-end test with the REAL sign-in / permission API and a real sync client (rclone).
 
-Starts the Python API exactly as entrypoint.sh writes it (only its three data paths point into a temp folder) and
-nginx with the entrypoint.sh config (root lock on, no upload size limit), with users and shares in options.json:
+Starts the API ("omnidrive api", its data paths in a temp folder) and the Go web server set up like entrypoint.sh
+does (root lock on, no upload size limit), with users and shares in options.json:
 
   admin  (admin)   alice (user)   carol (user, used for the wrong-password lockout)
   media  read / write, everyone        docs  read only        private  only admin
@@ -13,10 +13,7 @@ Part 2 (rclone): copy a folder tree (Vietnamese names, spaces, 200 small files, 
 compare every byte, then sync after changes (edit, add, delete, rename), server-side move, purge; alice may not
 write to docs.
 
-These tests only talk HTTP, so the same file checks a future server (Go) against what nginx does today.
-
-  python3 .github/scripts/webdav_real_test.py      (needs nginx + fancyindex + dav-ext modules, rclone)
-  ODP_BACKEND=go python3 .github/scripts/webdav_real_test.py   (the Go server, see nav_test.py start_server)
+  python3 .github/scripts/webdav_real_test.py      (needs rclone; the binary is ODP_GO_BIN or built from server/)
 """
 import base64, hashlib, http.client, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time
 
@@ -41,55 +38,28 @@ def pbkdf2(pw):
     return "pbkdf2_sha512$%d$%s$%s" % (1000, salt, hashlib.pbkdf2_hmac("sha512", pw.encode(), bytes.fromhex(salt), 1000).hex())
 
 
-def entry_block(start_marker, end_marker):
-    src = open(os.path.join(ROOT, "entrypoint.sh"), encoding="utf-8").read().split("\n")
-    s = next(i for i, l in enumerate(src) if l.startswith(start_marker))
-    e = next(i for i in range(s + 1, len(src)) if src[i] == end_marker)
-    return "\n".join(src[s + 1:e])
-
-
 def free_port():
     with socket.socket() as so:
         so.bind(("127.0.0.1", 0))
         return so.getsockname()[1]
 
 
-# ODP_API=python | go picks the API (default: go with ODP_BACKEND=go, else python). The Go API is the same binary
-# as the Go web server ("omnidrive api", server/cmd/omnidrive/api*.go).
-API_KIND = (os.environ.get("ODP_API") or ("go" if N.BACKEND == "go" else "python")).lower()
-
-
-def start_api(work, www, data, cfg, env=None, mnt=None, defaults=None, smbconf=None, kind=None):
-    """Starts the API on a free port with its data in the temp folder: the Python API exactly as entrypoint.sh
-    writes it (only its data paths changed), or the Go API with the same paths as flags. Returns (process, port)."""
-    kind = kind or API_KIND
+def start_api(work, www, data, cfg, env=None, mnt=None, defaults=None, smbconf=None):
+    """Starts the API ("omnidrive api", same binary as the web server) on a free port, with its data in the temp
+    folder and the paths entrypoint.sh would give it moved there too. Returns (process, port)."""
     port = free_port()
     env = dict(os.environ, **(env or {}))
-    if kind == "go":
-        args = [N.go_binary(work), "api", "-listen", "127.0.0.1:%d" % port, "-root", www, "-data", data, "-config", cfg,
-                "-mnt", mnt or os.path.join(work, "no-mnt"), "-host-root", os.path.join(work, "no-host-root"),
-                "-default-dirs", ",".join(defaults or ()), "-smbconf", smbconf or os.path.join(work, "no-smbconf.sh")]
-        proc = subprocess.Popen(args, env=env)
-    else:
-        code = entry_block("cat << 'PYEOF' > /usr/local/bin/wpro_api.py", "PYEOF")
-        consts = [("ROOT_DIR", www), ("DATA_DIR", data), ("CONFIG_PATH", cfg), ("MNT_DIR", mnt or os.path.join(work, "no-mnt"))]
-        for const, val in consts:
-            code, n = re.subn(r'^%s = "[^"]*"$' % const, '%s = %r' % (const, val), code, count=1, flags=re.M)
-            assert n == 1, const
-        code, n = re.subn(r"^SHARE_DEFAULT_DIRS = \(.*\)$", "SHARE_DEFAULT_DIRS = %r" % (tuple(defaults or ()),), code, count=1, flags=re.M)
-        assert n == 1, "SHARE_DEFAULT_DIRS"
-        code = code.replace('"/usr/local/bin/wpro_smbconf.sh"', repr(smbconf or os.path.join(work, "no-smbconf.sh")))
-        code = code.replace('"/host_root"', repr(os.path.join(work, "no-host-root")))
-        api_py = os.path.join(work, "wpro_api_%d.py" % port)
-        open(api_py, "w").write(code)
-        proc = subprocess.Popen([sys.executable, api_py, str(port)], env=env)
+    args = [N.go_binary(work), "api", "-listen", "127.0.0.1:%d" % port, "-root", www, "-data", data, "-config", cfg,
+            "-mnt", mnt or os.path.join(work, "no-mnt"), "-host-root", os.path.join(work, "no-host-root"),
+            "-default-dirs", ",".join(defaults or ()), "-smbconf", smbconf or os.path.join(work, "no-smbconf.sh")]
+    proc = subprocess.Popen(args, env=env)
     for _ in range(100):
         try:
             socket.create_connection(("127.0.0.1", port), 0.2).close()
             break
         except OSError:
             if proc.poll() is not None:
-                raise RuntimeError("the %s API did not start" % kind)
+                raise RuntimeError("the API did not start")
             time.sleep(0.05)
     return proc, port
 
@@ -182,8 +152,8 @@ def part_api():
 
 
 def rclone(*args, user="admin", check_rc=True):
-    # Go keeps modification times sent as X-OC-Mtime (ownCloud style), so rclone is told it is that kind of server
-    env = dict(os.environ, RCLONE_CONFIG_OD_TYPE="webdav", RCLONE_CONFIG_OD_VENDOR="owncloud" if N.BACKEND == "go" else "other",
+    # The server keeps modification times sent as X-OC-Mtime (ownCloud style), so rclone is told it is that kind of server
+    env = dict(os.environ, RCLONE_CONFIG_OD_TYPE="webdav", RCLONE_CONFIG_OD_VENDOR="owncloud",
                RCLONE_CONFIG_OD_URL="http://127.0.0.1:%d/" % N.SITE_PORT, RCLONE_CONFIG_OD_USER=user,
                RCLONE_CONFIG_OD_PASS=subprocess.run(["rclone", "obscure", PW[user]], capture_output=True, text=True).stdout.strip())
     p = subprocess.run(["rclone", "--config", "/dev/null", "--retries", "1", "--low-level-retries", "2"] + list(args),
@@ -235,18 +205,13 @@ def part_rclone(work):
     p = rclone("sync", src, "od:media/sync", "--transfers", "8")
     check("rclone sync after edit / add / delete / rename", p.returncode == 0, p.returncode)
     check("server matches the source after sync", tree_sha(on_disk) == tree_sha(src), "")
-    # Known nginx limit: no PROPPATCH, so rclone cannot keep modification times on the server and compares sizes
-    # only. An edit that keeps the size is then not uploaded by "rclone sync" (it is with --ignore-times).
-    # Only noted here; a server with PROPPATCH (Go) should upload it without that flag.
+    # Modification times are kept on the server, so rclone sync also uploads an edit that keeps the size
     same = os.path.join(src, "ít dấu", "ghi chú.md")
     old = open(same, "rb").read()
     open(same, "wb").write(bytes(255 - b for b in old))
     rclone("sync", src, "od:media/sync")
     synced = open(os.path.join(on_disk, "ít dấu", "ghi chú.md"), "rb").read() != old
-    if N.BACKEND == "go":   # required with Go (modification times kept)
-        check("rclone sync uploads a same-size edit (modification times kept)", synced)
-    else:
-        print("  note same-size edit %s by rclone sync (nginx: no modification times on the server)" % ("uploaded" if synced else "NOT uploaded"))
+    check("rclone sync uploads a same-size edit (modification times kept)", synced)
     p = rclone("sync", src, "od:media/sync", "--ignore-times")
     check("rclone sync --ignore-times uploads the same-size edit", p.returncode == 0 and tree_sha(on_disk) == tree_sha(src), p.returncode)
     p = rclone("moveto", "od:media/sync/big.bin", "od:media/sync/many/big moved.bin")
@@ -264,12 +229,11 @@ SHARES = {}
 
 
 def main():
-    for tool in ("nginx", "rclone"):
-        if not shutil.which(tool) and not os.path.exists("/usr/sbin/" + tool):
-            sys.exit("%s not found (apt-get install nginx libnginx-mod-http-fancyindex libnginx-mod-http-dav-ext rclone)" % tool)
+    if not shutil.which("rclone"):
+        sys.exit("rclone not found (apt-get install rclone)")
     work = tempfile.mkdtemp(prefix="omni-real-")
     os.chmod(work, 0o755)
-    nginx = api = None
+    srv = api = None
     try:
         site = os.path.join(work, "site")
         for d in ("fancyindex", "data", "tmp", "www"):
@@ -290,26 +254,19 @@ def main():
                               {"name": "docs", "path": SHARES["docs"], "read_only": True},
                               {"name": "private", "path": SHARES["private"], "allowed_users": ["admin"]}]},
                   open(cfg, "w"))
-        # The API as entrypoint.sh writes it (or the Go API), with its data paths in the temp folder
-        print("api:", API_KIND)
         api, api_port = start_api(work, www, data, cfg, env={"LOCK_ROOT": "true", "RUN_AS_ROOT": "true"})
-        lock_rules = entry_block("    ROOT_LOCK_RULES=$(cat <<'LOCKEOF'", "LOCKEOF")
-        print("server:", N.BACKEND)
-        nginx = N.start_server(site, www, api_port, ROOT_LOCK_RULES=lock_rules, MAX_UPLOAD="0", DOTFILES_RULE="")
+        srv = N.start_server(site, www, api_port, lock_root=True, max_upload="0", show_dotfiles=True)
         time.sleep(0.3)
         part_api()
         part_rclone(work)
-        err = open(os.path.join(site, "error.log")).read() if os.path.exists(os.path.join(site, "error.log")) else ""
-        crit = [l for l in err.splitlines() if "[crit]" in l or "[alert]" in l or "[emerg]" in l]
-        check("no nginx crit / alert errors", not crit, crit[:3])
         if FAILS:
             print("WEBDAV REAL TEST FAILED: %d check(s)" % len(FAILS))
             return 1
         print("WEBDAV REAL TEST PASSED")
         return 0
     finally:
-        if nginx:
-            N.stop(nginx)
+        if srv:
+            N.stop(srv)
         if api:
             api.terminate()
             api.wait(10)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Settings -> Shared folders: turn folders on / off and read only, with the REAL API and a real server.
 
-Starts the Python API exactly as entrypoint.sh writes it (data paths, /mnt and the default folders moved into a temp
-folder) and the web server (nginx, or Go with ODP_BACKEND=go), then changes shares through
+Starts the API ("omnidrive api"; data paths, /mnt and the default folders moved into a temp folder) and the Go web
+server, then changes shares through
 GET / POST /__wpro_api/share_folders like the Settings page does and checks what WebDAV clients see:
 
   read only  -> writes refused (admin too), reads work
@@ -13,8 +13,7 @@ GET / POST /__wpro_api/share_folders like the Settings page does and checks what
 Then runs the smb.conf generator from entrypoint.sh (wpro_smbconf.sh) on the final options.json: shares that are
 off are left out, read only -> writable = no, admin only -> valid users = admins; testparm checks the file.
 
-  python3 .github/scripts/share_folders_test.py              (nginx + fancyindex + dav-ext modules)
-  ODP_BACKEND=go python3 .github/scripts/share_folders_test.py
+  python3 .github/scripts/share_folders_test.py      (testparm from samba-common-bin; binary: ODP_GO_BIN or built)
 """
 import json, os, re, shutil, socket, stat, subprocess, sys, tempfile, time
 
@@ -25,6 +24,14 @@ import webdav_real_test as W
 N.SITE_PORT = W.N.SITE_PORT = 18097
 check, req, PW, FAILS = W.check, W.req, W.PW, W.FAILS
 JSON = {"Content-Type": "application/json", "X-WPro-CSRF": "1"}
+
+
+def entry_block(start_marker, end_marker):
+    """Lines of entrypoint.sh between a heredoc start line and its end marker."""
+    src = open(os.path.join(N.ROOT, "entrypoint.sh"), encoding="utf-8").read().split("\n")
+    s = next(i for i, l in enumerate(src) if l.startswith(start_marker))
+    e = next(i for i in range(s + 1, len(src)) if src[i] == end_marker)
+    return "\n".join(src[s + 1:e])
 
 
 def login(user):
@@ -147,7 +154,7 @@ def run(work, disk, cfg):
 
 def smbconf(work, cfg, disk):
     print("smb.conf generator (wpro_smbconf.sh from entrypoint.sh)")
-    body = W.entry_block("        cat <<'SMBCONF'", "SMBCONF")
+    body = entry_block("        cat <<'SMBCONF'", "SMBCONF")
     etc, wp = os.path.join(work, "etc"), os.path.join(work, "wpro")
     os.makedirs(etc); os.makedirs(wp)
     open(os.path.join(wp, "admin_users.txt"), "w").write("admin\n")
@@ -206,12 +213,9 @@ def main():
         json.dump({"users": [{"username": u, "role": "admin" if u == "admin" else "user", "password_hash": W.pbkdf2(PW[u])} for u in ("admin", "alice", "carol")],
                    "shares": [{"name": "media", "path": os.path.join(disk, "media")},
                               {"name": "docs", "path": os.path.join(disk, "docs"), "read_only": True}]}, open(cfg, "w"))
-        print("api:", W.API_KIND)
         api, api_port = W.start_api(work, www, os.path.join(site, "data"), cfg, env={"LOCK_ROOT": "true", "RUN_AS_ROOT": "true"},
                                     mnt=os.path.join(disk, "mnt"), defaults=(os.path.join(disk, "storage"), os.path.join(disk, "backup")))
-        lock_rules = W.entry_block("    ROOT_LOCK_RULES=$(cat <<'LOCKEOF'", "LOCKEOF")
-        print("server:", N.BACKEND)
-        srv = N.start_server(site, www, api_port, ROOT_LOCK_RULES=lock_rules, MAX_UPLOAD="0", DOTFILES_RULE="")
+        srv = N.start_server(site, www, api_port, lock_root=True, max_upload="0", show_dotfiles=True)
         time.sleep(0.3)
         run(work, disk, cfg)
         smbconf(work, cfg, disk)

@@ -8,8 +8,8 @@ name: OmniDrive Pro Docker - Beta / dev image (branches beta, dev)
 # No version bump, no commit to main, ":latest" is never touched (that stays main-only).
 #
 # Branch "dev" (Go migration, docs/PLAN.md): same checks + build, image ":dev" (+ ":dev-<sha7>"), version
-# "<next patch>-dev.<run>", NO pre-release (AppManager / update checks never see it). Every test runs on both web
-# servers: nginx and the Go server (ODP_BACKEND=go), and with both APIs (Python, Go: ODP_API=go).
+# "<next patch>-dev.<run>", NO pre-release (AppManager / update checks never see it). The tests run the real web
+# server and API (Go, server/: "omnidrive" / "omnidrive api"), built here like in the image.
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: "🔎 Checks (JS syntax, UI smoke test, navigation + WebDAV tests on real nginx)"
+      - name: "🔎 Checks (JS syntax, UI smoke test, Go server + API: navigation, WebDAV, sign-in tests)"
         run: |
           set -e
           node --check fancyindex/odp-settings.js
@@ -57,32 +57,24 @@ jobs:
           sudo apt-get update -qq   # a stale package index made "playwright install --with-deps" fail (fonts not found)
           (cd "$WORK/pw" && npx --yes playwright install --with-deps chromium >/dev/null)
           NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/vendor_smoke_test.py "$WORK/vendor"
-          # Navigation test on a real nginx (fancyindex + WebDAV) with the configuration entrypoint.sh writes
-          sudo apt-get install -y -qq nginx libnginx-mod-http-fancyindex libnginx-mod-http-dav-ext litmus rclone samba-common-bin >/dev/null
-          sudo systemctl stop nginx 2>/dev/null || true
-          PATH="$PATH:/usr/sbin" NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/nav_test.py "$WORK/vendor"
-          # WebDAV conformance (litmus) on the same nginx config: known nginx dav / dav-ext gaps are listed in the script
-          PATH="$PATH:/usr/sbin" python3 .github/scripts/webdav_litmus.py
-          # WebDAV with the real sign-in / permission API (passwords, lockout, read-only / private shares, root lock)
-          # + a real sync client (rclone: copy, byte compare, sync, move, purge)
-          PATH="$PATH:/usr/sbin" python3 .github/scripts/webdav_real_test.py
-          # Settings -> Shared folders: on / off / read only through the API, then what WebDAV and smb.conf show
-          PATH="$PATH:/usr/sbin" python3 .github/scripts/share_folders_test.py
-          # Go web server (server/, ODP_SERVER=go in the image): build, then the SAME tests with ODP_BACKEND=go, plus the
-          # listing / behaviour comparison with nginx
+          # Web server + API (server/): format, vet, unit tests, then the binary every test below runs
           (cd server && test -z "$(gofmt -l .)" && go vet ./... && go test ./... \
             && CGO_ENABLED=0 go build -trimpath -o "$WORK/omnidrive" ./cmd/omnidrive)
           export ODP_GO_BIN="$WORK/omnidrive"
-          PATH="$PATH:/usr/sbin" python3 .github/scripts/server_compare_test.py "$WORK/vendor"
-          PATH="$PATH:/usr/sbin" ODP_BACKEND=go NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/nav_test.py "$WORK/vendor"
-          PATH="$PATH:/usr/sbin" ODP_BACKEND=go python3 .github/scripts/webdav_litmus.py
-          # Go web server + Go API (ODP_BACKEND=go picks ODP_API=go too): no Python at all
-          PATH="$PATH:/usr/sbin" ODP_BACKEND=go python3 .github/scripts/webdav_real_test.py
-          PATH="$PATH:/usr/sbin" ODP_BACKEND=go python3 .github/scripts/share_folders_test.py
-          # Go API (wave 2, "omnidrive api"): every route answers like the Python API; then nginx in front of the Go API
-          python3 .github/scripts/api_compare_test.py
-          PATH="$PATH:/usr/sbin" ODP_API=go python3 .github/scripts/webdav_real_test.py
-          PATH="$PATH:/usr/sbin" ODP_API=go python3 .github/scripts/share_folders_test.py
+          # plain nginx only plays Home Assistant Ingress in nav_test (the Supervisor's Ingress is nginx too)
+          sudo apt-get install -y -qq nginx litmus rclone samba-common-bin >/dev/null
+          sudo systemctl stop nginx 2>/dev/null || true
+          # Navigation (open / Back / Forward / create / upload / rename / delete...), directly and through Ingress
+          PATH="$PATH:/usr/sbin" NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/nav_test.py "$WORK/vendor"
+          # Folder listings byte for byte as nginx fancyindex wrote them (the UI parses them) + HTTP behaviour
+          python3 .github/scripts/server_test.py "$WORK/vendor"
+          # WebDAV conformance (litmus, locks included) + copying a 300-file folder at the real rate limits
+          python3 .github/scripts/webdav_litmus.py
+          # WebDAV with the real sign-in / permission API (passwords, lockout, read-only / private shares, root lock)
+          # + a real sync client (rclone: copy, byte compare, sync, move, purge)
+          python3 .github/scripts/webdav_real_test.py
+          # Settings -> Shared folders: on / off / read only through the API, then what WebDAV and smb.conf show
+          PATH="$PATH:/usr/sbin" python3 .github/scripts/share_folders_test.py
 
       - name: "🏷️ Tags"
         id: meta
