@@ -1,83 +1,108 @@
-# Chuyển bản Home Assistant (add-on) sang máy chủ Go — ghi chú cho phiên sau
+# Chuyển bản Home Assistant (add-on) sang máy chủ Go — kế hoạch
 
-Viết 2026-12-12, ngay khi bản Docker chuyển hẳn sang Go được đưa lên `main`. Đọc cùng `CLAUDE.md` và `docs/PLAN.md`.
+Viết 2026-12-12 sau khi đọc repo add-on (`boystyle2010/ha-addons`, commit `b54a1cc`, add-on `omnidrive_pro`
+bản `6.0.0`). Đọc cùng `CLAUDE.md` và `docs/PLAN.md`. Phiên làm: thêm repo `ha-addons` vào phiên (quyền push).
 
-## Bối cảnh
+## Add-on hiện tại (đã đọc)
 
-- Bản Docker (repo này) từ tháng 12/2026: **một chương trình Go** (`server/cmd/omnidrive`) thay nginx + FancyIndex +
-  API Python. Image không còn nginx, không còn Python.
-- Bản Home Assistant (add-on) ở **repo riêng**. README nhắc tới `ha-addons` (cùng `WORKFLOW_TOKEN`), nên có lẽ là
-  `boystyle2010/ha-addons`. Chủ repo sẽ thêm repo HA vào phiên mới khi bắt đầu làm (phiên 2026-12-12 không có
-  repo đó). Hiện add-on dùng **cùng giao diện** (`fancyindex/`, `vendor-fetch.sh`) với bản Docker **cũ** (nginx + API
-  Python).
-- Mục tiêu: add-on cũng dùng giao diện chung + máy chủ Go, **sửa máy chủ Go cho hợp với HA**. Một mã nguồn Go dùng
-  cho cả hai bản (Docker / HA), khác nhau qua cờ / biến môi trường, không tách 2 bản code.
+- `omnidrive_pro/`: `config.yaml` (bản `6.0.0`, `ingress: true`, `ingress_port: 8099`, cổng 8090 / 445 / 2222 / 2121
+  / 21000–21002, `map:` `homeassistant_config`, `all_addon_configs`, `addons`, `backup`, `media`, `share`, `ssl`;
+  options: `unified_root`, `smb/sftp/ftp_enabled`, `ssl`, `certfile`, `keyfile`, `max_upload_size`, `fancy_ui`,
+  `show_dotfiles`, `log_level`, `root_access`, `enable_terminal`, `lock_root`, `lan_ip`, `public_url`,
+  `ftp_pasv_address`, `ftp_tls`, `trusted_proxies` (mặc định `172.30.33.0/24,127.0.0.1`), `share_zip_max_mb`,
+  `users[]` (username / password / role), `shares[]` (name / path / read_only / allowed_users)), `Dockerfile` (base
+  `ghcr.io/home-assistant/base:3.24`, nginx + dav-ext + fancyindex + python3), `run.sh` (1967 dòng, bashio),
+  `fancyindex/` (**giao diện cũ 3 file**: header / footer 179 KB / login, trước khi tách JS + Tailwind),
+  `vendor-fetch.sh`, `translations/`, `apparmor.txt`, `DOCS.md`, `CHANGELOG.md`.
+- Workflow `.github/workflows/omnidrive_pro.yml`: tự tăng `version` trong `config.yaml`, build image
+  `ghcr.io/boystyle2010/omnidrive_pro-{arch}` (aarch64 + amd64), changelog. `auto-update.yml`,
+  `update-actions.yml`, script vendor (`update_vendor.py`, `vendor_smoke_test.*`).
+- `run.sh`, các bước: 1 đọc cấu hình (`bashio::config`, LAN IP từ `http://supervisor/network/info`, cổng thật
+  từ `bashio::app.port`) → 2 thư mục gốc `/var/webdav_root` = link theo `shares[]` → 3 tài khoản (`wpro_users.py`
+  nhúng) → 4 Samba → 5 SFTP → 6 FTP → 7 SSL → 8 FancyIndex → 9 API Python nhúng (`wpro_api.py`) → 10 nginx.
+- **Cách HA khác bản Docker (phải giữ):**
+  1. **Ingress không cần đăng nhập**: nginx có server thứ 2 trên `8099`, chỉ nhận `172.30.32.2` (IP Ingress của
+     Supervisor, khác → 403), không kiểm đăng nhập; gửi tới API header `X-WPro-Ingress: <INGRESS_TOKEN>` (chuỗi
+     ngẫu nhiên tạo mỗi lần khởi động, chỉ nginx + API biết). API: header khớp → người dùng = admin đầu tiên. Cổng
+     8090 xoá header đó (không giả được). Ingress: `Cache-Control: no-store`, link chia sẻ `/s/` không mang header.
+  2. **Tài khoản**: lấy từ `users[]` trong cấu hình add-on; mật khẩu băm lưu ở `/data/wpro/users.json` (API đọc
+     `options.json` rồi thay `users` bằng `users.json`); sau khi băm, `run.sh` gọi Supervisor
+     `POST /addons/self/options` để **xoá trắng ô mật khẩu** trong cấu hình (`clear_pw.json`,
+     `cleared_users.json`). Không bao giờ ghi `/data/options.json` trực tiếp.
+  3. **Đổi mật khẩu trên giao diện** khi cấu hình còn mật khẩu cũ → API trả `needs_restart`, giao diện hỏi khởi
+     động lại → `POST /__wpro_api/restart_addon` (API gọi Supervisor `/addons/self/restart`). Giao diện mới
+     (`js/odp-tools.js` `askRestartAddon` / `restartAddonNow`) **vẫn còn** phần này.
+  4. `protocols` trả `"platform": "ha"` (+ `lan_ip`, `public_url`, cổng thật).
+  5. nginx chạy `user root`; `root_access` quyết định thao tác file của API / Terminal (như bản Docker).
+  6. Không có: Shared folders (bật / tắt share trên giao diện), `OMNI_PASS` / compose scrub, PUID/PGID tuỳ chỉnh.
 
-## Những gì giao diện đã có sẵn cho HA (đừng làm lại)
+## Máy chủ Go hiện thiếu gì cho HA
 
-- Đường gốc Ingress `/api/hassio_ingress/<token>`: `header.html` (`window.ODP_BASE`, regex `^/api/hassio_ingress/[^/]+`),
-  `js/odp-app.js` (`ingressPrefix`, `apiUrl()`, link, nút Sign Out ẩn trong Ingress, `injectTopBarIconClean()` dọn
-  khung trang HA), `odp-settings.js` (`ODP.ingress` → "Home Assistant add-on" ở Giới thiệu → Platform).
-- Snapshot nhanh (`odp-tools.js`, `isHAEnv`): trong HA có 2 lựa chọn "Backup /config" / "Automations & scripts";
-  API Go đã có sẵn chế độ `automations` (`api.go`, tìm `cfgLink` = `<root>/config`).
-- `nav_test.py` đã giả Ingress bằng nginx thường (thêm tiền tố `/api/hassio_ingress/<tok>`) và chạy giao diện qua
-  máy chủ Go: điều hướng, tải trang, API qua tiền tố đều chạy.
-- `api_store.go`: `secretEnv` đã giấu `SUPERVISOR_TOKEN`, `HASSIO_TOKEN`, `INGRESS_TOKEN` khỏi Terminal.
+- API Go **không có**: header / cổng Ingress, `platform`, `users.json` riêng (Go đọc + ghi `options.json`),
+  `needs_restart`, `restart_addon`, gọi Supervisor. (`lan_ip`, `public_url`, cổng thật: đã có, đọc biến môi
+  trường `LAN_IP`, `PUBLIC_URL`, `SMB_PORT`… giống add-on.) `secretEnv` đã giấu `SUPERVISOR_TOKEN` / `INGRESS_TOKEN`.
+- `omnidrive users` làm theo bản Docker (ghi hash vào `options.json`, `OMNI_PASS`): cần chế độ HA giống
+  `wpro_users.py` của add-on (so 2 bản Python từng dòng trước khi viết: add-on `run.sh` dòng 166–372, bản Docker
+  cũ trong git history của repo này).
 
-## Những chỗ cần sửa / kiểm tra khi chuyển (danh sách việc)
+## Kế hoạch (đề xuất)
 
-1. **`platform` trong `/__wpro_api/protocols`**: `odp-app.js` đọc `info.platform === 'ha'` để biết đang chạy trong HA,
-   kể cả khi mở qua tên miền Cloudflare (không có tiền tố Ingress). API Python cũ của add-on có trả trường này; API
-   Go **chưa trả** (`api.go`, đoạn trả `protocols`). Cần thêm (vd cờ `omnidrive api -platform ha`, hoặc tự nhận khi
-   có biến `SUPERVISOR_TOKEN`) và giữ `docker` cho bản Docker.
-2. **Đăng nhập trong Ingress**: HA đã xác thực người dùng trước khi tới Ingress. Máy chủ Go hiện **không biết Ingress**
-   (không đọc `X-Ingress-Path`, không tin `172.30.32.2`): request không có cookie → về trang đăng nhập. Cần xem add-on
-   cũ làm thế nào (nginx tin IP của Supervisor? tự đăng nhập?), rồi làm tương đương trong `auth_check` (API Go) **chỉ**
-   cho request đến từ IP Ingress của Supervisor (`172.30.32.2`) và chỉ khi chạy ở chế độ HA. Không được để request
-   từ cổng LAN / Cloudflare đi qua lối này (giả header là vào được). Viết test giống `webdav_real_test.py`.
-3. **`/data/options.json` do Supervisor quản lý**: trong HA, Supervisor ghi file này từ phần Cấu hình của add-on.
-   Bản Docker (`omnidrive users`, `api_json.go`) **ghi lại** file này (băm mật khẩu, xoá `password` chữ thường,
-   `enabled` / `admin_only` của Shared folders, đổi mật khẩu trên giao diện). Trong HA: Supervisor sẽ ghi đè khi người
-   dùng lưu Cấu hình, và ghi vào file có thể không có tác dụng lâu dài. Cần quyết định (hỏi chủ repo): giữ người dùng /
-   share ở file riêng trong `/data/wpro/` (vd `-config /data/wpro/users.json`, khởi tạo từ options.json của HA), hay
-   đọc options.json chỉ để đọc. `api.go` đã có cờ `-config` (mặc định `/data/options.json`), `entrypoint.sh` bước 3 /
-   8 truyền đường. Kiểm tra mọi chỗ gọi `writeOptions` / `omnidrive users`.
-4. **Thư mục của HA**: `/config` (hoặc `/homeassistant`, `/addon_configs`), `/share`, `/media`, `/backup`, `/ssl`
-   — theo `map:` trong `config.yaml` của add-on. Bản Docker dựng thư mục gốc hợp nhất `/var/webdav_root` ở
-   `entrypoint.sh` bước 2 (link tới `storage`, `media`, `share`, `backup`, `/mnt/*`, `host_system`). Add-on cần danh
-   sách link riêng (có `config`: snapshot HA dựa vào `<root>/config`). Khoá thư mục gốc (`LOCK_ROOT`) vẫn dùng được.
-5. **Cách khởi động**: add-on có thể dùng s6-overlay / bashio (`bashio::config`) thay `entrypoint.sh` của Docker.
-   Máy chủ Go chỉ cần đúng cờ: xem `entrypoint.sh` bước 8 (`omnidrive api -listen 127.0.0.1:8098 -root … -data …
-   -config …`) và bước 10 (`omnidrive -listen :<cổng> -root … -ui /usr/share/omnidrive/ui -api 127.0.0.1:8098 -audit …
-   -max-upload … -props /data/wpro/webdav/props.db -trusted-proxies … -user/-group …`; danh sách đủ: `omnidrive -h`,
-   `server/cmd/omnidrive/main.go`). API chạy bằng root, máy chủ web chạy bằng `PUID` (2 tiến trình, cùng một file).
-   Cổng Ingress của add-on (`ingress_port` trong `config.yaml`) = `-listen`.
-6. **Dockerfile của add-on**: lấy theo `Dockerfile` repo này: stage `css` (Tailwind: `tailwind.css` không commit),
-   stage `web` (`golang`, `CGO_ENABLED=0 go build ./cmd/omnidrive`), rồi chép `fancyindex/` →
-   `/usr/share/omnidrive/ui/`, `vendor-fetch.sh /usr/share/omnidrive/ui/vendor` (đường mặc định đã đổi từ chỗ cũ của
-   nginx), thay `__ODP_BUILD__` trong header / footer, icon. Bỏ nginx, nginx-mod-fancyindex, dav-ext, python3. Base
-   image của HA (`ghcr.io/home-assistant/{arch}-base`) là Alpine nên giống bản Docker.
-7. **Cập nhật / phiên bản**: Giới thiệu → Kiểm tra cập nhật gọi `releases/latest` của repo **Docker** — trong HA phải
-   tắt hoặc trỏ sang repo add-on (HA tự cập nhật add-on). Kiểm tra `odp-settings.js` (`odp_update`).
-8. **Samba / SFTP / FTP trong add-on**: bản Docker sinh smb.conf ở `entrypoint.sh` bước 4 (`wpro_smbconf.sh`), Shared
-   folders gọi `wpro_smbconf.sh --reload <share>` (`api_files.go`). Add-on cũ có thể khác; nếu add-on không chạy Samba
-   thì `applyShareChange` phải bỏ qua bước smb.conf mà không báo lỗi.
+**A. Một mã nguồn Go, chế độ HA bật bằng cờ.** Không chép `server/` sang repo add-on.
+- Image add-on lấy file từ image Docker đã phát hành:
+  `COPY --from=ghcr.io/boystyle2010/omnidrive-pro-docker:<bản> /usr/local/bin/omnidrive /usr/local/bin/` và
+  `/usr/share/omnidrive/ui/` (giao diện đã build Tailwind + vendor + mã build). File Go build tĩnh
+  (`CGO_ENABLED=0`) nên chạy được trên base HA (Alpine 3.24). Workflow add-on ghim `<bản>` và tự nâng khi Docker có
+  Release mới (như cách nó đang theo dõi nginx). Bỏ khỏi add-on: `fancyindex/`, `vendor-fetch.sh`, nginx, python3,
+  script vendor trong `.github/scripts` (giao diện + thư viện đã kiểm ở repo Docker).
+  Phương án khác (nếu chủ repo muốn add-on build độc lập): workflow add-on checkout repo Docker và build cùng
+  Dockerfile stage `css` + `web` — dài hơn, dễ lệch bản.
 
-## Cách thử (khi đã có repo add-on trong phiên)
+**B. Sửa Go (repo này), có test, gài lỗi thử như các đợt trước:**
+1. Máy chủ web: cờ `-ingress-listen :8099` → listener thứ 2: chỉ nhận IP `172.30.32.2` (cờ
+   `-ingress-from`, mặc định đó; khác → 403), không hỏi đăng nhập, gửi `X-WPro-Ingress` (bí mật đọc từ biến môi
+   trường / file 0600) cho API; listener chính luôn xoá header này. `Cache-Control: no-store`. Cùng WebDAV / danh
+   sách / file tĩnh / khoá gốc như cổng chính.
+2. API: cờ `-platform ha` → `protocols.platform = "ha"`; `-users /data/wpro/users.json` → tài khoản đọc / ghi ở đó,
+   `options.json` chỉ đọc (Shared folders: tắt trong HA, hoặc lưu trạng thái ở `/data/wpro/` — hỏi chủ repo);
+   Ingress header → admin đầu tiên (so `hmac.Equal`); `change_password` → `needs_restart` khi ô mật khẩu trong cấu
+   hình còn giá trị; `POST restart_addon` (admin) gọi Supervisor bằng `SUPERVISOR_TOKEN`.
+3. `omnidrive users -platform ha`: như `wpro_users.py` của add-on (băm vào `users.json`, `clear_pw.json`, từ chối
+   mật khẩu mặc định, luôn có 1 admin, Samba). So kết quả từng byte với bản Python (lấy từ `run.sh` add-on) như đã
+   làm với bản Docker.
+4. Test mới: Ingress (IP đúng / sai, header giả trên cổng 8090, `/s/` không mang header), users.json, platform,
+   needs_restart (Supervisor giả), litmus + webdav_real_test chạy thêm qua cổng Ingress.
 
-- Toàn bộ "Kiểm tra trước khi push" trong `CLAUDE.md` (Go test, litmus, webdav_real_test, nav_test, server_test).
-- Thêm test chế độ HA: request từ IP Ingress (giả) có / không có header, từ IP khác giả header Ingress → phải bị chặn;
-  `protocols.platform == "ha"`; options.json của Supervisor không bị ghi hỏng.
-- Không build được image trong sandbox (apk Alpine bị chặn) → chủ repo thử thật trên HA: mở qua Ingress (thanh bên),
-  qua tên miền Cloudflare, WebDAV từ app iPhone, Snapshot /config.
+**C. Repo add-on:**
+- `Dockerfile`: base HA + `samba openssh vsftpd git zip jq bash tzdata shadow openssl curl` + `COPY --from` ở A. Bỏ
+  nginx / python3.
+- `run.sh`: giữ bashio, bước 1–7 (Samba / SFTP / FTP / SSL như cũ, đối chiếu bản Docker `entrypoint.sh` để lấy các
+  sửa mới: `vfs_fruit` cho app Tệp iPhone, `SMB_LOG_LEVEL`, `wpro_smbconf.sh`); thay bước 3 bằng
+  `omnidrive users -platform ha`, bước 8–10 bằng `omnidrive api … -platform ha -users …` + `omnidrive -listen :8090
+  -ingress-listen :8099 …` (cờ như `entrypoint.sh` bước 8 / 10 của repo này). `log_level` → access log.
+- `config.yaml`: giữ options (người dùng không phải cấu hình lại); có thể thêm `fast_propfind`. Bản lớn: `7.0.0`.
+- Workflow: bỏ theo dõi nginx / Python, thêm theo dõi bản image Docker; changelog nói rõ chuyển sang Go.
+- `DOCS.md` / `README.md` / `translations/`: cập nhật.
 
-## Những gì bản Go đã làm được (để so với add-on cũ)
+**D. Giao diện:** dùng nguyên giao diện mới. Đã có cho HA: tiền tố Ingress (`header.html`, `odp-app.js`), ẩn Sign
+Out trong Ingress, Snapshot `/config` (API Go chế độ `automations` dùng `<root>/config` — trong HA share tên
+`config` → `/homeassistant`, khớp), hỏi khởi động lại sau đổi mật khẩu. Cần sửa: Giới thiệu → Kiểm tra cập nhật
+(gọi Release repo Docker; trong HA nên ẩn — HA tự báo cập nhật add-on), Giới thiệu → Platform (đọc `platform`
+thay vì chỉ `ODP.ingress`, để mở qua Cloudflare vẫn ghi "Home Assistant add-on"), Connect (không có Shared folders
+nếu tắt trong HA).
 
-- WebDAV Class 1 + 2 chạy trên `golang.org/x/net/webdav`, đã sửa thêm: ETag trên GET / HEAD; điều kiện `If` (ETag,
-  `Not`, thẻ `<url>`) đúng RFC 4918; DELETE / MOVE / COPY đè thư mục không xoá được file con người khác đang khoá
-  (`etag.go`); PROPPATCH thư mục (Windows Explorer) không còn lỗi 500; MKCOL song song không còn 423; PROPFIND
-  thư mục lớn một lượt (`propfind.go`, 3000 file ~15–25 ms). Litmus: 82 bài, 77 qua; còn lại có lý do (`KNOWN` trong
-  `webdav_litmus.py`).
-- Chặn link thoát khỏi share (`inShare` / `paths.go`), khoá thư mục gốc, giới hạn tốc độ, khoá đăng nhập sai, nhật ký.
-- Tài khoản lúc khởi động (`omnidrive users`), xoá OMNI_PASS khỏi compose (`omnidrive scrub-compose`) — 2 việc này
-  là của bản Docker; add-on HA nhiều khả năng không cần `scrub-compose`.
+## Câu hỏi cho chủ repo (trước khi code)
+
+1. Image add-on lấy file Go + giao diện từ image Docker (A, đề xuất) hay tự build?
+2. Shared folders trong HA: tắt (share do cấu hình add-on quản), hay bật và lưu trạng thái riêng trong `/data/wpro/`?
+3. Bản add-on mới: `7.0.0`?
+
+## Cách thử
+
+- Repo này: toàn bộ "Kiểm tra trước khi push" trong `CLAUDE.md` + test HA mới.
+- Không chạy được Supervisor thật trong sandbox: giả `http://supervisor` bằng server nhỏ; giả Ingress bằng IP
+  nguồn (`-ingress-from 127.0.0.1` trong test).
+- Chủ repo thử thật: mở add-on qua thanh bên HA (Ingress), qua tên miền Cloudflare (cổng 8090), WebDAV từ app
+  iPhone, SMB, đổi mật khẩu (hỏi khởi động lại), Snapshot `/config`, nâng cấp từ `6.0.0` giữ nguyên tài khoản /
+  phiên / link chia sẻ (cùng tên file trong `/data/wpro/`: `session.secret`, `sessions.json`, `shares.json`,
+  `known_devices.json`, `audit.jsonl`; cần test đọc file do API Python của add-on ghi, vì 2 bản Python đã tách
+  nhau một thời gian).
