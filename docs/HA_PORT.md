@@ -3,6 +3,21 @@
 Viết 2026-12-12 sau khi đọc repo add-on (`boystyle2010/ha-addons`, commit `b54a1cc`, add-on `omnidrive_pro`
 bản `6.0.0`). Đọc cùng `CLAUDE.md` và `docs/PLAN.md`. Phiên làm: thêm repo `ha-addons` vào phiên (quyền push).
 
+## Bắt đầu phiên mới (chủ repo mở)
+
+- Mở phiên Claude Code mới với **cả 2 repo**: `boystyle2010/omnidrive-pro-docker` (repo chính, code Go + giao diện)
+  và `boystyle2010/ha-addons` (add-on). Nếu chỉ chọn được 1 repo: chọn `omnidrive-pro-docker`, Claude tự thêm
+  `ha-addons` bằng `add_repo` với quyền **push** (quyền đọc thì có sẵn vì repo công khai).
+- Câu mở đầu gợi ý: "Đọc CLAUDE.md và docs/HA_PORT.md rồi bắt đầu chuyển add-on HA sang Go".
+- Nhánh làm việc:
+  - `omnidrive-pro-docker`: code Go chế độ HA trên **`dev`** (CI build `:dev`, không phát hành). Chỉ đưa lên
+    `main` khi add-on đã thử xong (mỗi push `main` = bản Docker mới, add-on lấy file Go từ bản đó).
+  - `ha-addons`: chỉ có `main`, và **mỗi push `main` có đổi `omnidrive_pro/` = phát hành add-on** (workflow
+    `omnidrive_pro.yml`). Làm trên nhánh **`dev`** của `ha-addons`. Thử trên HA thật: thêm kho
+    `https://github.com/boystyle2010/ha-addons#dev` (HA nhận `#nhánh`); trên nhánh `dev` bỏ dòng `image:` trong
+    `config.yaml` để HA tự build từ `Dockerfile` (không có image GHCR cho nhánh dev), hoặc thêm workflow build
+    image `:dev` riêng — chọn khi bắt đầu. Khi thử xong mới merge `dev` → `main` (lúc đó thêm lại `image:`).
+
 ## Add-on hiện tại (đã đọc)
 
 - `omnidrive_pro/`: `config.yaml` (bản `6.0.0`, `ingress: true`, `ingress_port: 8099`, cổng 8090 / 445 / 2222 / 2121
