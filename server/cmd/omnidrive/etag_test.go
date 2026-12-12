@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -226,13 +227,13 @@ func TestIfHeaderOtherResources(t *testing.T) {
 			t.Fatalf("If %s: %d, want 412", tag, c)
 		}
 	}
-	// a folder request cannot name what is inside it either
-	for _, m := range []string{"PROPPATCH", "MKCOL", "DELETE"} {
+	// a folder request cannot name what is inside it either (but a DELETE can: deeplock_test.go)
+	for _, m := range []string{"PROPPATCH", "MKCOL"} {
 		hdr := map[string]string{"If": "<http://example.com/ws/escape/secret> ([" + fileETag(sfi) + "])"}
 		if c := do(s, m, "/ws/dir/", hdr, "").Code; c != 412 {
 			t.Fatalf("%s /ws/dir/ naming a path below it: %d, want 412", m, c)
 		}
-		hdr = map[string]string{"If": "<http://example.com/ws/dir/x> ([\"0\"])"}
+		hdr = map[string]string{"If": "<http://example.com/ws/dir/x> (Not [\"0\"])"}
 		if c := do(s, m, "/ws/dir/", hdr, "").Code; c != 412 {
 			t.Fatalf("%s /ws/dir/ naming a path below it: %d, want 412", m, c)
 		}
@@ -281,8 +282,9 @@ func TestIfHeaderOtherResources(t *testing.T) {
 		t.Fatalf("COPY to a free path with the source's token: %d", c)
 	}
 	// lock tokens inside a list are not resource tags
-	if !ifTagsOK("(<opaquelocktoken:x> [\"e\"]) (Not <DAV:no-lock>)", "/ws/f.txt") {
-		t.Fatal("lock tokens taken for resource tags")
+	if tags, toks, ok := ifParts("(<opaquelocktoken:x> [\"e\"]) (Not <DAV:no-lock>)"); !ok || len(tags) != 0 ||
+		!slices.Equal(toks, []string{"opaquelocktoken:x", "DAV:no-lock"}) {
+		t.Fatal("lock tokens taken for resource tags", tags, toks)
 	}
 }
 

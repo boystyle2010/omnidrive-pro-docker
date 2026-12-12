@@ -39,10 +39,19 @@ Python còn lại bằng Go ("chỉ 2 script nhỏ mà phải tải thêm môi t
   đích) luôn phải có token phủ nó hoặc không bị khoá. `ifTagsOK` (`dav.go`): thẻ chỉ được là đường của request /
   đích hoặc thư mục cha của chúng (litmus `lock_collection`), còn lại 412 — trước đó ETag của đường bất kỳ (ngoài
   share qua link, share không có quyền) dò được qua If. Kiểm tra khoá tạm vẫn zero-depth như x/net (DELETE thư mục
-  có file con bị khoá vẫn xoá — như trước, chưa sửa). Kèm sửa PROPPATCH lên thư mục: 500 (x/net mở thư mục để ghi;
+  có file con bị khoá: sửa ngay sau, xem dưới). Kèm sửa PROPPATCH lên thư mục: 500 (x/net mở thư mục để ghi;
   Windows Explorer gửi PROPPATCH khi tạo thư mục) → 207 (`proppatch_test.go`). Test `etag_test.go`. Gài lỗi: 48
   → 45 bị bắt; 3 tương đương (`et-inshare`: thẻ đã qua `ifTagsOK` + kiểm share của request; `tag-empty`: thẻ `/`
   luôn phủ mọi đường; `pp-dir-any`: x/net chỉ mở thư mục để ghi bằng O_RDWR).
+- Khoá bên trong thư mục (2026-12-12, chủ repo hỏi "hạn chế delete có fix được không"): DELETE / MOVE thư mục,
+  COPY / MOVE đè lên thư mục — trước đây x/net chỉ kiểm khoá của chính thư mục nên xoá / thay luôn file con đang bị
+  người khác khoá. Giờ (RFC 4918 9.6.1): mọi khoá trong cây phải có token trong If (ở danh sách nào cũng được,
+  thường là `<url file> (<token>)`), không có If → 423. `trackLS` (etag.go) ghi danh sách khoá của memLS (memLS
+  không cho biết khoá nào nằm dưới 1 đường; hết hạn / gia hạn / mở khoá theo memLS); khoá tạm của x/net cho
+  request không có If thành khoá cả cây. `ifTagsOK`: thẻ nằm trong cây request xoá / thay được phép (ETag ngoài
+  share qua link vẫn không dò được: `currentETag` kiểm share). Test `deeplock_test.go`. Gài lỗi (cả phần ETag):
+  80 → 77 bị bắt; 3 tương đương (`tag-empty`, `pp-dir-any`, `tree-pslash`: khoá đặt ngay trên đường đó đã bị
+  khoá tạm chặn). Khoá của client vẫn ở lại sau khi file bị xoá / chuyển (như memLS cũ, hết hạn theo Timeout).
 - `omnidrive users` (`server/cmd/omnidrive/users.go`) thay `wpro_users.py`; `omnidrive scrub-compose` thay
   `wpro_compose_scrub.py`; API gọi thẳng hàm (bỏ `-compose-scrub`). Dockerfile bỏ gói `python3`; CI bỏ theo dõi
   bản Python (dấu vân tay gói đổi → lần chạy đầu trên `main` coi là đổi gói, bình thường). Terminal trong app

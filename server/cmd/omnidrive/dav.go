@@ -80,11 +80,28 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		r.Header.Set("Destination", (&url.URL{Path: dp}).EscapedPath())
 		dest = dp
 	}
-	// If header: its lists may name a resource ("<url> (...)"). Only the request's own resources and the folders
-	// above them: the ETag / lock checks of another path would tell what is there (a file outside the share, a share this user cannot open)
-	if h := r.Header.Get("If"); h != "" && !ifTagsOK(h, p, dest) {
-		errorPage(w, http.StatusPreconditionFailed)
-		return
+	src := p
+	if r.Method == "COPY" {
+		src = "" // x/net/webdav: a COPY writes only its Destination
+	}
+	// DELETE / MOVE remove the source's whole tree, COPY / MOVE replace the destination's: no lock inside may be
+	// someone else's (x/net/webdav only checks the path itself)
+	deepSrc := r.Method == "DELETE" || r.Method == "MOVE"
+	// If header: its lists may name a resource ("<url> (...)"): only the request's own, the folders above them and
+	// what is inside a tree it removes (ifTagsOK): the ETag / lock checks of another path would tell what is there
+	// (a file in a share this user cannot open)
+	var ifTokens []string
+	if h := r.Header.Get("If"); h != "" {
+		tags, toks, ok := ifParts(h)
+		deep := []string{dest}
+		if deepSrc {
+			deep = append(deep, src)
+		}
+		if !ok || !ifTagsOK(tags, []string{p, dest}, deep) {
+			errorPage(w, http.StatusPreconditionFailed)
+			return
+		}
+		ifTokens = toks
 	}
 	// RFC 4918: no Overwrite header means "T" (x/net/webdav reads it as "F" for MOVE; nginx follows the RFC)
 	if r.Method == "MOVE" && r.Header.Get("Overwrite") == "" {
@@ -107,12 +124,9 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		s.mkcolMu.Lock()
 		defer s.mkcolMu.Unlock()
 	}
-	src := p
-	if r.Method == "COPY" {
-		src = "" // x/net/webdav: a COPY writes only its Destination
-	}
-	// If headers: ETag / "Not" conditions, tagged lists (etag.go)
-	h := &webdav.Handler{FileSystem: fs, LockSystem: &reqLocks{LockSystem: s.locks, s: s, self: p, src: src, dst: dest}}
+	// If headers: ETag / "Not" conditions, tagged lists, locks inside removed trees (etag.go)
+	h := &webdav.Handler{FileSystem: fs, LockSystem: &reqLocks{LockSystem: s.locks, s: s, self: p, src: src, dst: dest,
+		deepSrc: deepSrc, deepDst: dest != "", submitted: ifTokens}}
 	r.URL.Path = p
 	// X-OC-Mtime (ownCloud / Nextcloud clients, rclone vendor=owncloud): keep the client's modification time, so a
 	// sync tool sees an edit that keeps the size. Applied once the upload is in place.
