@@ -1789,7 +1789,7 @@
   X.fmtBytes = fmtBytes;
   X.headSize = headSize;
   X.ingressPrefix = ingressPrefix;
-  X.isHAEnv = isHAEnv;
+  X.isHA = function () { return isHAEnv; }; // read on use: protocols can switch it on after load (port 8090 of the add-on)
   X.lsGet = lsGet;
   X.lsSet = lsSet;
   X.needLibs = needLibs;

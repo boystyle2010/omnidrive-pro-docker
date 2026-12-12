@@ -12,7 +12,7 @@
     esc = X.esc,
     fmtBytes = X.fmtBytes,
     ingressPrefix = X.ingressPrefix,
-    isHAEnv = X.isHAEnv,
+    haMode = X.isHA,
     needLibs = X.needLibs,
     openShareItemOptionsModal = X.openShareItemOptionsModal,
     openSuiteModal = X.openSuiteModal,
@@ -154,7 +154,7 @@
 
   // 7C. Quick Snapshot / Backup to Zip
   document.getElementById('btnSysSnap').addEventListener('click', function () {
-    var isHA = isHAEnv; // Home Assistant hay Docker (kể cả khi mở bằng tên miền Cloudflare, không qua Ingress)
+    var isHA = haMode(); // Home Assistant hay Docker (kể cả khi mở bằng tên miền Cloudflare, không qua Ingress)
     var htmlContent = '<p class="m-0 mb-3 text-(color:--muted) text-[13.5px] leading-[1.45]">Create an instant <code>.zip</code> backup directly inside your <code>/backup</code> folder.</p><div class="snap-stack">';
 
     if (isHA) {
@@ -438,8 +438,9 @@
       fetch(apiUrl('shares')).then(function (r) { return r.json(); }),
       fetch(apiUrl('audit?limit=120')).then(function (r) { return r.json(); }),
       fetch(apiUrl('sessions')).then(function (r) { return r.json(); }).catch(function () { return { sessions: [] }; }),
-      fetch(apiUrl('tokens')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
-      fetch(apiUrl('homeos_link')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+      // Home OS sections (API tokens, sign-in code) are not used in the Home Assistant add-on: not asked, so hidden.
+      haMode() ? null : fetch(apiUrl('tokens')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+      haMode() ? null : fetch(apiUrl('homeos_link')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
     ]).then(function (results) {
       var apiTokens = results[3] && results[3].tokens; // null = not an admin (section hidden)
       var hosLink = results[4]; // null = not an admin or an older server (section hidden)
