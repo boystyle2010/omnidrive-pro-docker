@@ -94,7 +94,7 @@ nếu tắt trong HA).
 
 1. **Docker và HA dùng chung giao diện, chỉ khác cách xử lý** → một mã nguồn Go + một bộ giao diện; HA = chế độ bật
    bằng cờ (`-platform ha` …). Image add-on lấy file Go + giao diện từ image Docker (phương án A).
-2. **Shared folders: lưu trong cấu hình add-on** (Claude đề xuất, chờ chủ repo đồng ý): share (tên, đường, chỉ đọc,
+2. **Shared folders: lưu trong cấu hình add-on** (chủ repo đồng ý 2026-12-12): share (tên, đường, chỉ đọc,
    người dùng) vốn đã khai trong `shares[]` của cấu hình add-on → bật / tắt / chỉ đọc trên giao diện cũng ghi vào đó,
    một nơi duy nhất, thấy được trong trang Cấu hình của HA, đi theo bản sao lưu của HA. Cách ghi: API Go (chế độ HA)
    gửi toàn bộ options qua Supervisor `POST /addons/self/options` (như `run.sh` đang làm để xoá ô mật khẩu), rồi đọc
