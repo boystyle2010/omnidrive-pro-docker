@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.25
+_Released: 2026-12-12_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.24` ➡️ **`v1.1.25`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.24.0`, built in)
+- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.25` (`sha256:9f499d8f2ec4419d29515bb95f66fc6303c83c63a422a9d63248d7ebcd426da9`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** feat: Go web server, WebDAV and API replace nginx and Python
+- **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.10-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+
+---
+
 ## 1.1.23
 _Released: 2026-12-10_
 
@@ -75,22 +95,3 @@ _Released: 2026-12-06_
 ### 🚀 What's Changed
 - **Update:** docs: plan for the week from 2026-12-07 (Tailwind v4 + folder speed, Go, fixes); update through Home OS
 - **Web UI library:** `js-yaml` `5.5.0` ➡️ **`5.5.1`**
-
----
-
-## 1.1.17
-_Released: 2026-12-05_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.16` ➡️ **`v1.1.17`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r3`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.17` (`sha256:204eb5e85ca72d9f6382787ada46aef5379f485b5e297cc9f9105e3b55e97734`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** UI: inside Home OS also hide the page's root scrollbar
