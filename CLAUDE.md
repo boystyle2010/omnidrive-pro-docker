@@ -4,6 +4,8 @@ Ghi chú bàn giao cho phiên Claude mới. **Đọc `docs/PLAN.md` trước** (
 
 **2026-12-11 (phiên 3): đợt 3 (dọn) code xong trên `dev`: image chỉ còn máy chủ web + API Go (`omnidrive` / `omnidrive api`), không còn nginx / API Python — đọc mục đầu `docs/PLAN.md`.** Lịch sử chuyển sang Go (3 đợt) trong `docs/PLAN.md`. **Phiên 4: image không còn Python** — tạo tài khoản lúc khởi động = `omnidrive users`, xoá OMNI_PASS khỏi compose = `omnidrive scrub-compose` (`users.go`); PROPFIND có bộ nhớ đệm theo request (`dav.go` / `paths.go`); PROPFIND Depth 1 trả lời một lượt trong `propfind.go` (không qua x/net/webdav; công tắc `ODP_FAST_PROPFIND=false`) — sửa nó phải giữ `propfind_test.go` (so với x/net) qua, và nên gài lỗi thử (mutation) như phiên 4 (`docs/PLAN.md`): chủ repo muốn kiểm tra kiểu này vì CI từng không bắt được lỗi. Python chỉ còn trong test CI (`.github/scripts`).
 
+**2026-12-12: bản Go đã lên `main` (phát hành ổn định). Việc tiếp theo: chuyển bản Home Assistant add-on (repo riêng, có lẽ `ha-addons`) sang dùng chung giao diện + máy chủ Go, sửa Go cho hợp HA — đọc `docs/HA_PORT.md`.**
+
 ## Chủ dự án & cách làm việc
 - Chủ repo **boystyle2010**: trả lời **tiếng Việt**, ngắn gọn, nói rõ đã test thật gì / chưa test gì; gửi ảnh Playwright 390×844, deviceScaleFactor 2.
 - Chủ repo dùng **iPhone (Safari)**: ưu tiên mobile; thư mục `.github/` bị ẩn trên iPhone → tài liệu để trong `docs/`.

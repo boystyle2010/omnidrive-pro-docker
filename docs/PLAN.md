@@ -96,7 +96,7 @@ litmus, webdav_real_test (API thật + rclone), share_folders_test, tailwind / c
 PROPFIND Basic → 207, cảnh báo `ODP_SERVER=nginx`. **Chưa thử:** build image thật (apk bị chặn trong sandbox; CI
 `:dev` sẽ build), `docker-publish.yml` (chỉ chạy trên `main`).
 
-**Bản Home Assistant Add-on:** không có trong các repo của phiên này → chưa sửa (nếu add-on dùng chung
+**Bản Home Assistant Add-on:** việc tiếp theo (2026-12-12), kế hoạch trong `docs/HA_PORT.md`. Lúc đó chưa sửa (nếu add-on dùng chung
 `vendor-fetch.sh`: đường mặc định đổi sang `/usr/share/omnidrive/ui/vendor`, add-on nào truyền đường riêng thì không ảnh hưởng).
 
 ## (cũ) ĐỢT 2 CODE XONG 2026-12-11 (phiên 2) — chủ repo đã thử thật lần 2: ổn

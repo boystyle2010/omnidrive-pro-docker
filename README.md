@@ -24,6 +24,8 @@
 
 Mount your entire Linux host filesystem or custom volumes as a native network drive inside **iOS/iPadOS Files**, **macOS Finder**, **Windows Explorer**, **Infuse / VLC**, or **SFTP/FTP clients** (over LAN, Tailscale, or Cloudflare Zero Trust Tunnels), or manage files, run terminal commands, and edit code directly from any modern browser.
 
+The web server, WebDAV server and API are a single program written in **Go** (since December 2026; it replaced nginx + FancyIndex and the Python API): no Python and no nginx in the image, faster folder listings and WebDAV, and the same web UI as before.
+
 This repository automatically tracks official **Alpine Linux** upstream releases (and its security patches) via GitHub Actions and publishes multi-architecture Docker images (`linux/amd64` and `linux/arm64`) to GitHub Container Registry (`ghcr.io`).
 
 ---
@@ -31,7 +33,7 @@ This repository automatically tracks official **Alpine Linux** upstream releases
 ## ✨ Key Features
 
 - **4-in-1 Multi-Protocol Storage Gateway:**
-  - **WebDAV & Web UI (Port `8090`):** Full WebDAV Class 1 & 2 (`dav-ext` + `davlock`) for Cloudflare Tunnel, macOS Finder, Windows Explorer, and Rclone.
+  - **WebDAV & Web UI (Port `8090`):** Full WebDAV Class 1 & 2 (locks, properties, ETags and conditional `If` headers, checked with the `litmus` test suite) for Cloudflare Tunnel, macOS Finder, Windows Explorer, iOS apps and Rclone. Large folders list fast (3000 files in about 20 ms), and a file locked by one client cannot be overwritten, moved or deleted (also as part of a folder) by another.
   - **SMB / Samba v3 (Port `445`):** Native network drive mounting for **iOS/iPadOS Files**, **macOS Finder (`smb://`)**, **Windows Explorer (`\\ip\`)**, and 4K media streaming to **Infuse / VLC**.
   - **SFTP Server (Port `2222`):** Encrypted SSH File Transfer Protocol for **Termius, Cyberduck, Transmit, FileZilla, WinSCP, and FE File Explorer**.
   - **FTP Server (Port `2121`, Passive `21000–21002`):** High-speed LAN file transfers for network scanners, cameras, and standard FTP clients.
@@ -355,6 +357,8 @@ On first boot, OmniDrive Pro automatically generates `/data/options.json` from y
 | `REAL_IP_HEADER` | `X-Forwarded-For` | Header carrying the real client IP (e.g. `CF-Connecting-IP` for Cloudflare). |
 | `SHARE_ZIP_MAX_MB` | `2048` | Maximum size (MB) of a folder that can be downloaded as a zip through a share link. Larger folders are refused (protects host disk and CPU). |
 | `SSL` | `false` | Set to `true` to enable native HTTPS using `/ssl/fullchain.pem` and `/ssl/privkey.pem`. |
+| `SMB_LOG_LEVEL` | `1` | Samba log level (`0`–`10`) for troubleshooting SMB connections. |
+| `ODP_FAST_PROPFIND` | `true` | WebDAV folder listings (`PROPFIND`, depth 1) are answered in one fast pass. Set `false` only to rule it out when a WebDAV app misbehaves: listings then use the slower generic WebDAV code. |
 
 > **Multi-User & Custom Share Configuration:** After the first run, you can edit `/data/options.json` directly (even from inside OmniDrive Pro's own Code Editor!) to add multiple user accounts or custom read-only share rules, then restart the container.
 
@@ -375,7 +379,7 @@ OmniDrive Pro is powerful by design, so please harden it before exposing it beyo
 - **Share links (`/s/<token>`) are public** to anyone who has the URL until they expire, run out of downloads or are revoked. Set a **max download count** and a **password** for anything sensitive, use the shortest expiry that works, and revoke links you no longer need. Every successful download counts as one use (a resumed or repeated download counts again); wrong passwords never count and are rate-limited.
 - **Signed-in devices:** open **Security** to see every logged-in browser (device, IP, a **NEW DEVICE** label for a device that never signed in before) and sign out any of them, or use **Sign out all & rotate key**, which also replaces the session signing key so no old cookie can ever work again. Revocation is immediate. Logins made with Basic Auth by WebDAV/file apps are stateless and are not listed — change the password to cut those off. After upgrading from an older version everyone has to sign in once more.
 - **Privilege mode:** `ROOT_ACCESS=false` (default) limits the Web UI, WebDAV, SMB, FTP and Terminal to the normal user `omnidrive` (`PUID:PGID`). `ROOT_ACCESS=true` gives full access to every file the container can see — use it for a "professional" file manager, only behind strong authentication. In root mode SFTP/FTP accounts remain normal system users (not root).
-- **Shared folders (Settings → Security → Shared folders, admins):** turn each folder on or off and choose Read & Write or Read only. Saved at once in `options.json` (`"enabled": false`, `"read_only": true`, `"admin_only": true` for `/mnt/*` mounts); WebDAV, the web UI and the SMB shares follow without a restart.
+- **Shared folders (Settings → Tools → Connect → Shared folders, admins):** turn each folder on or off and choose Read & Write or Read only. Saved at once in `options.json` (`"enabled": false`, `"read_only": true`, `"admin_only": true` for `/mnt/*` mounts); WebDAV, the web UI and the SMB shares follow without a restart.
 - **Root lock (`LOCK_ROOT=true`, default):** the virtual top level cannot receive stray files or folders over WebDAV, the Web UI, SFTP or FTP. The unified `OmniDrive` SMB share is read-only for the same reason; use the named SMB shares to write.
 - **FTP encryption:** FTPS (explicit TLS) is enabled with an auto-generated certificate (`FTP_TLS=optional`). Set `FTP_TLS=required` to refuse plain FTP, and use a client that supports "FTP over explicit TLS".
 - **Only expose the protocols you use.** Set `SMB_ENABLED`, `SFTP_ENABLED` or `FTP_ENABLED` to `false` and remove their `ports:` lines when not needed. Prefer SFTP or SMB; for FTP use `FTP_TLS=required`.
@@ -398,6 +402,7 @@ OmniDrive Pro is powerful by design, so please harden it before exposing it beyo
 | I changed the compose file on GitHub but nothing changed on my server | `docker-compose.yml` is a **local file**. Pulling a new image does not update it. Edit the file on your server (or re-download it) and run `docker compose up -d`. |
 | FTP connects but folder listing hangs or times out | `FTP_PASV_ADDRESS` is missing or wrong. Set it to the IP your client connects to and recreate the container. Also make sure ports `21000-21002` are open in your firewall. |
 | Rename / Duplicate / Move does nothing | Update to the latest image (`docker compose pull && docker compose up -d`) and hard-refresh the browser. If a toast like `Rename failed (502)` appears, check `docker logs omnidrive-pro` and your reverse proxy: it must forward the original `Host` header. |
+| A WebDAV app reports `423 Locked` | Another app (or another device) holds a lock on that file, or on a file inside the folder you are deleting / moving. Close the file in the other app; locks also expire by themselves after their timeout. |
 | Terminal button is missing | The Web Terminal is disabled by default. Set `ENABLE_TERMINAL=true` in `docker-compose.yml` and recreate the container (`docker compose up -d`). |
 | Audit log / lockout shows my proxy's IP, or I get `503` when many files load | Behind a reverse proxy or tunnel, add its IP/subnet to `TRUSTED_PROXIES` (check `docker logs omnidrive-pro` for the address it sees). Otherwise every visitor shares one IP and one rate limit. |
 | `403 Missing CSRF header` from a script or custom client | State-changing calls to `/__wpro_api/*` must send `X-WPro-CSRF: 1`. The built-in UI does this automatically; add the header to your own scripts. |
