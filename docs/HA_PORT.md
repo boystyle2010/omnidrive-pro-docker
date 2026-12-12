@@ -55,6 +55,11 @@ giao diện từ `ARG ODP_IMAGE` (mặc định `ghcr.io/boystyle2010/omnidrive-
 3. Workflow add-on (`omnidrive_pro.yml`, `auto-update.yml`, script vendor): còn theo dõi nginx / Python / vendor;
    cần đổi sang ghim + theo dõi bản image Docker (`ODP_IMAGE`) trước khi gộp vào `main`. Gộp vào `main` thì thêm
    lại `image:`.
+5. **Chủ repo yêu cầu (2026-12-12): sau khi thử xong và gộp vào `main` → cập nhật README** (add-on + Docker:
+   7.0 dùng máy chủ Go, không còn nginx / Python, icon mới).
+6. Đã sửa sau lần thử đầu trên HA (chủ repo: "mọi thứ đã ok"): giao diện trong Ingress bị thụt xuống trên iPhone
+   (iOS báo vùng an toàn tai thỏ cho cả khung Ingress) → `html.in-ha { --sat: 0 }` (header.html gắn `in-ha`).
+   Icon + logo add-on vẽ lại từ `icon.svg` của app (bo góc, logo 640×256). Add-on 7.0.1 ghim `:dev-9e85ebb`.
 4. Sắp xếp lại trang Cấu hình (mục dưới) — chưa làm, cần thử trên HA thật. `DOCS.md` / `README.md` /
    `translations/` chưa cập nhật.
 
