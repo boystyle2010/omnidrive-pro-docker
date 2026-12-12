@@ -30,6 +30,19 @@ Python còn lại bằng Go ("chỉ 2 script nhỏ mà phải tải thêm môi t
   1 thư mục — `x/net/webdav` tự khoá đường dẫn trong lúc MKCOL, các MKCOL cùng thư mục cha đụng nhau (lỗi có sẵn từ
   đợt 1, lộ ra do thời gian chạy đổi). Giờ: 201 rồi 405 (đã có), khoá thật của client vẫn chặn (423). Test
   `mkcol_race_test.go` (16 MKCOL cùng lúc × 50 vòng; trước khi sửa: 8/16 nhận 423).
+- ETag + điều kiện If (`etag.go`, 2026-12-12, yêu cầu "làm thêm 4 bài" litmus bị bỏ qua): GET / HEAD gửi `ETag`
+  (`"<giờ sửa ns hex><cỡ hex>"`, cùng giá trị `getetag` của PROPFIND + PUT; nginx cũ `etag off`) → litmus không bỏ
+  qua 4 bài cond_put nữa: 82 bài, 77 qua (trước 73). `webdav_litmus.py` `REQUIRED`: 6 bài cond_put phải QUA (không
+  chỉ "không lỗi"). Lỗi của `x/net/webdav` vá trong `reqLocks` (tạo mỗi request quanh memLS): (1) ETag trong If bị
+  bỏ qua (ghi đè dù sai ETag), (2) `Not <token>` được tính như có token, (3) danh sách có thẻ `<url> (...)` chỉ
+  kiểm khoá của url đó → token của file / thư mục khác cho ghi xuyên khoá của người khác; giờ đường ghi (nguồn,
+  đích) luôn phải có token phủ nó hoặc không bị khoá. `ifTagsOK` (`dav.go`): thẻ chỉ được là đường của request /
+  đích hoặc thư mục cha của chúng (litmus `lock_collection`), còn lại 412 — trước đó ETag của đường bất kỳ (ngoài
+  share qua link, share không có quyền) dò được qua If. Kiểm tra khoá tạm vẫn zero-depth như x/net (DELETE thư mục
+  có file con bị khoá vẫn xoá — như trước, chưa sửa). Kèm sửa PROPPATCH lên thư mục: 500 (x/net mở thư mục để ghi;
+  Windows Explorer gửi PROPPATCH khi tạo thư mục) → 207 (`proppatch_test.go`). Test `etag_test.go`. Gài lỗi: 48
+  → 45 bị bắt; 3 tương đương (`et-inshare`: thẻ đã qua `ifTagsOK` + kiểm share của request; `tag-empty`: thẻ `/`
+  luôn phủ mọi đường; `pp-dir-any`: x/net chỉ mở thư mục để ghi bằng O_RDWR).
 - `omnidrive users` (`server/cmd/omnidrive/users.go`) thay `wpro_users.py`; `omnidrive scrub-compose` thay
   `wpro_compose_scrub.py`; API gọi thẳng hàm (bỏ `-compose-scrub`). Dockerfile bỏ gói `python3`; CI bỏ theo dõi
   bản Python (dấu vân tay gói đổi → lần chạy đầu trên `main` coi là đổi gói, bình thường). Terminal trong app

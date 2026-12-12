@@ -56,6 +56,7 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 	if r.Method == "PROPFIND" && s.fastPropfind(w, r, p, full) {
 		return
 	}
+	dest := ""
 	// Destination: nginx only looks at its path (the host may be a proxy's: Home OS, Ingress, Cloudflare)
 	if d := r.Header.Get("Destination"); d != "" {
 		u, err := url.Parse(d)
@@ -77,6 +78,13 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 			return
 		}
 		r.Header.Set("Destination", (&url.URL{Path: dp}).EscapedPath())
+		dest = dp
+	}
+	// If header: its lists may name a resource ("<url> (...)"). Only the request's own resources and the folders
+	// above them: the ETag / lock checks of another path would tell what is there (a file outside the share, a share this user cannot open)
+	if h := r.Header.Get("If"); h != "" && !ifTagsOK(h, p, dest) {
+		errorPage(w, http.StatusPreconditionFailed)
+		return
 	}
 	// RFC 4918: no Overwrite header means "T" (x/net/webdav reads it as "F" for MOVE; nginx follows the RFC)
 	if r.Method == "MOVE" && r.Header.Get("Overwrite") == "" {
@@ -99,7 +107,12 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		s.mkcolMu.Lock()
 		defer s.mkcolMu.Unlock()
 	}
-	h := &webdav.Handler{FileSystem: fs, LockSystem: s.locks}
+	src := p
+	if r.Method == "COPY" {
+		src = "" // x/net/webdav: a COPY writes only its Destination
+	}
+	// If headers: ETag / "Not" conditions, tagged lists (etag.go)
+	h := &webdav.Handler{FileSystem: fs, LockSystem: &reqLocks{LockSystem: s.locks, s: s, self: p, src: src, dst: dest}}
 	r.URL.Path = p
 	// X-OC-Mtime (ownCloud / Nextcloud clients, rclone vendor=owncloud): keep the client's modification time, so a
 	// sync tool sees an edit that keeps the size. Applied once the upload is in place.
@@ -165,6 +178,9 @@ func (s *server) serveGet(w http.ResponseWriter, r *http.Request, p, full string
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", contentType(p))
+	// Same ETag as PROPFIND / PUT: If-None-Match (304), If-Match / If-Range work, and a client can name it in the If
+	// header of a later write (etag.go)
+	w.Header().Set("ETag", fileETag(st))
 	http.ServeContent(w, r, "", st.ModTime(), f)
 }
 
@@ -254,6 +270,12 @@ func (d *davFS) OpenFile(_ context.Context, name string, flag int, _ os.FileMode
 		return &davFile{fs: d, dir: p, name: name, flag: flag, info: fi}, nil
 	}
 	f, err := os.OpenFile(p, flag, 0o664)
+	if err != nil && flag == os.O_RDWR && errors.Is(err, syscall.EISDIR) {
+		// PROPPATCH: x/net/webdav opens what it patches read-write, which a folder cannot be (was a 500, e.g. for
+		// the properties Windows Explorer sets on a new folder). Nothing is written to it: its dead properties
+		// are in the property store.
+		f, err = os.Open(p)
+	}
 	if err != nil {
 		return nil, err
 	}

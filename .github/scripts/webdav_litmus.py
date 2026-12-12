@@ -32,6 +32,11 @@ KNOWN = {
     "locks:lock_shared": "x/net/webdav: exclusive locks only (Finder, Windows, Office use exclusive locks)",
 }
 
+# Must PASS (not only "not fail"): litmus SKIPS these when the server sends no ETag on GET / HEAD, which hid that
+# x/net/webdav ignored ETags and "Not" in If headers (fixed 2026-12-12, etag.go). Also the conditional PUTs.
+REQUIRED = ["locks:cond_put", "locks:fail_cond_put", "locks:complex_cond_put", "locks:fail_complex_cond_put",
+            "locks:cond_put_with_not", "locks:fail_cond_put_unlocked"]
+
 
 class Api(N.FakeApi):
     def do_GET(self):
@@ -124,6 +129,7 @@ def main():
             return 1
         print("litmus exit code %d" % p.returncode)
         bad = sorted(k for k, v in res.items() if v == "FAIL" and k not in KNOWN)
+        bad += sorted(k + " (must pass, got %s)" % res.get(k, "not run") for k in REQUIRED if res.get(k) != "pass")
         fixed = sorted(k for k in KNOWN if res.get(k) == "pass")
         print("litmus: %d tests, %d pass, %d known failures, %d warnings" % (
             len(res), sum(v == "pass" for v in res.values()), sum(k in KNOWN for k in res), sum(v == "WARNING" for v in res.values())))

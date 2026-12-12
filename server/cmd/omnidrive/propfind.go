@@ -223,10 +223,7 @@ func liveValue(b []byte, local string, e pfEntry) ([]byte, bool) {
 	case "getcontenttype":
 		return appendEscapedRaw(b, contentType(e.fi.Name())), true
 	case "getetag":
-		b = append(b, '"')
-		b = strconv.AppendInt(b, e.fi.ModTime().UnixNano(), 16)
-		b = strconv.AppendInt(b, e.fi.Size(), 16)
-		return append(b, '"'), true
+		return append(b, fileETag(e.fi)...), true
 	case "getcontentlength":
 		return strconv.AppendInt(b, e.fi.Size(), 10), true
 	}
