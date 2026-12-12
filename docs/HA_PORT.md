@@ -7,8 +7,8 @@ Viết 2026-12-12, ngay khi bản Docker chuyển hẳn sang Go được đưa l
 - Bản Docker (repo này) từ tháng 12/2026: **một chương trình Go** (`server/cmd/omnidrive`) thay nginx + FancyIndex +
   API Python. Image không còn nginx, không còn Python.
 - Bản Home Assistant (add-on) ở **repo riêng**. README nhắc tới `ha-addons` (cùng `WORKFLOW_TOKEN`), nên có lẽ là
-  `boystyle2010/ha-addons`, nhưng phiên 2026-12-12 không mở được repo đó: phiên sau cần thêm repo vào phiên rồi kiểm
-  lại. Hiện add-on dùng **cùng giao diện** (`fancyindex/`, `vendor-fetch.sh`) với bản Docker **cũ** (nginx + API
+  `boystyle2010/ha-addons`. Chủ repo sẽ thêm repo HA vào phiên mới khi bắt đầu làm (phiên 2026-12-12 không có
+  repo đó). Hiện add-on dùng **cùng giao diện** (`fancyindex/`, `vendor-fetch.sh`) với bản Docker **cũ** (nginx + API
   Python).
 - Mục tiêu: add-on cũng dùng giao diện chung + máy chủ Go, **sửa máy chủ Go cho hợp với HA**. Một mã nguồn Go dùng
   cho cả hai bản (Docker / HA), khác nhau qua cờ / biến môi trường, không tách 2 bản code.
