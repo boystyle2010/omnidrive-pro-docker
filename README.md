@@ -5,9 +5,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.25-blue.svg" alt="Version" />
+  <img src="https://img.shields.io/badge/version-1.1.26-blue.svg" alt="Version" />
   <img src="https://img.shields.io/badge/web%20server-Go-00ADD8.svg" alt="Web server: Go" />
-  <img src="https://img.shields.io/badge/alpine%20base-3.24-0D597F.svg" alt="Alpine Base" />
+  <img src="https://img.shields.io/badge/alpine%20base-3.25-0D597F.svg" alt="Alpine Base" />
   <img src="https://img.shields.io/badge/protocols-WebDAV%20%7C%20SMB%20%7C%20SFTP%20%7C%20FTP-8b5cf6.svg" alt="Protocols" />
   <img src="https://img.shields.io/badge/platform-Docker%20%7C%20CasaOS%20%7C%20Portainer-0db7ed.svg" alt="Platform" />
   <img src="https://img.shields.io/badge/arch-linux%2Famd64%20%7C%20linux%2Farm64-blue.svg" alt="Arch" />

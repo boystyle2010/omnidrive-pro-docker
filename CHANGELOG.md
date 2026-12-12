@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.26
+_Released: 2026-12-12_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.25` ➡️ **`v1.1.26`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.24.0`, built in)
+- **Protocol Stack:** `Samba 4.23.14-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.26` (`sha256:292bd3cdb6302bbaf0cb07ddc537348841e01cd6225c182243c17c97bed11e48`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** Home Assistant add-on mode in the Go server; keep version numbers from racing
+- **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.14-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+
+---
+
 ## 1.1.25
 _Released: 2026-12-12_
 
@@ -85,23 +105,3 @@ _Released: 2026-12-08_
 ### 🚀 What's Changed
 - **Update:** docs: next steps after 0.11.1 / 0.32.0 / 1.1.19 releases [skip ci]
 - **Web UI library:** `marked` `18.4.0` ➡️ **`18.4.1`**
-
----
-
-## 1.1.19
-_Released: 2026-12-06_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.18` ➡️ **`v1.1.19`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r4`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.19` (`sha256:a7d3101a45608ee027ae2c48eb5ac020370ce398035a05ff53263810f5e1b3da`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** docs: plan for the week from 2026-12-07 (Tailwind v4 + folder speed, Go, fixes); update through Home OS
-- **Web UI library:** `js-yaml` `5.5.0` ➡️ **`5.5.1`**
