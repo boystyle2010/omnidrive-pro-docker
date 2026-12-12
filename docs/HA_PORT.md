@@ -103,6 +103,30 @@ nếu tắt trong HA).
    (vd `read_only: false`), giao diện nói một nẻo — dễ nhầm, và sao lưu / khôi phục cấu hình không mang theo.
 3. **Số bản add-on**: tuỳ → dùng `7.0.0` (đổi lớn: nginx / Python → Go).
 
+## Mục Cấu hình (Configuration) của add-on: sắp xếp lại cho gọn (chủ repo yêu cầu 2026-12-12)
+
+Hiện tại: 22 mục phẳng, thứ tự lộn xộn (SSL giữa các giao thức, `lan_ip` / `public_url` lẫn với FTP), vài mục thừa.
+Đề xuất cho `7.0.0`:
+
+- **Bỏ**: `unified_root` (`run.sh` đọc nhưng không dùng: thư mục gốc hợp nhất luôn bật), `fancy_ui` (giao diện mới
+  luôn bật; trang danh sách trơn không cần cho HA), `log_level` (cấp log của nginx — máy chủ Go chỉ có bật / tắt
+  access log; nếu cần thì thay bằng `access_log: bool`).
+- **Nhóm** (schema lồng nhau `dict` của Supervisor, giao diện HA hiện thành các mục thu gọn được — **phải thử trên
+  HA thật trước khi chốt**, nếu giao diện HA không hiện gọn thì giữ phẳng nhưng xếp đúng thứ tự dưới đây):
+  1. `users` — tài khoản (như cũ).
+  2. `shares` — thư mục chia sẻ (như cũ + `enabled`, `admin_only` tuỳ chọn cho Shared folders).
+  3. `protocols`: `smb`, `sftp`, `ftp`, `ftp_tls`, `ftp_pasv_address`.
+  4. `web`: `ssl`, `certfile`, `keyfile`, `max_upload_size`, `share_zip_max_mb`, `show_dotfiles`, `lock_root`.
+  5. `network`: `lan_ip`, `public_url`, `trusted_proxies`.
+  6. `advanced`: `root_access`, `enable_terminal`.
+- **Tên + mô tả ngắn** trong `translations/en.yaml` + `vi.yaml` (mô tả hiện quá dài, vd `users` gần 600 ký tự →
+  chuyển phần giải thích dài sang `DOCS.md`).
+- **Chuyển cấu hình cũ (bắt buộc kiểm)**: khi đổi tên / chuyển mục vào nhóm, Supervisor có thể bỏ giá trị cũ không
+  còn trong schema → người dùng mất thiết lập (vd đã tắt FTP lại bật). Cách an toàn: `7.0.0` vẫn nhận khoá cũ (tuỳ
+  chọn, `?`), `run.sh` lần đầu đọc khoá cũ → ghi cấu hình mới qua Supervisor `POST /addons/self/options` (bỏ khoá
+  cũ), bản sau bỏ khoá cũ khỏi schema. `users` / `shares` giữ nguyên tên nên không mất. Thử trên HA thật: nâng từ
+  `6.0.0` với cấu hình khác mặc định (FTP tắt, `lock_root: false`, share chỉ đọc) → giữ nguyên.
+
 ## Cách thử
 
 - Repo này: toàn bộ "Kiểm tra trước khi push" trong `CLAUDE.md` + test HA mới.
