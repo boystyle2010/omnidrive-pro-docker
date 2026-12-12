@@ -110,7 +110,19 @@ jobs:
           CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
           PREV_APP=$(git show HEAD~1:Dockerfile 2>/dev/null | grep -E '^ARG APP_VERSION=' | cut -d'=' -f2 | tr -d '" \r\n' || echo "")
 
-          if [ "$CUR_ALPINE" != "$LATEST_ALPINE" ]; then
+          # Version rules (the first number is never raised by the workflow; change it by hand for a rewrite):
+          #   minor (1.1.x -> 1.2.0): new Alpine release (about twice a year)
+          #   patch (1.1.25 -> 1.1.26): every push to main, Alpine security patches, Web UI libraries
+          # A push that changes APP_VERSION itself keeps that version (no extra bump on top of it).
+          MANUAL_VER="false"
+          if [ "${{ github.event_name }}" = "push" ] && [ -n "$PREV_APP" ] && [ "$PREV_APP" != "$CUR_APP" ]; then
+            MANUAL_VER="true"
+          fi
+
+          if [ "$MANUAL_VER" = "true" ]; then
+            NEED_VERSION_BUMP="true"
+            UPDATE_TYPE="✍️ Version set by hand (\`${PREV_APP}\` ➡️ \`${CUR_APP}\`)"
+          elif [ "$CUR_ALPINE" != "$LATEST_ALPINE" ]; then
             NEW_APP="${MAJOR}.$((MINOR + 1)).0"
             NEED_VERSION_BUMP="true"
             UPDATE_TYPE="🚀 MINOR Upgrade (Alpine ${CUR_ALPINE} ➡️ ${LATEST_ALPINE})"
@@ -320,7 +332,9 @@ jobs:
             echo "Last automated keep-alive check: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" > .github/.keepalive
           fi
 
-          git add Dockerfile CHANGELOG.md README.md vendor-fetch.sh .github/.keepalive 2>/dev/null || git add Dockerfile CHANGELOG.md vendor-fetch.sh
+          # README.md carries the version badge: add it even when .github/.keepalive does not exist
+          git add Dockerfile CHANGELOG.md README.md vendor-fetch.sh
+          [ -f .github/.keepalive ] && git add .github/.keepalive
 
           if ! git diff --staged --quiet; then
             export COMMIT_MSG="chore(release): v${NEW_APP} (Alpine ${LATEST_ALPINE}) [skip ci]"

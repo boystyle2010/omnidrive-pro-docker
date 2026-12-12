@@ -4,7 +4,7 @@ Ghi chú bàn giao cho phiên Claude mới. **Đọc `docs/PLAN.md` trước** (
 
 **2026-12-11 (phiên 3): đợt 3 (dọn) code xong trên `dev`: image chỉ còn máy chủ web + API Go (`omnidrive` / `omnidrive api`), không còn nginx / API Python — đọc mục đầu `docs/PLAN.md`.** Lịch sử chuyển sang Go (3 đợt) trong `docs/PLAN.md`. **Phiên 4: image không còn Python** — tạo tài khoản lúc khởi động = `omnidrive users`, xoá OMNI_PASS khỏi compose = `omnidrive scrub-compose` (`users.go`); PROPFIND có bộ nhớ đệm theo request (`dav.go` / `paths.go`); PROPFIND Depth 1 trả lời một lượt trong `propfind.go` (không qua x/net/webdav; công tắc `ODP_FAST_PROPFIND=false`) — sửa nó phải giữ `propfind_test.go` (so với x/net) qua, và nên gài lỗi thử (mutation) như phiên 4 (`docs/PLAN.md`): chủ repo muốn kiểm tra kiểu này vì CI từng không bắt được lỗi. Python chỉ còn trong test CI (`.github/scripts`).
 
-**2026-12-12 (chuyển HA): chế độ Home Assistant trong Go đã code xong (nhánh `claude/sleepy-meitner-wp6629`: `ingress.go`, `api_ha.go`, `users_ha.go`; add-on cùng nhánh) — đọc mục "Tiến độ" đầu `docs/HA_PORT.md`.**
+**2026-12-12 (chuyển HA): ĐÃ GỘP `main` — Docker 1.1.26 + add-on `ha-addons` 1.0.0 dùng chung máy chủ Go (`ingress.go`, `api_ha.go`, `users_ha.go`). Add-on ghim `ODP_IMAGE` = bản Docker phát hành, workflow add-on tự theo bản mới. Số đầu phiên bản không bao giờ tự tăng. Đọc mục "Tiến độ" đầu `docs/HA_PORT.md` (còn mở: trang Cấu hình add-on).**
 
 **2026-12-12: bản Go đã lên `main` (phát hành ổn định). Việc tiếp theo: chuyển bản Home Assistant add-on (repo riêng, có lẽ `ha-addons`) sang dùng chung giao diện + máy chủ Go, sửa Go cho hợp HA — đọc `docs/HA_PORT.md` (đã đọc repo add-on, đã chốt quyết định với chủ repo; mục "Bắt đầu phiên mới": 2 repo, nhánh `dev` ở cả hai).**
 

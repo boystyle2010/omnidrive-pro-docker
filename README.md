@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.29-blue.svg" alt="Version" />
+  <img src="https://img.shields.io/badge/version-1.1.25-blue.svg" alt="Version" />
   <img src="https://img.shields.io/badge/web%20server-Go-00ADD8.svg" alt="Web server: Go" />
   <img src="https://img.shields.io/badge/alpine%20base-3.24-0D597F.svg" alt="Alpine Base" />
   <img src="https://img.shields.io/badge/protocols-WebDAV%20%7C%20SMB%20%7C%20SFTP%20%7C%20FTP-8b5cf6.svg" alt="Protocols" />
@@ -25,6 +25,8 @@
 Mount your entire Linux host filesystem or custom volumes as a native network drive inside **iOS/iPadOS Files**, **macOS Finder**, **Windows Explorer**, **Infuse / VLC**, or **SFTP/FTP clients** (over LAN, Tailscale, or Cloudflare Zero Trust Tunnels), or manage files, run terminal commands, and edit code directly from any modern browser.
 
 The web server, WebDAV server and API are a single program written in **Go** (since December 2026; it replaced nginx + FancyIndex and the Python API): no Python and no nginx in the image, faster folder listings and WebDAV, and the same web UI as before.
+
+The same program, web UI and image also power the **Home Assistant add-on** ([`boystyle2010/ha-addons`](https://github.com/boystyle2010/ha-addons), add-on *OmniDrive Pro*): there it opens in the Home Assistant sidebar through Ingress and keeps its accounts in the add-on configuration. This Docker edition is unchanged by it.
 
 This repository automatically tracks official **Alpine Linux** upstream releases (and its security patches) via GitHub Actions and publishes multi-architecture Docker images (`linux/amd64` and `linux/arm64`) to GitHub Container Registry (`ghcr.io`).
 
@@ -222,6 +224,8 @@ The workflows in this repository keep the image up to date by themselves and com
 | Alpine base and **Alpine security patches** (Samba, OpenSSH, vsftpd, OpenSSL…) | daily | A fingerprint of the package versions changes → image rebuilt with `apk upgrade` for `amd64` + `arm64`, patch release |
 | **Web UI libraries** (`vendor-fetch.sh`: Ace, marked, DOMPurify, js-yaml, JSZip, pdf.js, xterm.js) | daily | Checksum-verified against npm, then a headless-browser test opens the real UI. If the newest major fails, the newest version of the same major is tried; if that fails too, nothing changes |
 | **GitHub Actions** used by the workflows (pinned by commit SHA) | weekly (Monday) | Only updated when the new release runs on Node.js 24+ and still has every input/output the workflows use |
+
+**Version numbers.** The first number is never raised automatically (it only changes by hand, for a rewrite). New Alpine release (about twice a year) → second number (`1.1.x` → `1.2.0`). Every other release (push to `main`, Alpine security patches, Web UI libraries) → last number (`1.1.25` → `1.1.26`). Test builds from the `beta` / `dev` branches are `X.Y.Z-beta.N` / `X.Y.Z-dev.N` and never replace `:latest`.
 
 Everything uses the built-in `GITHUB_TOKEN` except the weekly GitHub Actions update: GitHub does not let the built-in token edit `.github/workflows/`, so that job reads a `WORKFLOW_TOKEN` secret (fine-grained token, **Contents** + **Workflows: Read and write**). The same token can serve this repository and `ha-addons` if both are selected under *Repository access*, but the secret has to be added to **each** repository (**Settings → Secrets and variables → Actions**). Without it the job only reports new versions.
 

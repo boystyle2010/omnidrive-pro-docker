@@ -47,7 +47,15 @@ giao diện từ `ARG ODP_IMAGE` (mặc định `ghcr.io/boystyle2010/omnidrive-
 `config.yaml` 7.0.0, bỏ `image:` (HA tự build), `shares[]` thêm `enabled: bool?`, `admin_only: bool?`;
 `apparmor.txt` `/usr/share/omnidrive/**`. smb.conf mẫu qua `testparm`: hợp lệ.
 
-**Chưa làm / cần chủ repo:**
+**2026-12-12 (cuối phiên): ĐÃ GỘP vào `main` ở cả 2 repo** (chủ repo thử trên HA thật: "mọi thứ đã ổn").
+Docker `1.1.26` (bản đầu có chế độ HA); add-on `1.0.0` ghim `ODP_IMAGE=…omnidrive-pro-docker:1.1.26`, có lại
+`image:`. Trong Security của bản HA đã ẩn 2 mục Home OS (API tokens, mã đăng nhập; `ODPX.isHA()`).
+Workflow: số đầu KHÔNG bao giờ tự tăng (cả Docker lẫn mọi add-on): Alpine / base mới → số giữa; còn lại → bản vá;
+push tự sửa số bản → giữ nguyên số đó. Add-on `omnidrive_pro.yml` theo dõi bản phát hành mới nhất của repo Docker
+(image đủ amd64 + arm64) → ghim `ODP_IMAGE` + bản vá; bỏ nginx / Python / script vendor. Còn mở: mục 4 (trang Cấu
+hình) — các mục 1–3, 5, 5b, 6 dưới đây đã xong.
+
+**Chưa làm / cần chủ repo (lịch sử):**
 1. Image `:dev` phải có code Go này: gộp nhánh này vào `dev` của repo Docker (CI build `:dev`), rồi mới build
    add-on được (Dockerfile add-on kiểm `-ingress-listen`, thiếu → build lỗi rõ ràng).
 2. Thử trên HA thật (kho `https://github.com/boystyle2010/ha-addons#claude/sleepy-meitner-wp6629`): Ingress,
