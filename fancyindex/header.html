@@ -36,6 +36,8 @@
     var head = document.head || document.getElementsByTagName('head')[0];
     if (window.self === window.top && !m) de.classList.add('standalone-web');
     if (inHomeOS) de.classList.add('in-homeos');
+    // Home Assistant Ingress: the panel sits under Home Assistant's own top bar, which already keeps clear of the notch
+    if (m) de.classList.add('in-ha');
     // Installed to the Home Screen (PWA): safe areas + no Safari address bar.
     try { if (navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)) de.classList.add('pwa'); } catch (e) {}
     // Appearance (Settings -> Appearance, per device): applied before the first paint, no flash.

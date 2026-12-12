@@ -197,7 +197,7 @@ html .bga-ic-btn:not(.stop), html .select-toggle.active {
    Solid status bar ("black"): iOS normally reports a top inset of 0, some versions draw under it and report the
    real inset, so the app bar pads by the inset either way. Inside Home OS its window already pads: never twice. */
 :root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px); }
-html.in-homeos { --sat: 0px; }
+html.in-homeos, html.in-ha { --sat: 0px; }
 /* Background = AppManager Pro's .ambient-bg: a fixed layer (body::before, one screen tall, own GPU layer) with the
    three soft orbs over --bg-base. No background-attachment: fixed (Safari on iPhone repaints it while scrolling). */
 html { background-color: var(--bg-base) !important; }
@@ -1340,7 +1340,7 @@ html .odp-skel .sk-ic { width: 40px; height: 40px; border-radius: var(--r-row-ic
   .stat{text-align:center}
   body:not(.show-hidden) tr.dotrow{display:none !important}
   tr.sysrow{display:none !important}
-  .toast.top{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 58px);transform:translateY(-16px)}
+  .toast.top{bottom:auto;top:calc(var(--sat) + 58px);transform:translateY(-16px)}
   .toast.top.show{transform:translateY(0)}
   .ed-btn.save.saved-ok{background:#30d158!important;border-color:#30d158!important;color:#fff!important}
   .ios-dlg-btn:disabled{opacity:.4}
