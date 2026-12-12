@@ -3,6 +3,61 @@
 Viết 2026-12-12 sau khi đọc repo add-on (`boystyle2010/ha-addons`, commit `b54a1cc`, add-on `omnidrive_pro`
 bản `6.0.0`). Đọc cùng `CLAUDE.md` và `docs/PLAN.md`. Phiên làm: thêm repo `ha-addons` vào phiên (quyền push).
 
+## Tiến độ (phiên 2026-12-12, nhánh `claude/sleepy-meitner-wp6629` ở cả 2 repo)
+
+**Đã làm (repo này, mục B + D):**
+- Máy chủ web: `ingress.go` — `-ingress-listen :8099` + `-ingress-from 172.30.32.2` (IP kết nối thật, không tính
+  X-Forwarded-For; khác → 403). Bí mật = biến môi trường `INGRESS_TOKEN` (thiếu → không khởi động). Cổng Ingress:
+  `/__wpro_api/*` gửi `X-WPro-Ingress` (không giới hạn tốc độ, v1 21 MB như cổng chính), `/s/` không mang header,
+  WebDAV / danh sách vẫn hỏi API `auth_check` (kèm bí mật) → nhật ký ghi tên admin; khoá gốc + file chấm như cổng
+  chính; `Cache-Control: no-store` cho mọi thứ trừ file giao diện có `?v=` (lưu đệm như cổng chính — khác nginx cũ,
+  ở đó cả giao diện cũng no-store). IP thật lấy từ X-Forwarded-For của proxy Ingress. Cổng chính luôn xoá
+  `X-WPro-Ingress` của client (cả khi proxy tới API).
+- API: `api_ha.go` — `-platform ha` (`-users` mặc định `<data>/users.json`, `-supervisor http://supervisor`,
+  `SUPERVISOR_TOKEN` / `INGRESS_TOKEN` từ môi trường). Như API Python của add-on: `options.json` với `users` thay
+  bằng `users.json`; Ingress = admin đầu tiên (role "admin", không có thì tài khoản đầu); `change_password` qua
+  Ingress chọn được tài khoản (`user`), báo `needs_restart`, câu lỗi riêng cho HA; `POST restart_addon`;
+  `protocols.platform = "ha"`. Ingress được tính là phiên web (Shared folders, token, Home OS link).
+  **Shared folders trong HA**: gửi toàn bộ options qua Supervisor `POST /addons/self/options`; nhận "ok" rồi mới
+  ghi `/data/options.json` (đã đọc mã Supervisor: nó chỉ ghi file này lúc add-on khởi động, nên phải tự ghi để
+  thấy ngay). Supervisor từ chối → lỗi, không đổi gì.
+- `omnidrive users -platform ha` (`users_ha.go`) thay `wpro_users.py` của add-on. So với bản Python (trích từ
+  `run.sh` 6.0.0, lệnh hệ thống giả): 20 tình huống / 27 lần khởi động (tạo, giữ `""` / `__KEEP__`, mật khẩu như
+  lần trước = giữ mật khẩu đổi trên giao diện, đặt lại, mặc định bị từ chối, tên sai / tài khoản hệ thống, không
+  admin, SMB tắt, không có openssl, users.json hỏng / không phải list, mật khẩu là số, khoá lạ + tiếng Việt / emoji)
+  → giống từng byte: output, mã thoát, users.json (giá trị ngẫu nhiên che đi, kiểm bằng cách thử mật khẩu),
+  clear_pw.json, admin/all_users.txt, quyền file, lệnh gọi + dữ liệu vào. Gài 1 lỗi vào bản Go → 17 bước báo khác
+  (bộ so sánh có tác dụng). `users_ha_test.go` giữ các ca chính.
+- Test: `ha_test.go` (API thật + máy chủ web + Supervisor giả). **Gài lỗi thử: 26 lỗi → 26 bị bắt** (lần đầu 20/26;
+  vá test: mật khẩu khác mặc định trong cấu hình, Ingress không phải admin, Supervisor trả 502 chữ thường, câu lỗi
+  HA, giới hạn tốc độ trên Ingress, bản Docker không có trường HA).
+- Giao diện: Giới thiệu → Platform đọc `platform` của API (mở qua cổng 8090 / Cloudflare vẫn ghi "Home Assistant
+  add-on"); trong HA ẩn Kiểm tra cập nhật (HA tự báo) + dòng image Docker; dòng giấy phép bỏ Nginx / Python.
+- Đã chạy: `go vet` / `go test`, `server_test.py`, `webdav_litmus.py`, `webdav_real_test.py`,
+  `share_folders_test.py`, eslint `no-undef`, `tailwind_check.py`, `css_dead.mjs` — đều qua. Chạy thật
+  API + máy chủ web + nginx giả Ingress (`/api/hassio_ingress/<tok>/`): danh sách, Giới thiệu, nhật ký (user admin,
+  IP từ X-Forwarded-For), cổng 8090 vẫn đòi đăng nhập.
+
+**Đã làm (repo `ha-addons`, mục C, nhánh `claude/sleepy-meitner-wp6629`):** `Dockerfile` lấy `omnidrive` +
+giao diện từ `ARG ODP_IMAGE` (mặc định `ghcr.io/boystyle2010/omnidrive-pro-docker:dev`), bỏ nginx / python3 /
+`fancyindex/` / `vendor-fetch.sh`; `run.sh` 1967 → ~480 dòng (bước 3 `omnidrive users -platform ha`, bước 4
+`wpro_smbconf.sh` như bản Docker + `vfs_fruit`, `enabled` / `admin_only`, `--reload`; bước 8–9 `omnidrive api
+-platform ha` + `omnidrive -ingress-listen :8099`; sau khi xoá ô mật khẩu qua Supervisor thì ghi lại
+`/data/options.json` cho khớp — nếu không, Shared folders gửi lại toàn bộ options sẽ đưa mật khẩu cũ trở lại);
+`config.yaml` 7.0.0, bỏ `image:` (HA tự build), `shares[]` thêm `enabled: bool?`, `admin_only: bool?`;
+`apparmor.txt` `/usr/share/omnidrive/**`. smb.conf mẫu qua `testparm`: hợp lệ.
+
+**Chưa làm / cần chủ repo:**
+1. Image `:dev` phải có code Go này: gộp nhánh này vào `dev` của repo Docker (CI build `:dev`), rồi mới build
+   add-on được (Dockerfile add-on kiểm `-ingress-listen`, thiếu → build lỗi rõ ràng).
+2. Thử trên HA thật (kho `https://github.com/boystyle2010/ha-addons#claude/sleepy-meitner-wp6629`): Ingress,
+   cổng 8090, WebDAV iPhone, SMB, đổi mật khẩu, Shared folders (xem trang Cấu hình của HA đổi theo), nâng từ 6.0.0.
+3. Workflow add-on (`omnidrive_pro.yml`, `auto-update.yml`, script vendor): còn theo dõi nginx / Python / vendor;
+   cần đổi sang ghim + theo dõi bản image Docker (`ODP_IMAGE`) trước khi gộp vào `main`. Gộp vào `main` thì thêm
+   lại `image:`.
+4. Sắp xếp lại trang Cấu hình (mục dưới) — chưa làm, cần thử trên HA thật. `DOCS.md` / `README.md` /
+   `translations/` chưa cập nhật.
+
 ## Bắt đầu phiên mới (chủ repo mở)
 
 - Mở phiên Claude Code mới với **cả 2 repo**: `boystyle2010/omnidrive-pro-docker` (repo chính, code Go + giao diện)

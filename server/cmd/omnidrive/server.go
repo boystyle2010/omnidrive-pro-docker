@@ -28,6 +28,7 @@ type server struct {
 	locks    *trackLS
 	props    *propStore
 	trusted  []*net.IPNet
+	ingFrom  []*net.IPNet // Home Assistant Ingress proxy (ingress.go)
 	ui       *staticFiles
 
 	davLimit   *limiter // nginx zone dav_auth_limit: 20 r/s per IP (sign-in, SSO, v1)
@@ -56,23 +57,19 @@ func newServer(c config) (*server, error) {
 		return nil, fmt.Errorf("tls-cert and tls-key go together")
 	}
 	s := &server{c: c, locks: newTrackLS(), ui: newStaticFiles(c.UIDir), props: newPropStore(c.Props, c.Root)}
-	for _, p := range strings.Split(c.TrustedProxy, ",") {
-		p = strings.TrimSpace(p)
-		if p == "" || strings.EqualFold(p, "none") {
-			continue
+	if s.trusted, err = parseNets(c.TrustedProxy, "trusted proxy"); err != nil {
+		return nil, err
+	}
+	if c.IngressListen != "" {
+		if c.IngressToken == "" {
+			return nil, fmt.Errorf("ingress-listen needs INGRESS_TOKEN in the environment")
 		}
-		if !strings.Contains(p, "/") {
-			if strings.Contains(p, ":") {
-				p += "/128"
-			} else {
-				p += "/32"
-			}
+		if s.ingFrom, err = parseNets(c.IngressFrom, "ingress-from"); err != nil {
+			return nil, err
 		}
-		_, n, err := net.ParseCIDR(p)
-		if err != nil {
-			return nil, fmt.Errorf("trusted proxy %q: %v", p, err)
+		if len(s.ingFrom) == 0 {
+			return nil, fmt.Errorf("ingress-from is empty")
 		}
-		s.trusted = append(s.trusted, n)
 	}
 	api := &url.URL{Scheme: "http", Host: c.API}
 	tr := &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 60 * time.Second, DisableCompression: true,
@@ -84,6 +81,7 @@ func newServer(c config) (*server, error) {
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(api)
+			s.ingressHeader(pr.In, pr.Out.Header)
 			pr.Out.Host = pr.In.Host // proxy_set_header Host $host
 			pr.Out.Header.Set("X-Real-IP", clientIP(pr.In))
 			// nginx passes the client's forwarding headers through unchanged (the API reads X-Forwarded-Proto)
@@ -170,7 +168,17 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := rec.Header()
+	ing := isIngress(r)
 	switch {
+	case ing && strings.HasPrefix(p, "/__wpro_api/"):
+		// Ingress: Home Assistant signed the person in; the API takes the X-WPro-Ingress secret (no rate limit, like nginx)
+		logAccess = false
+		limit := int64(1 << 20)
+		if strings.HasPrefix(p, "/__wpro_api/v1/") {
+			limit = 21 << 20
+		}
+		s.proxyAPI(rec, r, limit)
+		return
 	case strings.HasPrefix(p, "/.fancyindex/vendor/"):
 		logAccess = false
 		s.ui.serve(rec, r, strings.TrimPrefix(p, "/.fancyindex/"), vendorCache(r))
@@ -197,7 +205,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.proxyAPI(rec, r, 16<<10)
 		return
 	case strings.HasPrefix(p, "/s/"):
-		if !s.shareLimit.allow(clientIP(r), 15) {
+		if !ing && !s.shareLimit.allow(clientIP(r), 15) {
 			errorPage(rec, http.StatusTooManyRequests)
 			return
 		}
@@ -235,7 +243,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// location / : headers first (nginx "always"), then root lock (rewrite phase), rate limit, sign-in check
-	h.Set("Cache-Control", davCache(p))
+	if ing {
+		h.Set("Cache-Control", noStore)
+	} else {
+		h.Set("Cache-Control", davCache(p))
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	if forceDownload(p) {
 		h.Set("Content-Disposition", "attachment")
@@ -247,7 +259,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// file apps copying a folder send hundreds of requests at once: past 400 extra they are slowed, past 1000 refused
-	if wait, ok := s.filesLimit.reserve(clientIP(r), 1000, 400); !ok {
+	if ing {
+		// Ingress: no rate limit (all requests come through the Supervisor, like the add-on's nginx)
+	} else if wait, ok := s.filesLimit.reserve(clientIP(r), 1000, 400); !ok {
 		errorPage(rec, http.StatusServiceUnavailable)
 		return
 	} else if wait > 0 {
@@ -365,6 +379,9 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) (string, bool
 	if v := r.Header.Get("Authorization"); v != "" {
 		req.Header.Set("Authorization", v)
 	}
+	if isIngress(r) {
+		req.Header.Set(ingressHeaderName, s.c.IngressToken)
+	}
 	for _, h := range []string{"X-Forwarded-Proto", "X-Forwarded-For"} {
 		if v, ok := r.Header[h]; ok {
 			req.Header[h] = v
@@ -383,6 +400,9 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) (string, bool
 	switch {
 	case res.StatusCode >= 200 && res.StatusCode < 300:
 		return res.Header.Get("X-Wpro-User"), true
+	case res.StatusCode == http.StatusUnauthorized && isIngress(r):
+		log.Printf("ingress: the API refused the Ingress secret (no accounts, or the API was started without INGRESS_TOKEN)")
+		errorPage(w, http.StatusForbidden)
 	case res.StatusCode == http.StatusUnauthorized:
 		loginOrBasic(w, r)
 	case res.StatusCode == http.StatusForbidden:
@@ -430,8 +450,12 @@ func (s *server) withClientIP(r *http.Request) *http.Request {
 		host = r.RemoteAddr
 	}
 	ip := host
-	if len(s.trusted) > 0 && s.isTrusted(host) {
-		if v := r.Header.Get(s.c.RealIPHeader); v != "" {
+	trusted, header := s.trusted, s.c.RealIPHeader
+	if isIngress(r) { // nginx: set_real_ip_from 172.30.32.2; real_ip_header X-Forwarded-For
+		trusted, header = s.ingFrom, "X-Forwarded-For"
+	}
+	if len(trusted) > 0 && inNets(trusted, host) {
+		if v := r.Header.Get(header); v != "" {
 			parts := strings.Split(v, ",")
 			for i := len(parts) - 1; i >= 0; i-- {
 				cand := strings.TrimSpace(parts[i])
@@ -439,7 +463,7 @@ func (s *server) withClientIP(r *http.Request) *http.Request {
 					break
 				}
 				ip = cand
-				if !s.isTrusted(cand) {
+				if !inNets(trusted, cand) {
 					break
 				}
 			}
@@ -448,12 +472,12 @@ func (s *server) withClientIP(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), ipKey{}, ip))
 }
 
-func (s *server) isTrusted(ip string) bool {
+func inNets(nets []*net.IPNet, ip string) bool {
 	a := net.ParseIP(ip)
 	if a == nil {
 		return false
 	}
-	for _, n := range s.trusted {
+	for _, n := range nets {
 		if n.Contains(a) {
 			return true
 		}

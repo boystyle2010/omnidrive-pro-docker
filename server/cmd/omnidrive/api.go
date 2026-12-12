@@ -44,6 +44,13 @@ type apiConfig struct {
 	LockRoot    bool
 	UID, GID    uint32
 	ShareZipMax int64
+
+	// Home Assistant add-on (api_ha.go): -platform ha
+	Platform        string // "docker" or "ha"
+	UsersFile       string // ha: accounts (hashes) live here, options.json keeps the add-on configuration
+	IngressToken    string // ha: secret the web server sends on Ingress requests (X-WPro-Ingress)
+	SupervisorURL   string
+	SupervisorToken string
 }
 
 type apiServer struct {
@@ -100,8 +107,14 @@ func runAPI(args []string) {
 	fs.StringVar(&c.HostRoot, "host-root", "/host_root", "host file system for the host_system share")
 	fs.StringVar(&defaults, "default-dirs", "/storage,/media,/share,/backup", "folders offered in Settings -> Shared folders")
 	fs.StringVar(&c.SMBConf, "smbconf", "/usr/local/bin/wpro_smbconf.sh", "writes smb.conf; --reload <share> after a change")
+	fs.StringVar(&c.Platform, "platform", "docker", "docker, or ha for the Home Assistant add-on (api_ha.go)")
+	fs.StringVar(&c.UsersFile, "users", "", "ha: accounts file (default <data>/users.json)")
+	fs.StringVar(&c.SupervisorURL, "supervisor", "http://supervisor", "ha: Supervisor API")
 	check := fs.Bool("check", false, "check the settings and exit")
 	_ = fs.Parse(args)
+	if err := c.haDefaults(); err != nil {
+		log.Fatalf("api: %v", err)
+	}
 	for _, d := range strings.Split(defaults, ",") {
 		if d = strings.TrimSpace(d); d != "" {
 			c.DefaultDirs = append(c.DefaultDirs, d)
@@ -171,6 +184,8 @@ type apiReq struct {
 	q     url.Values
 	ip    string
 	sid   string
+
+	ingress bool // ha: the request came through Home Assistant Ingress (X-WPro-Ingress matched)
 }
 
 // qget is parse_qs(...).get(k, [def])[0]: blank values do not count.
@@ -189,7 +204,7 @@ func (a *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ip, _, _ = net.SplitHostPort(r.RemoteAddr)
 	}
 	q, _ := url.ParseQuery(r.URL.RawQuery)
-	rq := &apiReq{a: a, w: w, r: r, route: r.URL.Path, q: q, ip: ip}
+	rq := &apiReq{a: a, w: w, r: r, route: r.URL.Path, q: q, ip: ip, ingress: a.ingressOK(r)}
 	defer func() {
 		if e := recover(); e != nil {
 			if e == http.ErrAbortHandler {
@@ -268,8 +283,14 @@ func (q *apiReq) authUser() string {
 		}
 		a.fails.failed(key)
 	}
+	if q.ingress {
+		return a.ingressUser()
+	}
 	return ""
 }
+
+// webSession: a signed-in web page (a session cookie, or Home Assistant Ingress), not Basic auth from a file app.
+func (q *apiReq) webSession() bool { return q.sid != "" || q.ingress }
 
 // tokenUser: a Bearer API token, only for the read-only /__wpro_api/v1/* routes.
 func (q *apiReq) tokenUser() string {
@@ -330,7 +351,7 @@ func (q *apiReq) get() {
 	case "/__wpro_api/share_folders":
 		// Settings -> Shared folders (signed-in admins only)
 		user := q.authUser()
-		if user == "" || q.sid == "" {
+		if user == "" || !q.webSession() {
 			q.json(unauthorized, 401, nil)
 		} else if !a.isAdmin(user) {
 			q.json(map[string]any{"error": "Admins only"}, 403, nil)
@@ -340,7 +361,7 @@ func (q *apiReq) get() {
 		return
 	case "/__wpro_api/tokens":
 		user := q.authUser()
-		if user == "" || q.sid == "" {
+		if user == "" || !q.webSession() {
 			q.json(unauthorized, 401, nil)
 		} else if !a.isAdmin(user) {
 			q.json(map[string]any{"error": "Admins only"}, 403, nil)
@@ -357,7 +378,7 @@ func (q *apiReq) get() {
 		return
 	case "/__wpro_api/homeos_link":
 		user := q.authUser()
-		if user == "" || q.sid == "" {
+		if user == "" || !q.webSession() {
 			q.json(unauthorized, 401, nil)
 		} else if !a.isAdmin(user) {
 			q.json(map[string]any{"error": "Admins only"}, 403, nil)
@@ -395,6 +416,9 @@ func (q *apiReq) get() {
 			{"ftp_port", envInt("FTP_PORT", 2121)}, {"ext_port", envInt("EXTERNAL_PORT", 8090)},
 			{"terminal", a.c.Terminal && adm}, {"run_as_root", a.c.RunAsRoot && adm}} {
 			o.set(kv.k, kv.v)
+		}
+		if a.isHA() {
+			o.set("platform", "ha")
 		}
 		q.json(o, 200, nil)
 		return
@@ -899,7 +923,7 @@ func (q *apiReq) post() {
 	}
 	switch route {
 	case "/__wpro_api/share_folders":
-		if !adm || q.sid == "" {
+		if !adm || !q.webSession() {
 			q.json(map[string]any{"ok": false, "error": "Admins only"}, 403, nil)
 			return
 		}
@@ -924,7 +948,7 @@ func (q *apiReq) post() {
 		q.json(o, 200, nil)
 	case "/__wpro_api/token_create", "/__wpro_api/token_delete":
 		// Signed-in admins only (a web session, not Basic auth from a file app)
-		if !adm || q.sid == "" {
+		if !adm || !q.webSession() {
 			q.json(map[string]any{"ok": false, "error": "Admins only"}, 403, nil)
 			return
 		}
@@ -956,7 +980,7 @@ func (q *apiReq) post() {
 		}
 		q.json(map[string]any{"ok": ok}, code, nil)
 	case "/__wpro_api/homeos_link_create", "/__wpro_api/homeos_link_off":
-		if !adm || q.sid == "" {
+		if !adm || !q.webSession() {
 			q.json(map[string]any{"ok": false, "error": "Admins only"}, 403, nil)
 			return
 		}
@@ -973,7 +997,30 @@ func (q *apiReq) post() {
 		o.set("link", a.homeosPublic())
 		q.json(o, 200, nil)
 	case "/__wpro_api/change_password":
-		q.changePassword(user, body)
+		target := user
+		// Ingress (Home Assistant admin, no session): may change the password of any account
+		if q.sid == "" && q.ingress && adm {
+			if want := strings.TrimSpace(bstr(body, "user", "")); want != "" && a.userExists(want) {
+				target = want
+			}
+		}
+		q.changePassword(target, body)
+	case "/__wpro_api/restart_addon":
+		if !adminOnly() {
+			return
+		}
+		if !a.isHA() {
+			q.json(map[string]any{"ok": false, "error": "Not available on this platform"}, 400, nil)
+			return
+		}
+		a.audit(user, "ADDON_RESTART", "requested from the Web UI", 200, ip)
+		q.json(map[string]any{"ok": true}, 200, nil)
+		go func() {
+			time.Sleep(1500 * time.Millisecond)
+			if err := a.supervisorPost("/addons/self/restart", nil, 30*time.Second); err != nil {
+				log.Printf("restart_addon: %v", err)
+			}
+		}()
 	case "/__wpro_api/zip_prepare":
 		paths, _ := body.get("paths")
 		tok, pl, err := a.zipJobCreate(user, paths)
@@ -1147,7 +1194,11 @@ func (q *apiReq) changePassword(user string, body *omap) {
 		a.fails.failed(key)
 		time.Sleep(400 * time.Millisecond)
 		a.audit(user, "PASSWORD_CHANGE_FAIL", "wrong current password", 403, ip)
-		q.json(map[string]any{"ok": false, "error": "Current password is wrong"}, 403, nil)
+		msg := "Current password is wrong"
+		if a.isHA() {
+			msg += ". If you just typed a new password in the add-on configuration, restart the add-on first; until then the previous password is still the active one."
+		}
+		q.json(map[string]any{"ok": false, "error": msg}, 403, nil)
 		return
 	}
 	a.fails.ok(key)
@@ -1183,6 +1234,9 @@ func (q *apiReq) changePassword(user string, body *omap) {
 	o.set("revoked", revoked)
 	o.set("env_override", false)
 	o.set("warnings", warnings)
+	if a.isHA() {
+		o.set("needs_restart", a.configPasswordPending(user))
+	}
 	q.json(o, 200, nil)
 }
 

@@ -82,9 +82,12 @@ func (a *apiServer) config() *omap {
 	if err != nil {
 		return newOmap()
 	}
-	key := st.ModTime().String() + "|" + strconv.FormatInt(st.Size(), 10)
-	if s, ok := st.Sys().(*syscall.Stat_t); ok {
-		key += "|" + strconv.FormatUint(s.Ino, 10)
+	key := statKey(st)
+	if a.c.UsersFile != "" {
+		key += "/"
+		if us, err := os.Stat(a.c.UsersFile); err == nil {
+			key += statKey(us)
+		}
 	}
 	a.cfg.mu.Lock()
 	defer a.cfg.mu.Unlock()
@@ -100,11 +103,22 @@ func (a *apiServer) config() *omap {
 	if err != nil || !ok {
 		return newOmap()
 	}
+	if a.c.UsersFile != "" {
+		o = a.overlayUsers(o)
+	}
 	a.cfg.key, a.cfg.value = key, o
 	return o
 }
 
-// freshConfig reads options.json again for an edit (the cached copy is shared and never changed in place).
+func statKey(st os.FileInfo) string {
+	key := st.ModTime().String() + "|" + strconv.FormatInt(st.Size(), 10)
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		key += "|" + strconv.FormatUint(s.Ino, 10)
+	}
+	return key
+}
+
+// freshConfig reads options.json again for an edit (without users.json in the add-on) (the cached copy is shared and never changed in place).
 func (a *apiServer) freshConfig() *omap {
 	data, err := os.ReadFile(a.c.ConfigPath)
 	if err != nil {
@@ -118,6 +132,9 @@ func (a *apiServer) freshConfig() *omap {
 }
 
 func (a *apiServer) saveConfig(cfg *omap) error {
+	if a.isHA() {
+		return a.haSaveConfig(cfg)
+	}
 	return writeFileAtomic(a.c.ConfigPath, pyDumpIndent2(cfg), 0o600)
 }
 

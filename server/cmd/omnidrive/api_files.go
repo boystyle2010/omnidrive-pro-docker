@@ -835,6 +835,14 @@ func (a *apiServer) changeUserPassword(username, newPw string) (bool, []string) 
 	}
 	userIsAdmin := a.isAdmin(username)
 	a.cfgMu.Lock()
+	if a.isHA() {
+		err := a.haChangePassword(username, makePwHash(newPw), crypt)
+		a.cfgMu.Unlock()
+		if err != nil {
+			return false, []string{err.Error()}
+		}
+		return true, a.setSystemPasswords(username, newPw, crypt, userIsAdmin, a.config())
+	}
 	cfg := a.freshConfig()
 	var target *omap
 	for _, u := range objList(cfg, "users") {
@@ -855,6 +863,11 @@ func (a *apiServer) changeUserPassword(username, newPw string) (bool, []string) 
 	if err != nil {
 		return false, []string{err.Error()}
 	}
+	return true, a.setSystemPasswords(username, newPw, crypt, userIsAdmin, cfg)
+}
+
+// setSystemPasswords: the SFTP / FTP (admins) and SMB passwords follow the web password.
+func (a *apiServer) setSystemPasswords(username, newPw, crypt string, userIsAdmin bool, cfg *omap) []string {
 	warnings := []string{}
 	if userIsAdmin {
 		var err error
@@ -872,7 +885,7 @@ func (a *apiServer) changeUserPassword(username, newPw string) (bool, []string) 
 			warnings = append(warnings, "SMB password could not be updated")
 		}
 	}
-	return true, warnings
+	return warnings
 }
 
 // ---- Settings -> Shared folders -------------------------------------------------------------------------

@@ -143,12 +143,12 @@
   }
 
   // ---- Server info (version, role, terminal) --------------------------------------------------------------
-  var info = { version: '', role: '', terminal: null };
+  var info = { version: '', role: '', terminal: null, platform: '' };
   function loadInfo() {
     fetch(ODP.apiUrl('v1/info'), { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (d) { info.version = d.version || ''; info.role = d.role || ''; render(); } }).catch(function () {});
     fetch(ODP.apiUrl('protocols'), { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (d) { info.terminal = !!d.terminal; if (!info.role) info.role = d.role || ''; render(); } }).catch(function () {});
+      .then(function (d) { if (d) { info.terminal = !!d.terminal; info.platform = d.platform || ''; if (!info.role) info.role = d.role || ''; render(); } }).catch(function () {});
   }
   // ---- Update check (GitHub Releases of this repo) --------------------------------------------------------
   var upd = { state: '', latest: '', url: '', checked: 0 }; // state: '' | checking | ok | new | error
@@ -164,6 +164,7 @@
     return verCmp(upd.latest, info.version) > 0 ? 'new' : 'ok';
   }
   function checkUpdate(force) {
+    if (isHA()) return; // Home Assistant shows add-on updates itself
     if (!force && upd.latest && Date.now() - upd.checked < 6 * 3600e3) { render(); return; }
     upd.state = 'checking'; render();
     fetch('https://api.github.com/repos/boystyle2010/omnidrive-pro-docker/releases/latest', { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit', cache: 'no-store' })
@@ -212,7 +213,9 @@
     var m = Math.round((Date.now() - t) / 60000);
     return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago';
   }
-  function platform() { return ODP.ingress ? 'Home Assistant add-on' : (ODP.inHomeOS ? 'Docker · inside Home OS' : 'Docker'); }
+  // Home Assistant add-on: opened through Ingress, or through port 8090 (Cloudflare, LAN) where only the API knows
+  function isHA() { return !!ODP.ingress || info.platform === 'ha'; }
+  function platform() { return isHA() ? 'Home Assistant add-on' : (ODP.inHomeOS ? 'Docker · inside Home OS' : 'Docker'); }
 
   // ---- Pages ----------------------------------------------------------------------------------------------
   var page = 'home', homeScroll = 0;
@@ -311,19 +314,22 @@
     var h = '<div class="odp-hero flex-col text-center [padding:22px_16px]">' + BADGE +
       '<div><b class="text-[21px]">OmniDrive Pro</b><span>Multi-protocol storage hub and file manager' +
       (ODP.inHomeOS ? '<br>Shown as <b class="inline [font-size:inherit]">File Manager</b> inside Home OS' : '') + '</span></div>@@VER@@</div>';
-    var st = updState();
+    var st = isHA() ? '' : updState();
     var chip = st === 'new' ? '<span class="odp-chip warn">Update available</span>'
       : st === 'ok' ? '<span class="odp-chip ok">Up to date</span>'
       : st === 'checking' ? '<span class="odp-chip">Checking…</span>'
       : st === 'error' ? '<span class="odp-chip err">Check failed</span>' : '';
     h = h.replace('@@VER@@', '<div class="odp-verline"><span class="odp-chip ver">' + (info.version ? 'v' + esc(info.version) : '…') + '</span>' + chip + '</div>' +
-      '<div class="odp-imgline"><span class="whitespace-nowrap">ghcr.io/boystyle2010/</span><wbr><span class="whitespace-nowrap">omnidrive-pro-docker:latest</span></div>');
+      (isHA() ? '<div class="odp-imgline"><span class="whitespace-nowrap">Home Assistant add-on</span></div>'
+        : '<div class="odp-imgline"><span class="whitespace-nowrap">ghcr.io/boystyle2010/</span><wbr><span class="whitespace-nowrap">omnidrive-pro-docker:latest</span></div>'));
     var canHos = hos.available && (st === 'new' || hos.hasUpdate);
     var updSub = st === 'new' ? 'v' + esc(upd.latest) + ' is out · ' + (canHos ? 'tap Update now below' : 'update the container (AppManager Pro or docker compose pull)')
       : st === 'ok' ? 'Latest release v' + esc(upd.latest) + ' · checked ' + agoText(upd.checked)
       : st === 'error' ? 'GitHub could not be reached from this browser'
       : 'Compares with the latest release on GitHub';
-    h += group('Updates',
+    if (isHA()) h += group('Updates', row({ icon: IC.refresh, tone: 't-green', title: 'Updates', noChev: true,
+      sub: 'Home Assistant shows new versions of the add-on: Settings → Add-ons → OmniDrive Pro' }));
+    else h += group('Updates',
       row({ act: 'update-check', icon: IC.refresh, tone: st === 'new' ? 't-orange' : 't-green', title: 'Check for updates', sub: updSub, noChev: true,
         right: st === 'checking' ? '<span class="odp-spin"></span>' : '' }) +
       (canHos && (hos.phase === 'idle' || hos.phase === 'failed') ? row({ act: 'hos-update', icon: IC.refresh, tone: 't-orange', title: hos.phase === 'failed' ? 'Try the update again' : 'Update now',
@@ -344,7 +350,7 @@
       '<p>Copyright © ' + year + ' <a href="https://github.com/boystyle2010" target="_blank" rel="noopener">boystyle2010</a> (Minh Hua). All rights reserved.</p>' +
       '<p>The OmniDrive Pro name, logo, interface design and source code are the work of the author. ' +
       'Copying or redistributing them, in full or in part, needs the author’s permission.</p>' +
-      '<p>Open-source parts keep their own licenses: Nginx, Alpine Linux, Samba, OpenSSH, vsftpd, Python, Ace, marked, DOMPurify, js-yaml, JSZip, PDF.js and xterm.js.</p></div>';
+      '<p>Open-source parts keep their own licenses: Go, Alpine Linux, Samba, OpenSSH, vsftpd, Ace, marked, DOMPurify, js-yaml, JSZip, PDF.js and xterm.js.</p></div>';
     h += '<div class="odp-credit">Made with ' + IC.heart + ' by boystyle2010 · Part of the Home OS family with AppManager Pro</div>';
     return h;
   }

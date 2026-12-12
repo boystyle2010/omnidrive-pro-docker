@@ -1,0 +1,284 @@
+package main
+
+// "omnidrive users -platform ha": the accounts of the Home Assistant add-on (was wpro_users.py in the add-on's
+// run.sh, step 3; same steps and messages). Unlike the Docker image the add-on never writes /data/options.json
+// (the Supervisor owns it):
+//   - the configuration lists users with a password field; the hashes are kept in users.json
+//   - an empty password (or __KEEP__) keeps the stored one; the same password as at the last start (checked through
+//     a PBKDF2 fingerprint, cfg_fp) keeps the current one, so a password changed in the Web UI is not reset
+//   - the accounts whose password field should be emptied are listed in clear_pw.json; run.sh then asks the
+//     Supervisor to empty them (POST /addons/self/options)
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"strings"
+)
+
+var haKeepMarkers = map[string]bool{"": true, "__keep__": true}
+
+// haMakeFP is make_fp(): {"salt": ..., "hash": PBKDF2-SHA256 100000}.
+func haMakeFP(pw string) *omap {
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt)
+	o := newOmap()
+	o.set("salt", hex.EncodeToString(salt))
+	o.set("hash", fpHash(pw, salt))
+	return o
+}
+
+func (u *usersRun) runHA(usersFile, clearFile string) int {
+	data, err := os.ReadFile(u.cfg)
+	var root any
+	if err == nil {
+		root, err = decodeOrdered(data)
+	}
+	cfg, isObj := root.(*omap)
+	if err == nil && !isObj {
+		err = fmt.Errorf("not a JSON object")
+	}
+	if err != nil {
+		fmt.Printf("[ERROR] cannot read options.json: %v\n", err)
+		return 1
+	}
+	// users.json from the last start (anything but a list counts as empty)
+	stored := map[string]*omap{}
+	if b, err := os.ReadFile(usersFile); err == nil {
+		if v, err := decodeOrdered(b); err == nil {
+			if list, ok := v.([]any); ok {
+				for _, x := range list {
+					if o, ok := x.(*omap); ok {
+						n, _ := o.get("username")
+						stored[pyStr(n)] = o
+					}
+				}
+			}
+		}
+	}
+	var users []*omap
+	if v, _ := cfg.get("users"); pyTruthy(v) {
+		list, ok := v.([]any)
+		if !ok {
+			fmt.Println("[ERROR] 'users' in options.json must be a list of accounts")
+			return 1
+		}
+		for _, x := range list {
+			o, ok := x.(*omap)
+			if !ok {
+				fmt.Println("[ERROR] every entry of 'users' in options.json must be an object")
+				return 1
+			}
+			users = append(users, o)
+		}
+	}
+
+	plain := map[string]string{}
+	status := map[string]string{}
+	toClear := []string{}
+	var out []*omap
+	for idx, x := range users {
+		nv, ok := x.get("username")
+		if !ok {
+			nv = ""
+		}
+		name := strings.TrimSpace(pyStr(nv))
+		if !userNameRe.MatchString(name) || isDigits(name) {
+			uWarn(fmt.Sprintf("Skipping invalid username %s (letters, digits, '_', '.', '-', '@', max 32 characters; must not start with '-' or '@' or be only digits).", pyRepr(name)))
+			continue
+		}
+		if uid, ok := passwdUID(u.passwdFile, name); ok && (uid < 1000 || uid >= 60000) {
+			uWarn(fmt.Sprintf("Skipping username %s: it is a reserved system account of the container (e.g. root, nginx, sshd). Choose another name.", pyRepr(name)))
+			continue
+		}
+		rv, _ := x.get("role")
+		rawRole := ""
+		if pyTruthy(rv) {
+			rawRole = strings.ToLower(strings.TrimSpace(pyStr(rv)))
+		}
+		role := rawRole
+		if rawRole != "admin" && rawRole != "user" {
+			role = "user"
+			if idx == 0 {
+				role = "admin"
+			}
+		}
+		pw := ""
+		if raw, ok := x.get("password"); ok && raw != nil {
+			pw = pyStr(raw)
+		}
+		keep := haKeepMarkers[strings.ToLower(strings.TrimSpace(pw))]
+		st := stored[name]
+		hasSt := pyTruthy(st) && st.truthy("password_hash", false)
+		entry := newOmap()
+		entry.set("username", name)
+		entry.set("role", role)
+		for _, k := range x.keys {
+			switch k {
+			case "username", "password", "password_hash", "crypt_hash", "cfg_fp", "role":
+			default:
+				entry.set(k, x.m[k])
+			}
+		}
+		stCrypt := func() any {
+			if v, ok := st.get("crypt_hash"); ok {
+				return v
+			}
+			return ""
+		}
+		switch {
+		case keep:
+			if !hasSt {
+				uWarn(fmt.Sprintf("User %s: password is empty / __KEEP__ but this account does not exist yet -> SKIPPED. Enter a password in the add-on configuration to create it.", name))
+				continue
+			}
+			ph, _ := st.get("password_hash")
+			entry.set("password_hash", ph)
+			entry.set("crypt_hash", stCrypt())
+			status[name] = "kept"
+			uInfo(fmt.Sprintf("User %s [%s]: KEEP -> existing password kept.", name, role))
+		case hasSt && st.truthy("cfg_fp", false) && matchFP(st.m["cfg_fp"], pw):
+			ph, _ := st.get("password_hash")
+			entry.set("password_hash", ph)
+			entry.set("crypt_hash", stCrypt())
+			entry.set("cfg_fp", st.m["cfg_fp"])
+			status[name] = "unchanged"
+			uInfo(fmt.Sprintf("User %s [%s]: config password unchanged -> current password kept.", name, role))
+		default:
+			entry.set("password_hash", makePwHash(pw))
+			entry.set("crypt_hash", cryptHash(pw))
+			entry.set("cfg_fp", haMakeFP(pw))
+			plain[name] = pw
+			if hasSt {
+				status[name] = "reset"
+				uInfo(fmt.Sprintf("User %s [%s]: new password in config -> password RESET.", name, role))
+			} else {
+				status[name] = "created"
+				uInfo(fmt.Sprintf("User %s [%s]: account CREATED from config password.", name, role))
+			}
+		}
+		if strings.TrimSpace(pw) != "" && (pw != defaultPassword || !checkHash(entry.m["password_hash"], pw)) {
+			toClear = append(toClear, name)
+		}
+		out = append(out, entry)
+	}
+	if len(out) == 0 {
+		fmt.Println("[ERROR] you must define at least one account under 'users' in the add-on configuration")
+		return 1
+	}
+	// Refuse to start with the default password (it is public in the docs)
+	var defaults []string
+	for _, e := range out {
+		if checkHash(e.m["password_hash"], defaultPassword) {
+			defaults = append(defaults, e.str("username", ""))
+		}
+	}
+	if len(defaults) > 0 {
+		fmt.Printf("[ERROR] Account(s) %s still use the DEFAULT password '%s'. "+
+			"For your safety OmniDrive Pro will not start with it: open the add-on Configuration tab, "+
+			"enter a new password for these users and restart the add-on.\n", strings.Join(defaults, ", "), defaultPassword)
+		return 3
+	}
+	// Always at least one admin
+	hasAdmin := false
+	for _, e := range out {
+		if r, _ := e.get("role"); r == any("admin") {
+			hasAdmin = true
+		}
+	}
+	if !hasAdmin {
+		out[0].set("role", "admin")
+		uWarn(fmt.Sprintf("No user had role 'admin'; promoted first user '%s' to admin.", out[0].str("username", "")))
+	}
+
+	list := make([]any, len(out))
+	for i, e := range out {
+		list[i] = e
+	}
+	if err := writeFile600(usersFile, pyDumpIndent2(list)); err != nil {
+		fmt.Printf("[ERROR] cannot write %s: %v\n", usersFile, err)
+		return 1
+	}
+	var adminNames, allNames []string
+	for _, e := range out {
+		n := e.str("username", "")
+		allNames = append(allNames, n)
+		if r, _ := e.get("role"); r == any("admin") {
+			adminNames = append(adminNames, n)
+		}
+	}
+	for _, f := range []struct {
+		path  string
+		names []string
+	}{{u.adminFile, adminNames}, {u.allFile, allNames}} {
+		if err := os.WriteFile(f.path, []byte(strings.Join(f.names, " ")+"\n"), 0o600); err != nil {
+			fmt.Printf("[ERROR] cannot write %s: %v\n", f.path, err)
+			return 1
+		}
+		_ = os.Chmod(f.path, 0o600)
+	}
+	// Errors here are ignored (like the Python script): run.sh then just does not empty the field
+	if len(toClear) > 0 {
+		var b bytes.Buffer
+		b.WriteByte('[')
+		for i, n := range toClear {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			pyString(&b, n)
+		}
+		b.WriteByte(']')
+		if os.WriteFile(clearFile, b.Bytes(), 0o600) == nil {
+			_ = os.Chmod(clearFile, 0o600)
+		}
+	} else if exists(clearFile) {
+		_ = os.Remove(clearFile)
+	}
+
+	for _, e := range out {
+		name := e.str("username", "")
+		r, _ := e.get("role")
+		isAdm := r == any("admin")
+		shell, grp := "/sbin/nologin", "omnidrive"
+		if isAdm {
+			shell, grp = "/bin/bash", "root"
+		}
+		if rc, _, _ := runCmd("", "id", name); rc != 0 {
+			runCmd("", "adduser", "-D", "-H", "-h", u.rootDir, "-s", shell, "-G", grp, name)
+		} else {
+			runCmd("", "usermod", "-s", shell, "-g", grp, name)
+		}
+		p, hasPlain := plain[name]
+		if isAdm {
+			switch {
+			case e.truthy("crypt_hash", false):
+				runCmd(name+":"+pyStr(e.m["crypt_hash"])+"\n", "chpasswd", "-e")
+			case hasPlain:
+				runCmd(name+":"+p+"\n", "chpasswd")
+			default:
+				uWarn(fmt.Sprintf("Admin %s has no stored system hash: SFTP/FTP login unavailable until you set a new password.", name))
+			}
+		} else {
+			// Lock the system password of plain users (they only use the Web UI / WebDAV / SMB by permission)
+			runCmd("", "passwd", "-l", name)
+		}
+		if u.smb {
+			if hasPlain {
+				runCmd(p+"\n"+p+"\n", "smbpasswd", "-a", "-s", name)
+				runCmd("", "smbpasswd", "-e", name)
+			} else if rc, _, _ := runCmd("", "pdbedit", "-L", "-u", name); rc == 0 {
+				runCmd("", "smbpasswd", "-e", name)
+			} else {
+				uWarn(fmt.Sprintf("User %s is missing from the Samba database: enter a new password in the add-on configuration to recreate the SMB login.", name))
+			}
+		}
+		st := status[name]
+		if st == "" {
+			st = "?"
+		}
+		uInfo(fmt.Sprintf("Provisioned account: %s (role=%s, status=%s)", name, pyStr(r), st))
+	}
+	return 0
+}

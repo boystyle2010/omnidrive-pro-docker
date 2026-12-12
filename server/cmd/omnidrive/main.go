@@ -49,6 +49,11 @@ type config struct {
 	FilesRate    float64
 	Props        string
 	FastPropfind bool
+
+	// Home Assistant Ingress (ingress.go): a second listener, no sign-in, only from the Supervisor's proxy
+	IngressListen string
+	IngressFrom   string
+	IngressToken  string
 }
 
 func main() {
@@ -86,8 +91,12 @@ func main() {
 	flag.Float64Var(&c.FilesRate, "files-rate", 100, "requests a second per client IP on / (nginx zone files_limit; 0 = no limit)")
 	flag.BoolVar(&c.FastPropfind, "fast-propfind", true, "answer PROPFIND Depth 1 in one pass (propfind.go); false = x/net/webdav only")
 	flag.StringVar(&c.Props, "props", "", "file keeping WebDAV properties (PROPPATCH); empty = in memory only")
+	flag.StringVar(&c.IngressListen, "ingress-listen", "", "Home Assistant Ingress address (e.g. :8099); empty = off")
+	flag.StringVar(&c.IngressFrom, "ingress-from", "172.30.32.2", "comma separated IPs / CIDRs of the Ingress proxy (others get 403)")
 	check := flag.Bool("check", false, "check the settings and exit (like nginx -t)")
 	flag.Parse()
+	// The secret the API trusts for Ingress requests (X-WPro-Ingress); from the environment like the add-on's nginx had it
+	c.IngressToken = os.Getenv("INGRESS_TOKEN")
 
 	n, err := parseSize(maxUp)
 	if err != nil {
@@ -116,6 +125,12 @@ func main() {
 		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12,
 			NextProtos: []string{"h2", "http/1.1"}})
 	}
+	var ingLn net.Listener
+	if c.IngressListen != "" {
+		if ingLn, err = net.Listen("tcp", c.IngressListen); err != nil {
+			log.Fatalf("ingress listen: %v", err)
+		}
+	}
 	// Log files and the TLS key are opened as root (like the nginx master), then the user is switched
 	if err := srv.openLogs(); err != nil {
 		log.Fatalf("audit log: %v", err)
@@ -131,6 +146,17 @@ func main() {
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          log.New(quietErrors{}, "", 0),
 	}
+	var is *http.Server
+	if ingLn != nil {
+		is = &http.Server{Handler: srv.ingressHandler(), ReadHeaderTimeout: hs.ReadHeaderTimeout, IdleTimeout: hs.IdleTimeout,
+			MaxHeaderBytes: hs.MaxHeaderBytes, ErrorLog: hs.ErrorLog}
+		go func() {
+			log.Printf("omnidrive Ingress listening on %s (from %s)", c.IngressListen, c.IngressFrom)
+			if err := is.Serve(ingLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Fatalf("ingress serve: %v", err)
+			}
+		}()
+	}
 	done := make(chan struct{})
 	go func() {
 		sig := make(chan os.Signal, 1)
@@ -138,6 +164,9 @@ func main() {
 		<-sig
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if is != nil {
+			_ = is.Shutdown(ctx)
+		}
 		_ = hs.Shutdown(ctx)
 		close(done)
 	}()

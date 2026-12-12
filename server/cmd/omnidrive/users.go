@@ -186,11 +186,20 @@ func runUsers(args []string) {
 	fs.StringVar(&dataDir, "data-dir", "/data/wpro", "folder of admin_users.txt, all_users.txt, env_pass_fp.json")
 	fs.StringVar(&u.rootDir, "root", "/var/webdav_root", "home folder of the system accounts")
 	fs.StringVar(&u.passwdFile, "passwd", "/etc/passwd", "system account file")
+	platform := fs.String("platform", "docker", "docker, or ha for the Home Assistant add-on (users_ha.go)")
 	_ = fs.Parse(args)
 	u.adminFile = dataDir + "/admin_users.txt"
 	u.allFile = dataDir + "/all_users.txt"
 	u.fpFile = dataDir + "/env_pass_fp.json"
 	u.smb = envOr("SMB_ENABLED_RESOLVED", "true") == "true"
+	switch *platform {
+	case "ha":
+		os.Exit(u.runHA(dataDir+"/users.json", dataDir+"/clear_pw.json"))
+	case "docker":
+	default:
+		fmt.Printf("[ERROR] unknown platform %q (docker or ha)\n", *platform)
+		os.Exit(2)
+	}
 	u.runUser = envOr("RUN_USER_RESOLVED", "root")
 	u.puid = envOr("PUID", "1000")
 	u.pgid = envOr("PGID", "1000")
