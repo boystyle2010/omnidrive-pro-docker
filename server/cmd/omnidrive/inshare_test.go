@@ -47,7 +47,7 @@ func TestInShareCachedMatchesSlow(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "root")
 	outside := filepath.Join(base, "outside")
-	for _, d := range []string{"root/a/sub/deep", "root/b/x", "outside/o"} {
+	for _, d := range []string{"root/a/sub/deep", "root/b/x", "root/ab/y", "outside/o"} {
 		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -63,6 +63,10 @@ func TestInShareCachedMatchesSlow(t *testing.T) {
 		"root/a/dangling": filepath.Join(base, "none"),  // target missing
 		"root/a/sub/f2":   outside + "/secret",          // file link out
 		"root/c":          outside,                      // share that is a link
+		"root/a/toab":     filepath.Join(root, "ab"),    // share whose name starts like this one ("ab" is not inside "a")
+		"root/a/toaby":    filepath.Join(root, "ab/y"),  // the same, one level down
+		"root/loop":       filepath.Join(root, "loop"),  // a share that is a link to itself
+		"root/a/loopy":    "loopy",                      // the same inside a share
 	}
 	for l, to := range links {
 		if err := os.Symlink(to, filepath.Join(base, l)); err != nil {
@@ -72,7 +76,9 @@ func TestInShareCachedMatchesSlow(t *testing.T) {
 	s := &server{c: config{Root: root}}
 	paths := []string{"", "a", "a/f.txt", "a/sub", "a/sub/deep", "a/sub/f2", "a/out", "a/out/o", "a/out/secret",
 		"a/tob", "a/tob/x", "a/insub", "a/insub/deep", "a/rel", "a/up", "a/dangling", "a/dangling/x",
-		"a/missing", "a/missing/more/x", "a/sub/missing", "b/x", "c", "c/o", "c/secret", "nosuch/x", "../outside"}
+		"a/missing", "a/missing/more/x", "a/sub/missing", "b/x", "c", "c/o", "c/secret", "nosuch/x", "../outside",
+		"a/toab", "a/toab/y", "a/toaby", "a/toaby/z", "ab/y", "loop", "loop/x", "a/loopy", "a/loopy/x",
+		"a/f.txt/x", "a/f.txt/x/y", "a/sub/deep/missing/x"}
 	rc := realCache{}
 	for round := 0; round < 2; round++ { // second round: answers come from the cache
 		for _, p := range paths {
@@ -86,7 +92,7 @@ func TestInShareCachedMatchesSlow(t *testing.T) {
 			}
 		}
 	}
-	for _, p := range []string{"a/out/secret", "a/tob/x", "a/up", "a/sub/f2"} {
+	for _, p := range []string{"a/out/secret", "a/tob/x", "a/up", "a/sub/f2", "a/toab/y", "a/toaby", "loop/x", "a/f.txt/x"} {
 		if s.inShare(filepath.Join(root, p)) {
 			t.Errorf("%q must be outside its share", p)
 		}

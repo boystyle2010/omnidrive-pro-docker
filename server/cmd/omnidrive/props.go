@@ -141,6 +141,18 @@ func failAll(patches []webdav.Proppatch, code int) []webdav.Propstat {
 	return []webdav.Propstat{st}
 }
 
+// anyIn: some property is kept for the folder dir or one of its entries (PROPFIND Depth 1 then goes to x/net).
+func (ps *propStore) anyIn(dir string) bool {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	for k := range ps.m {
+		if k == dir || path.Dir(k) == dir {
+			return true
+		}
+	}
+	return false
+}
+
 func under(key, dir string) bool { return key == dir || dir == "/" || strings.HasPrefix(key, dir+"/") }
 
 // moved: the properties of a file or folder (and everything inside) go with it.

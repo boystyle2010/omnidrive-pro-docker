@@ -48,6 +48,7 @@ type config struct {
 	Group        string
 	FilesRate    float64
 	Props        string
+	FastPropfind bool
 }
 
 func main() {
@@ -83,6 +84,7 @@ func main() {
 	flag.StringVar(&c.User, "user", "", "user to run as after listening (name or uid)")
 	flag.StringVar(&c.Group, "group", "", "group to run as (name or gid)")
 	flag.Float64Var(&c.FilesRate, "files-rate", 100, "requests a second per client IP on / (nginx zone files_limit; 0 = no limit)")
+	flag.BoolVar(&c.FastPropfind, "fast-propfind", true, "answer PROPFIND Depth 1 in one pass (propfind.go); false = x/net/webdav only")
 	flag.StringVar(&c.Props, "props", "", "file keeping WebDAV properties (PROPPATCH); empty = in memory only")
 	check := flag.Bool("check", false, "check the settings and exit (like nginx -t)")
 	flag.Parse()

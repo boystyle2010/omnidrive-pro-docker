@@ -218,7 +218,8 @@ def go_checks(port, www, procs, go_args):
     s, _, _ = req(port, "DELETE", "/ws/renamed.txt", A)
     check(s == 204 and not os.path.exists(os.path.join(ws, "._renamed.txt")), "go: ._name goes with its file on DELETE")
     # PROPFIND of a big folder (Finder / Files app / rclone open it this way): 3000 files
-    # before the per-request caches (2026-12-11: ~135 ms here, 4 folders deep), ~60 ms after; nginx ~10 ms
+    # 2026-12-11: ~135 ms here (4 folders deep) with x/net/webdav alone, ~60 ms with the per-request caches,
+    # ~19 ms with the one-pass Depth 1 answer (propfind.go); nginx took ~10 ms
     big = os.path.join(ws, "deep/er/folder/big")  # cost grew with depth before the caches
     os.makedirs(big)
     for i in range(3000):
@@ -230,7 +231,7 @@ def go_checks(port, www, procs, go_args):
         times.append(time.time() - t0)
     n = b.count(b"<D:response>") + b.count(b"<d:response>")
     check(s == 207 and n == 3001, "go: PROPFIND of 3000 files lists them all (%d)" % n)
-    check(min(times) < 0.12, "go: PROPFIND of 3000 files is fast (best %.0f ms)" % (min(times) * 1000))
+    check(min(times) < 0.05, "go: PROPFIND of 3000 files is fast (best %.0f ms)" % (min(times) * 1000))
 
 
 def main():

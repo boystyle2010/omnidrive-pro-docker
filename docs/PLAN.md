@@ -14,6 +14,18 @@ Python còn lại bằng Go ("chỉ 2 script nhỏ mà phải tải thêm môi t
   ~60 ms (lời gọi stat 168k → 6k). Phần còn lại là XML của `x/net/webdav`. Mkdir / RemoveAll / Rename xoá bộ nhớ
   đệm. Test: `inshare_test.go` (bản có đệm = bản thường, kể cả link ra ngoài share / sang share khác / link hỏng),
   `server_test.py` đo PROPFIND 3000 file sâu 4 thư mục (< 120 ms; bản cũ ~135 ms).
+- PROPFIND Depth 1 một lượt (`propfind.go`, 2026-12-12): đọc thư mục 1 lần + ghi XML thẳng, không qua
+  `x/net/webdav` → 3000 file ~60 → ~17 ms (nginx ~10). Cùng kiểm tra link ra ngoài share (`inShareCached`) +
+  ẩn file chấm. Chuyển cho `x/net/webdav` (không đổi gì): Depth 0, thân request khác empty / allprop / prop
+  (propname, include, XML lạ, > 64 KiB, namespace có ký tự đặc biệt), thư mục có thuộc tính PROPPATCH. Công tắc:
+  `ODP_FAST_PROPFIND=false` (entrypoint → `-fast-propfind=false`). Test `propfind_test.go`: so với `x/net/webdav`
+  trên cùng thư mục (tên có mọi loại ký tự, UTF-8 hỏng, link trong / ngoài share, file chấm; danh sách thuộc
+  tính giống từng byte; allprop so theo nội dung vì x/net xếp thứ tự ngẫu nhiên) + 30 vòng tên ngẫu nhiên.
+  **Gài lỗi thử (mutation test, theo yêu cầu chủ repo):** 77 lỗi gài vào `propfind.go` / `paths.go` / `dav.go` /
+  `props.go` → 76 bị test bắt; còn 1 (`paths-slowloop`) là thay đổi tương đương. Các lỗ test tìm ra nhờ gài lỗi
+  đã vá: test không đọc được danh sách thuộc tính (mọi so sánh thuộc tính trước đó vô tác dụng), múi giờ máy test
+  là UTC (không lộ lỗi quên đổi giờ), thiếu tên chỉ có `&` / `<`, thiếu share tên trùng đầu (`a` / `ab`), link
+  vòng, đường đi qua file, công tắc + `serveDAV` thật sự dùng đường nhanh, XML cắt cụt / gốc sai namespace.
 - `omnidrive users` (`server/cmd/omnidrive/users.go`) thay `wpro_users.py`; `omnidrive scrub-compose` thay
   `wpro_compose_scrub.py`; API gọi thẳng hàm (bỏ `-compose-scrub`). Dockerfile bỏ gói `python3`; CI bỏ theo dõi
   bản Python (dấu vân tay gói đổi → lần chạy đầu trên `main` coi là đổi gói, bình thường). Terminal trong app

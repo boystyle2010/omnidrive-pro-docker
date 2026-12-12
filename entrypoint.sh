@@ -538,6 +538,11 @@ WEB_ARGS=(-listen ":${WEBDAV_PORT}" -root "${ROOT_DIR}" -ui "${UI_DIR}"
 is_true "$SHOW_DOTFILES" && WEB_ARGS+=(-show-dotfiles)
 is_true "$FANCY_UI" || WEB_ARGS+=(-fancy=false)
 is_true "$LOCK_ROOT_VAL" && WEB_ARGS+=(-lock-root)
+# PROPFIND Depth 1 in one pass (propfind.go); ODP_FAST_PROPFIND=false sends every PROPFIND to x/net/webdav again
+if [ -n "${ODP_FAST_PROPFIND:-}" ] && ! is_true "$ODP_FAST_PROPFIND"; then
+    WEB_ARGS+=(-fast-propfind=false)
+    log_warn "ODP_FAST_PROPFIND=false: PROPFIND uses the slower generic WebDAV code."
+fi
 is_true "$SSL" && WEB_ARGS+=(-tls-cert "/ssl/${CERTFILE}" -tls-key "/ssl/${KEYFILE}")
 if [ -n "$TRUSTED_PROXIES" ] && [ "${TRUSTED_PROXIES,,}" != "none" ]; then
     if [[ "$REAL_IP_HEADER" =~ ^[A-Za-z0-9-]+$ ]]; then

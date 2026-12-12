@@ -53,6 +53,9 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		errorPage(w, http.StatusForbidden)
 		return
 	}
+	if r.Method == "PROPFIND" && s.fastPropfind(w, r, p, full) {
+		return
+	}
 	// Destination: nginx only looks at its path (the host may be a proxy's: Home OS, Ingress, Cloudflare)
 	if d := r.Header.Get("Destination"); d != "" {
 		u, err := url.Parse(d)
