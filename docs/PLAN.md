@@ -26,6 +26,10 @@ Python còn lại bằng Go ("chỉ 2 script nhỏ mà phải tải thêm môi t
   đã vá: test không đọc được danh sách thuộc tính (mọi so sánh thuộc tính trước đó vô tác dụng), múi giờ máy test
   là UTC (không lộ lỗi quên đổi giờ), thiếu tên chỉ có `&` / `<`, thiếu share tên trùng đầu (`a` / `ab`), link
   vòng, đường đi qua file, công tắc + `serveDAV` thật sự dùng đường nhanh, XML cắt cụt / gốc sai namespace.
+- MKCOL chạy lần lượt (`server.mkcolMu`, 2026-12-12): CI (run 51) gặp `423 Locked` khi rclone tải 8 file cùng lúc vào
+  1 thư mục — `x/net/webdav` tự khoá đường dẫn trong lúc MKCOL, các MKCOL cùng thư mục cha đụng nhau (lỗi có sẵn từ
+  đợt 1, lộ ra do thời gian chạy đổi). Giờ: 201 rồi 405 (đã có), khoá thật của client vẫn chặn (423). Test
+  `mkcol_race_test.go` (16 MKCOL cùng lúc × 50 vòng; trước khi sửa: 8/16 nhận 423).
 - `omnidrive users` (`server/cmd/omnidrive/users.go`) thay `wpro_users.py`; `omnidrive scrub-compose` thay
   `wpro_compose_scrub.py`; API gọi thẳng hàm (bỏ `-compose-scrub`). Dockerfile bỏ gói `python3`; CI bỏ theo dõi
   bản Python (dấu vân tay gói đổi → lần chạy đầu trên `main` coi là đổi gói, bình thường). Terminal trong app

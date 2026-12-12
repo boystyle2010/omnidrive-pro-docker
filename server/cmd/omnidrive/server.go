@@ -36,6 +36,10 @@ type server struct {
 	filesLimit *limiter // nginx zone files_limit: 100 r/s per IP, burst 1000 delay 400 (folder pages + WebDAV)
 	shareLimit *limiter // nginx zone share_limit: 5 r/s per IP
 
+	// MKCOL one at a time: x/net/webdav locks the path while it makes the folder, so uploads making the same
+	// parent folder at once (rclone --transfers 8) got 423 Locked; in turn they get 201 then 405 (already there)
+	mkcolMu sync.Mutex
+
 	logMu   sync.Mutex
 	audit   *os.File
 	logOut  *bufio.Writer

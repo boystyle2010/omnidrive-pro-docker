@@ -95,6 +95,10 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		r.Body = &trackedBody{ReadCloser: body, st: st}
 	}
 	fs := &davFS{s: s, st: st, real: realCache{}, lazy: r.Method == "PROPFIND", stats: map[string]os.FileInfo{}}
+	if r.Method == "MKCOL" {
+		s.mkcolMu.Lock()
+		defer s.mkcolMu.Unlock()
+	}
 	h := &webdav.Handler{FileSystem: fs, LockSystem: s.locks}
 	r.URL.Path = p
 	// X-OC-Mtime (ownCloud / Nextcloud clients, rclone vendor=owncloud): keep the client's modification time, so a
