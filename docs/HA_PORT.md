@@ -57,6 +57,11 @@ giao diện từ `ARG ODP_IMAGE` (mặc định `ghcr.io/boystyle2010/omnidrive-
    lại `image:`.
 5. **Chủ repo yêu cầu (2026-12-12): sau khi thử xong và gộp vào `main` → cập nhật README** (add-on + Docker:
    7.0 dùng máy chủ Go, không còn nginx / Python, icon mới).
+5b. **Số bản (chủ repo, 2026-12-12):** đây là bản làm lại hoàn toàn → khi gộp vào `main` của `ha-addons` đặt
+   **`1.0.0`** (thay quyết định 7.0.0 ở dưới). Trong lúc thử trên nhánh: tăng như thường (7.0.1, 7.0.2…).
+   Đã đọc mã Supervisor: `need_update` = `version != latest_version` (so khác, không so lớn hơn) → máy đang cài
+   6.0.0 vẫn thấy cập nhật lên 1.0.0. Lúc gộp: kiểm tra workflow `omnidrive_pro.yml` (tự tăng bản vá mỗi push
+   `main`) để bản phát hành đầu ra đúng 1.0.0, không thành 1.0.1; CHANGELOG ghi rõ 1.0.0 = viết lại trên Go.
 6. Đã sửa sau lần thử đầu trên HA (chủ repo: "mọi thứ đã ok"): giao diện trong Ingress bị thụt xuống trên iPhone
    (iOS báo vùng an toàn tai thỏ cho cả khung Ingress) → `html.in-ha { --sat: 0 }` (header.html gắn `in-ha`).
    Icon + logo add-on vẽ lại từ `icon.svg` của app (bo góc, logo 640×256). Add-on 7.0.1 ghim `:dev-9e85ebb`.
