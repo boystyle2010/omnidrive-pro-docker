@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.28
+_Released: 2026-12-16_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.27` ➡️ **`v1.1.28`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.24.0`, built in)
+- **Protocol Stack:** `Samba 4.23.14-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.28` (`sha256:06a5cd6cc0516180421de3948362599a212894f7ba2b09f76aaaf5e19b837f00`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** chore(release): v1.1.27 (Alpine 3.25) [skip ci]
+- **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.14-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+
+---
+
 ## 1.1.26
 _Released: 2026-12-12_
 
@@ -85,23 +105,3 @@ _Released: 2026-12-09_
 
 ### 🚀 What's Changed
 - **Update:** perf(T1): gzip folder listings + UI files, cache UI files by build id, beta image workflow
-
----
-
-## 1.1.20
-_Released: 2026-12-08_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.19` ➡️ **`v1.1.20`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r4`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.20` (`sha256:16e83a91e221a9466727a7387f5eaaf9827f1e661afe33d1ad62a62274035ee1`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** docs: next steps after 0.11.1 / 0.32.0 / 1.1.19 releases [skip ci]
-- **Web UI library:** `marked` `18.4.0` ➡️ **`18.4.1`**
