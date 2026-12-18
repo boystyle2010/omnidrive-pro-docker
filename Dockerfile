@@ -24,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 
 FROM alpine:${ALPINE_VERSION}
 
-ARG APP_VERSION=1.1.28
+ARG APP_VERSION=1.1.29
 
 LABEL maintainer="Minh Hua" \
       org.opencontainers.image.title="OmniDrive Pro (Standalone Docker)" \
@@ -37,7 +37,7 @@ ENV APP_VERSION=${APP_VERSION} \
 
 # Dấu vân tay phiên bản các gói Alpine quan trọng (Samba, OpenSSH, vsftpd, OpenSSL...). Workflow cập nhật giá trị
 # này mỗi khi Alpine phát hành bản vá -> lớp cài gói bên dưới được build lại với 'apk upgrade'.
-ARG APK_FINGERPRINT=46711609254b6686
+ARG APK_FINGERPRINT=6500efaf3adabd97
 
 # Cài đặt toàn bộ các gói dịch vụ tương đương bản Home Assistant Add-on
 RUN echo "Packages: ${APK_FINGERPRINT}" \
