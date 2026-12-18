@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.30
+_Released: 2026-12-18_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.29` ➡️ **`v1.1.30`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.24.0`, built in)
+- **Protocol Stack:** `Samba 4.23.14-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.30` (`sha256:a33fdcc23230cf52140625518c1c3ebcd754a5c9e1575e6d34a677ecb259a690`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** Lock the page scroll while the action sheet or a dialog is open
+
+---
+
 ## 1.1.28
 _Released: 2026-12-16_
 
@@ -86,22 +105,3 @@ _Released: 2026-12-10_
 
 ### 🚀 What's Changed
 - **Update:** feat: app start timings split into connection, server, download and device
-
----
-
-## 1.1.21
-_Released: 2026-12-09_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.20` ➡️ **`v1.1.21`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r4`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.10-r1`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.21` (`sha256:849ed10227ebdd84c6c16f69047e9cbcf655e084b0592b48bce6bddc79fd6cb0`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** perf(T1): gzip folder listings + UI files, cache UI files by build id, beta image workflow
