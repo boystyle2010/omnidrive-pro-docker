@@ -597,6 +597,9 @@ html[data-bg="black"] .odp-set, html[data-bg="midnight"] .odp-set { background-i
 .odp-credit { text-align: center; font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin: 0 10px 10px; }
 .odp-credit svg { width: 12px; height: 12px; vertical-align: -1px; color: #fb7185; }
 body.odp-set-open { overflow: hidden; }
+/* Overlay open (action sheet, dialogs, editors): the page under it does not scroll (odp-app.js syncScrollLock) */
+html.odp-lock, html.odp-lock body { overflow: hidden; overscroll-behavior: none; }
+.sheet-group, .suite-box, .ios-dialog { overscroll-behavior: contain; }
 
 /* Focused text boxes follow the accent colour. */
 html .ios-dlg-input:focus, html #q:focus { border-color: var(--acc-l) !important; box-shadow: 0 0 0 3px rgba(var(--acc-rgb), .16); outline: none; }

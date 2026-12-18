@@ -788,6 +788,35 @@
     var dlg = document.getElementById('iosDialogMask'), ed = document.getElementById('editorModal'), su = document.getElementById('suiteModal'), sh = document.getElementById('sheet');
     return [dlg, ed, su, sh].some(function (el) { return el && el.classList.contains('show'); }) || document.body.classList.contains('odp-set-open');
   }
+  // Background scroll lock while an overlay is open (action sheet, dialogs, editors, Settings): iOS scrolls the
+  // page under a fixed sheet otherwise. html.odp-lock = overflow hidden; a touch drag is only let through inside
+  // something in the overlay that can scroll itself. (Not position:fixed — that would reset the saved scroll.)
+  function scrollerIn(el, overlay) {
+    for (; el && el !== overlay && el !== document.body; el = el.parentElement) {
+      var cs = getComputedStyle(el);
+      if (/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) return el;
+      if (/(auto|scroll)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) return el;
+    }
+    return null;
+  }
+  function openOverlayEl(t) {
+    var ids = ['sheet', 'iosDialogMask', 'editorModal', 'suiteModal', 'odpSettings'];
+    for (var i = 0; i < ids.length; i++) { var o = document.getElementById(ids[i]); if (o && o.contains(t)) return o; }
+    return null;
+  }
+  function syncScrollLock() { document.documentElement.classList.toggle('odp-lock', overlayOpen()); }
+  document.addEventListener('touchmove', function (e) {
+    if (!document.documentElement.classList.contains('odp-lock') || e.touches.length > 1) return;
+    var ov = openOverlayEl(e.target);
+    if (!ov || !scrollerIn(e.target, ov)) e.preventDefault();
+  }, { passive: false });
+  try {
+    var lockObs = new MutationObserver(syncScrollLock);
+    ['iosDialogMask', 'editorModal', 'suiteModal', 'sheet'].forEach(function (id) {
+      var el = document.getElementById(id); if (el) lockObs.observe(el, { attributes: true, attributeFilter: ['class'] });
+    });
+    lockObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  } catch (e) {}
   function saveScroll() {
     try { history.replaceState({ odp: 1, y: window.scrollY || 0 }, '', location.href); } catch (e) {}
   }
