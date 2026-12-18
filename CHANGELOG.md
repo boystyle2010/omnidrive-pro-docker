@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.31
+_Released: 2026-12-18_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.30` ➡️ **`v1.1.31`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.14-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.31` (`sha256:1d981aaf4bb218535f0130dc7dcf920941dbc071e764883738102be42ab2e32e`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** Go server: Go 1.27.5 toolchain, golang.org/x/net v0.65.0, x/sys v0.51.0
+
+---
+
 ## 1.1.30
 _Released: 2026-12-18_
 
@@ -86,22 +105,3 @@ _Released: 2026-12-12_
 - **Web UI:** one Tailwind CSS v4 stylesheet (3 files → 1, smaller); light-mode fixes (buttons, inputs, Rename dialog, Settings cards); changing the sort no longer reloads the page; copying links works on iPhone; downloads in the home-screen app go through the share sheet; Web Terminal shows command errors and fits the screen.
 - **Tests (CI):** WebDAV litmus suite, real sign-in API + rclone sync test, folder-listing comparison with the old FancyIndex pages, Shared folders + Samba config test, and the `:dev` image built from the `dev` branch.
 - **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.10-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
-
----
-
-## 1.1.23
-_Released: 2026-12-10_
-
-### 📦 Component & Version Matrix
-- **Docker Image Release:** Bumped from `v1.1.22` ➡️ **`v1.1.23`**
-- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
-- **Alpine Base Image:** `Alpine 3.25`
-- **Nginx Engine:** `1.30.8-r4`
-- **Protocol Stack:** `Samba 4.23.10-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3` • `Python 3.14.11-r0`
-
-### 🔐 Package Integrity (GHCR Multi-Arch)
-- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.23` (`sha256:5d8b6b2ce83fb9ea8d9b4bd6b44da60b3cc025b6999a17674da994692ca5a2cb`)
-- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
-
-### 🚀 What's Changed
-- **Update:** feat: app start timings split into connection, server, download and device
