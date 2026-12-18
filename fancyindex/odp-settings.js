@@ -31,7 +31,7 @@
     ],
     density: [{ id: 'comfortable', name: 'Comfortable' }, { id: 'compact', name: 'Compact' }]
   };
-  var DEFAULTS = { theme: 'dark', accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false, splash: true, blur: 40, opacity: 10 };
+  var DEFAULTS = { theme: 'dark', accent: 'sky', text: 'm', radius: 'soft', bg: 'aurora', density: 'comfortable', tools: false, splash: true, zoom: false, blur: 40, opacity: 10 };
   function loadUi() {
     var u = {};
     try { u = JSON.parse(localStorage.getItem('odp_ui') || '{}') || {}; } catch (e) {}
@@ -53,6 +53,7 @@
     if (ui.tools) de.setAttribute('data-tools', 'on'); else de.removeAttribute('data-tools');
     if (window.ODP_SET_THEME) window.ODP_SET_THEME(ui.theme || 'dark');
     if (window.ODP_GLASS) window.ODP_GLASS(ui.blur, ui.opacity);
+    if (window.HOS_ZOOM) window.HOS_ZOOM(ui.zoom === true);   // home-screen app: Allow zoom (header.html)
   }
   function themeFollowsHomeOS() { return de.getAttribute('data-theme-src') === 'homeos'; }
   function setUi(k, v) { ui[k] = v; applyUi(); render(); }
@@ -65,9 +66,9 @@
   }
   function changedKeys() { return Object.keys(DEFAULTS).filter(function (k) { return String(ui[k]) !== String(saved[k]); }); }
   var LABELS = { theme: 'Mode', accent: 'Accent color', text: 'Text size', radius: 'Corners', bg: 'Background', density: 'Row spacing',
-    tools: 'Tools on the file screen', splash: 'Splash screen', blur: 'Glass Blur', opacity: 'Surface Opacity' };
+    tools: 'Tools on the file screen', splash: 'Splash screen', zoom: 'Allow zoom', blur: 'Glass Blur', opacity: 'Surface Opacity' };
   function describe(k, v) {
-    if (k === 'tools' || k === 'splash') return v ? 'On' : 'Off';
+    if (k === 'tools' || k === 'splash' || k === 'zoom') return v ? 'On' : 'Off';
     if (k === 'blur') return v + 'px';
     if (k === 'opacity') return v + '%';
     if (k === 'bg' && v === 'black' && de.getAttribute('data-theme') === 'light') return 'White';
@@ -84,6 +85,7 @@
   function svg(d, extra) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"' + (extra || '') + '>' + d + '</svg>'; }
   var IC = {
     play: svg('<circle cx="12" cy="12" r="10"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/>'),
+    zoom: svg('<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M11 8v6M8 11h6"/>'),
     spark: svg('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
     speed: svg('<path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'),
     disk: svg('<path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>'),
@@ -285,6 +287,9 @@
       toggle({ key: 'splash', icon: IC.spark, tone: 't-blue', title: 'Splash screen', sub: 'Animated logo at start', on: ui.splash !== false }) +
       row({ act: 'splash-preview', icon: IC.play, tone: 't-indigo', title: 'Preview', sub: 'Play the splash now', noChev: true }),
       'Shown once each time the app is started' + (ODP.inHomeOS ? ' on its own (inside Home OS, Home OS has its own opening)' : '') + '. Off: the layout shows right away while the files load.');
+    h += group('Home-screen app',
+      toggle({ key: 'zoom', icon: IC.zoom, tone: 't-teal', title: 'Allow zoom', sub: 'Pinch to zoom in', on: ui.zoom === true }),
+      'Only applies when OmniDrive Pro is opened from its home-screen icon. Off (the default) keeps a fixed phone layout, and tapping a field does not zoom in either.');
     h += group('', row({ act: 'reset', icon: IC.reset, tone: 't-gray', title: 'Reset appearance', sub: 'Back to the original look on this device', noChev: true }),
       'Appearance is saved on this device only (each phone or computer keeps its own).');
     return h;
@@ -556,6 +561,7 @@
     if (k === 'hidden') { ODP.setHidden(e.target.checked); }
     else if (k === 'tools') { setUi('tools', !!e.target.checked); }
     else if (k === 'splash') { setUi('splash', !!e.target.checked); }
+    else if (k === 'zoom') { setUi('zoom', !!e.target.checked); }
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !el.classList.contains('show')) return;
