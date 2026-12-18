@@ -13,7 +13,7 @@ RUN npx @tailwindcss/cli -i fancyindex/tailwind.input.css -o /out/tailwind.css -
 
 # Web server + API in Go (server/; "omnidrive" = web server, "omnidrive api" = API; they replaced nginx and the
 # Python API): built on the build machine for each target architecture (no QEMU).
-FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS web
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS web
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

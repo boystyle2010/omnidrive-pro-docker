@@ -1,9 +1,8 @@
 module github.com/boystyle2010/omnidrive-pro-docker/server
 
-go 1.24.0
+go 1.27.5
 
-toolchain go1.24.7
-
-require golang.org/x/net v0.47.0
-
-require golang.org/x/sys v0.38.0
+require (
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+)

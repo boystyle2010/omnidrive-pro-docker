@@ -285,12 +285,12 @@ thay vì 3. Không làm workflow riêng: `docker-beta.yml` nhận thêm nhánh `
 ## Chuyển sang Go — tiến độ đợt 1 (nhánh `dev`, image `:dev`, 2026-12-11)
 Code đợt 1 xong trên `dev` (tạo từ `beta`), chờ **chủ repo thử thật lần 1** với `ODP_SERVER=go`. Danh sách kiểm
 "Những gì nginx đang làm" ở trên: Go làm đủ hết.
-- Code: `server/cmd/omnidrive/` (Go 1.24, `golang.org/x/net/webdav` + `x/sys`; không cần `x/time/rate`: giới hạn tốc độ
+- Code: `server/cmd/omnidrive/` (Go 1.27, `golang.org/x/net/webdav` + `x/sys`; không cần `x/time/rate`: giới hạn tốc độ
   tự viết giống `limit_req` kể cả `delay=`): `main.go` (cờ, TLS 1.2+ / h2, đổi user sau khi mở cổng + log),
   `server.go` (thứ tự `location` như nginx, `auth_check` như `auth_request`, proxy `/__wpro_api/*` + `/s/*`, IP thật,
   audit.jsonl + log stdout), `listing.go` (danh sách giống từng byte fancyindex 0.5.2), `dav.go` (WebDAV),
   `props.go` (PROPPATCH), `paths.go` (chặn thoát share qua symlink), `static.go`, `mimetypes.go`. Dockerfile stage
-  `web` (`golang:1.24-alpine`, `--platform=$BUILDPLATFORM`, build chéo) → `/usr/local/bin/omnidrive`.
+  `web` (`golang:1.27-alpine`, `--platform=$BUILDPLATFORM`, build chéo) → `/usr/local/bin/omnidrive`.
 - Bật: `ODP_SERVER=go` (hoặc `WEB_SERVER=go`) → entrypoint bước 12a (cùng biến: cổng, SSL, LOCK_ROOT, SHOW_DOTFILES,
   FANCY_UI, MAX_UPLOAD_SIZE, TRUSTED_PROXIES, PUID/PGID); mặc định vẫn nginx; Go thiếu trong image → tự về nginx.
 - WebDAV: khoá `DAV: 1, 2` (MemLS); PROPPATCH lưu ở **`/data/wpro/webdav/props.db`** (khác kế hoạch
