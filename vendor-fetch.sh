@@ -18,7 +18,7 @@ fetch() { # <id> <url> <sha256>
 }
 
 fetch ace    "$REG/ace-builds/-/ace-builds-1.45.2.tgz"   5260354a14533fa8e94572597b1ff53025b1bb0a9b2e25d50ecf2a01e57aa9e0
-fetch marked "$REG/marked/-/marked-18.4.2.tgz"           87595069257039c0e0930d33d33db2a85dc94fe90035d3ee177832425b99d9df
+fetch marked "$REG/marked/-/marked-18.4.4.tgz"           b898c1a4e6ffe46070b9ce2463947c11fa1a0d6c7b4fd532be280fa909cef3d1
 fetch purify "$REG/dompurify/-/dompurify-3.5.2.tgz"      a246b080ef20370b5700c0c6aa49290c31b16ac71fe4a5d4eac84db691d363a0
 fetch yaml   "$REG/js-yaml/-/js-yaml-5.6.1.tgz"          dbf7782ae5a1ad6f2f84da3eb27dfee41c881633f530de9665320919074c60a8
 fetch jszip  "$REG/jszip/-/jszip-3.10.2.tgz"             4ee15dcb3f5433b736a41d091bcad37facee4a4aa96f9e21194789da886ac226
