@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.35
+_Released: 2026-12-25_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.34` ➡️ **`v1.1.35`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.15-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.35` (`sha256:1f3840a59663077289e44a8f7c146665467b9855e769f59125cd82e834238ec9`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** Stopping the container ends cleanly again instead of sometimes hanging until it is killed
+
+---
+
 ## 1.1.34
 _Released: 2026-12-22_
 
