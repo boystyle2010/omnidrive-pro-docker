@@ -100,3 +100,60 @@ func TestUsersHA(t *testing.T) {
 		t.Errorf("no accounts: %d", rc)
 	}
 }
+
+// No usable admin: refused with a clear message, nothing written, no "role": "user" account turned into an admin.
+func TestUsersNoAdmin(t *testing.T) {
+	const kid = `{"username": "kid", "password": "abcXYZ123", "role": "user"}`
+	for _, k := range []string{"OMNI_USER", "OMNI_PASS", "OMNI_PASS_FILE"} {
+		t.Setenv(k, "")
+	}
+	for name, c := range map[string]struct {
+		users string
+		rc    int
+	}{
+		"only role user":        {kid, 1},
+		"admin has no password": {`{"username": "boss", "password": "", "role": "admin"}, ` + kid, 1},
+		"admin name invalid":    {`{"username": "bo ss", "password": "q1w2e3r4", "role": "admin"}, ` + kid, 1},
+		"admin is second":       {kid + `, {"username": "boss", "password": "q1w2e3r4", "role": "admin"}`, 0},
+	} {
+		for _, ha := range []bool{true, false} {
+			dir := t.TempDir()
+			log := stubCommands(t, dir)
+			os.WriteFile(filepath.Join(dir, "passwd"), []byte("root:x:0:0::/root:/bin/sh\n"), 0o644)
+			u := newUsersRun(dir)
+			opts := `{"users": [` + c.users + `]}`
+			os.WriteFile(u.cfg, []byte(opts), 0o600)
+			usersFile := filepath.Join(dir, "users.json")
+			r, w, _ := os.Pipe()
+			old := os.Stdout
+			os.Stdout = w
+			var rc int
+			if ha {
+				rc = u.runHA(usersFile, filepath.Join(dir, "clear_pw.json"))
+			} else {
+				rc = u.run()
+			}
+			w.Close()
+			os.Stdout = old
+			b := make([]byte, 1<<16)
+			n, _ := r.Read(b)
+			out := string(b[:n])
+			if rc != c.rc {
+				t.Errorf("%s (ha %v): exit %d, want %d\n%s", name, ha, rc, c.rc, out)
+				continue
+			}
+			if rc == 0 {
+				if got := readFile(t, u.adminFile); got != "boss\n" {
+					t.Errorf("%s (ha %v): admins %q", name, ha, got)
+				}
+				continue
+			}
+			if !strings.Contains(out, "[ERROR] No usable account has the role 'admin' (accounts found: kid)") || ha != strings.Contains(out, "Configuration tab") {
+				t.Errorf("%s (ha %v): message\n%s", name, ha, out)
+			}
+			if exists(u.adminFile) || exists(usersFile) || readFile(t, u.cfg) != opts || (exists(log) && strings.Contains(readFile(t, log), "kid")) {
+				t.Errorf("%s (ha %v): something was written or an account was created", name, ha)
+			}
+		}
+	}
+}

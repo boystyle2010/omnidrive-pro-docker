@@ -214,6 +214,24 @@ func envOr(k, def string) string {
 	return def
 }
 
+// hasAdmin: one of the accounts that will be created has the role admin.
+func hasAdmin(accounts []*omap) bool {
+	for _, e := range accounts {
+		if r, _ := e.get("role"); r == any("admin") {
+			return true
+		}
+	}
+	return false
+}
+
+func accountNames(accounts []*omap) string {
+	names := make([]string, len(accounts))
+	for i, e := range accounts {
+		names[i] = e.str("username", "")
+	}
+	return strings.Join(names, ", ")
+}
+
 func (u *usersRun) run() int {
 	u.known = map[string]bool{}
 	if data, err := os.ReadFile(u.allFile); err == nil {
@@ -422,16 +440,14 @@ func (u *usersRun) run() int {
 			"/data/options.json) and restart the container.\n", strings.Join(defaults, ", "), defaultPassword)
 		return 3
 	}
-	// Always at least one admin
-	hasAdmin := false
-	for _, e := range out {
-		if r, _ := e.get("role"); r == any("admin") {
-			hasAdmin = true
-		}
-	}
-	if !hasAdmin {
-		out[0].set("role", "admin")
-		uWarn(fmt.Sprintf("No user had role 'admin'; promoted first user '%s' to admin.", out[0].str("username", "")))
+	// Never without an admin, and never by promoting someone else: an admin entry that was skipped above (no password,
+	// invalid name) must not hand a "role": "user" account every folder
+	if !hasAdmin(out) {
+		fmt.Printf("[ERROR] No usable account has the role 'admin' (accounts found: %s). OmniDrive Pro will not start without one and "+
+			"does not turn another user into an admin. Fix it in one of these ways and restart the container: set \"role\": \"admin\" for one of the "+
+			"'users' in %s, or set OMNI_USER to a new account name with OMNI_PASS (it replaces the first entry of 'users'). "+
+			"If an admin account was skipped, the warning above says why.\n", accountNames(out), u.cfg)
+		return 1
 	}
 
 	list := make([]any, len(out))

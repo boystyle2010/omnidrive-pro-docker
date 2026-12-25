@@ -192,16 +192,13 @@ func (u *usersRun) runHA(usersFile, clearFile string) int {
 			"enter a new password for these users and restart the add-on.\n", strings.Join(defaults, ", "), defaultPassword)
 		return 3
 	}
-	// Always at least one admin
-	hasAdmin := false
-	for _, e := range out {
-		if r, _ := e.get("role"); r == any("admin") {
-			hasAdmin = true
-		}
-	}
-	if !hasAdmin {
-		out[0].set("role", "admin")
-		uWarn(fmt.Sprintf("No user had role 'admin'; promoted first user '%s' to admin.", out[0].str("username", "")))
+	// Never without an admin, and never by promoting someone else (see users.go)
+	if !hasAdmin(out) {
+		fmt.Printf("[ERROR] No usable account has the role 'admin' (accounts found: %s). OmniDrive Pro will not start without one and "+
+			"does not turn another user into an admin. Open the add-on Configuration tab -> users, add an account with role: admin "+
+			"and a password (or set role: admin for an existing one), save and start the add-on again. "+
+			"If an admin account was skipped, the warning above says why.\n", accountNames(out))
+		return 1
 	}
 
 	list := make([]any, len(out))
