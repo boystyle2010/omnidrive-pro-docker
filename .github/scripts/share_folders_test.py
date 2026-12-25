@@ -210,7 +210,7 @@ def real_smbd(work, conf_text, disk):
     try:
         for u in ("admin", "alice"):
             if subprocess.run(["id", u], capture_output=True).returncode:
-                subprocess.run(["useradd", "-M", u], check=True); made.append(u)
+                subprocess.run(["useradd", "-M", "-N", u], check=True); made.append(u)
             subprocess.run(["smbpasswd", "-c", conf, "-a", "-s", u], input="pw12345\npw12345\n", text=True, capture_output=True, check=True)
         srv = subprocess.Popen(["smbd", "-s", conf, "--foreground", "--no-process-group"], stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
