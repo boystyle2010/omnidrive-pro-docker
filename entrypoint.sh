@@ -351,6 +351,10 @@ cat <<EOF > "$OUT"
    disable spoolss = yes
    log level = ${SMB_LOG_LEVEL}
 ${SMB_APPLE}
+EOF
+
+# An empty "valid users" lets every account in: a share nobody may open is left out instead
+[ -z "$ADMIN_USERS" ] || cat <<EOF >> "$OUT"
 
 [OmniDrive]
    path = ${ROOT_DIR}
@@ -381,6 +385,7 @@ while read -r state i; do
     else
         VALID_USERS="$ALL_USERS"
     fi
+    [ -n "$VALID_USERS" ] || continue
     cat <<EOF >> "$OUT"
 
 [${SHARE_NAME}]
@@ -395,7 +400,7 @@ EOF
     TAKEN="${TAKEN}"$'\n'"${SHARE_NAME,,}"
 done < <(share_list)
 
-if [ -d "/host_root" ] && [ -n "$(ls -A /host_root 2>/dev/null)" ]; then
+if [ -n "$ADMIN_USERS" ] && [ -d "/host_root" ] && [ -n "$(ls -A /host_root 2>/dev/null)" ]; then
     TAKEN="${TAKEN}"$'\n'"host_system"
     cat <<EOF >> "$OUT"
 
@@ -412,6 +417,7 @@ fi
 
 for dir in /mnt/*; do
     [ -d "$dir" ] || continue
+    [ -n "$ADMIN_USERS" ] || continue
     MNT_NAME=$(basename "$dir")
     printf '%s\n' "$OFF" | grep -qxF -e "$MNT_NAME" -e "$dir" && continue
     printf '%s\n' "$TAKEN" | grep -qxF -e "${MNT_NAME,,}" && continue

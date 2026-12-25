@@ -272,6 +272,13 @@ def smbconf(work, cfg, disk):
     subprocess.run(["bash", sh], capture_output=True)
     bad = open(os.path.join(etc, "smb.conf")).read()
     check("reserved / duplicate / broken entries and mounts: smb.conf unchanged", bad == conf, bad)
+    open(os.path.join(wp, "admin_users.txt"), "w").write("\n")
+    subprocess.run(["bash", sh], capture_output=True)
+    none = open(os.path.join(etc, "smb.conf")).read()
+    check("empty admin list: no share is opened to everyone", "[media]" in none and "[OmniDrive]" not in none and "[usb]" not in none
+          and not re.search(r"valid users = *$", none, flags=re.M), none)
+    open(os.path.join(wp, "admin_users.txt"), "w").write("admin\n")
+    subprocess.run(["bash", sh], capture_output=True)
     secret = os.path.join(work, "secret"); os.makedirs(secret)
     open(os.path.join(secret, "secret.txt"), "w").write("topsecret")
     open(os.path.join(disk, "media", "in.txt"), "w").write("inside")
