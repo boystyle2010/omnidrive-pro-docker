@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.34
+_Released: 2026-12-22_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.33` ➡️ **`v1.1.34`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.14-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.34` (`sha256:4e8704e235e745b7f6246e2b5cedd457d1542ba5d85f55905336debfba14f2e4`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.14-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+- **Web UI library:** `marked` `18.4.2` ➡️ **`18.4.4`**
+
+---
+
 ## 1.1.33
 _Released: 2026-12-21_
 
@@ -17,6 +37,25 @@ _Released: 2026-12-21_
 ### 🚀 What's Changed
 - **Update:** chore(release): v1.1.32 (Alpine 3.25) [skip ci]
 - **Web UI library:** `dompurify` `3.5.1` ➡️ **`3.5.2`**
+
+---
+
+## 1.1.32
+_Released: 2026-12-19_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.31` ➡️ **`v1.1.32`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.14-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.32` (`sha256:29106353cbac1ab8edf4af0b097706fabc6028bf26619861b331de750c6d7ebd`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Web UI library:** `js-yaml` `5.6.0` ➡️ **`5.6.1`**
 
 ---
 
@@ -58,6 +97,25 @@ _Released: 2026-12-18_
 
 ---
 
+## 1.1.29
+_Released: 2026-12-18_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.28` ➡️ **`v1.1.29`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.24.0`, built in)
+- **Protocol Stack:** `Samba 4.23.14-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.29` (`sha256:0a068563ce6ebd954e7c9352f6b12d99dcb4e6f08ff8b2305d81dc1d0c8c90b1`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.14-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+
+---
+
 ## 1.1.28
 _Released: 2026-12-16_
 
@@ -78,6 +136,26 @@ _Released: 2026-12-16_
 
 ---
 
+## 1.1.27
+_Released: 2026-12-16_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.26` ➡️ **`v1.1.27`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.24.0`, built in)
+- **Protocol Stack:** `Samba 4.23.14-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.27` (`sha256:a7fe7781ae36562a8ff48e7e97c1cb96712eb2f9f379ab99af3e8a6c7509a72e`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.14-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+- **Web UI library:** `marked` `18.4.1` ➡️ **`18.4.2`**
+
+---
+
 ## 1.1.26
 _Released: 2026-12-12_
 
@@ -95,6 +173,8 @@ _Released: 2026-12-12_
 ### 🚀 What's Changed
 - **Update:** Home Assistant add-on mode in the Go server; keep version numbers from racing
 - **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.14-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+
+---
 
 ## [1.0.29] - 2026-11-10
 - **Standalone Linux Docker Port:** Ported **OmniDrive Pro** from Home Assistant OS Add-on to a standalone, multi-architecture Linux Docker container (`linux/amd64` & `linux/arm64`) running on official Alpine Linux `3.24` and Nginx `1.30.6-r0`.

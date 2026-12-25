@@ -195,7 +195,9 @@ jobs:
           fi
 
           CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
-          MANUAL_CHANGELOG=$(echo "$CHANGED_FILES" | grep -q '^CHANGELOG\.md$' && echo "true" || echo "false")
+          # An entry for this version written by hand is kept. (Not "the last commit touched CHANGELOG.md": the last
+          # commit is often the release commit of the run before, so every second release got no entry.)
+          MANUAL_CHANGELOG=$(grep -qxF "## ${NEW_APP}" CHANGELOG.md 2>/dev/null && echo "true" || echo "false")
           NEEDS_REBUILD="false"
           if [ ! -f "CHANGELOG.md" ] || ! grep -q "### 📦 Component & Version Matrix" CHANGELOG.md 2>/dev/null || grep -q "Add files via upload" CHANGELOG.md 2>/dev/null; then
             NEEDS_REBUILD="true"
@@ -220,7 +222,10 @@ jobs:
               if git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
                 COMMIT_MSG=$(git log -1 --pretty=%s HEAD^2 | tr -d '"`')
               fi
-              if [[ ! "$COMMIT_MSG" =~ ^(Add\ files\ via\ upload|Update\ |Create\ |Delete\ |Rename\ |Merge\ ) ]] && [ -n "$COMMIT_MSG" ]; then
+              if [[ "$COMMIT_MSG" == *"[skip ci]"* ]]; then
+                # Scheduled run on top of a release / docs commit: the packages and libraries below are the news
+                [ "$PKGS_CHANGED" = "true" ] || [ "$VENDOR_CHANGED" = "true" ] || NOTES_LINES="- **Maintenance:** Rebuilt image."
+              elif [[ ! "$COMMIT_MSG" =~ ^(Add\ files\ via\ upload|Update\ |Create\ |Delete\ |Rename\ |Merge\ ) ]] && [ -n "$COMMIT_MSG" ]; then
                 NOTES_LINES="- **Update:** ${COMMIT_MSG}"
               else
                 echo "$CHANGED_FILES" | grep -q 'entrypoint\.sh' && NOTES_LINES+="- **Security & Core Engine:** Hardened RBAC (\`admin\`/\`user\`), enforced \`allowed_users\`/\`read_only\` isolation, fixed FTP symlink access, and added graceful shutdown."$'\n'
@@ -269,7 +274,7 @@ jobs:
               for p in [x.strip() for x in old_body.split("\n---\n") if x.strip()]:
                   if "Add files via upload" not in p:
                       sections.append(p)
-          out = "# Changelog\n\n" + "\n\n---\n\n".join([block] + sections[:4]) + "\n"
+          out = "# Changelog\n\n" + "\n\n---\n\n".join([block] + sections) + "\n"
           with open("CHANGELOG.md", "w", encoding="utf-8") as f:
               f.write(out)
           PY
