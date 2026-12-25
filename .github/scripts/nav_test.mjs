@@ -141,7 +141,16 @@ for (const base of process.argv.slice(2)) {
     }
 
     // 2. Tap a folder (opens in place: no page load)
-    await page.evaluate(() => window.scrollTo(0, 300));
+    // First let the page height settle: rows get an estimated height, then their real one, and the browser moves the
+    // scroll position with them (300 became 260, on a slow machine)
+    await page.evaluate(async () => {
+      const de = document.documentElement;
+      for (let h = 0, same = 0, n = 0; same < 10 && n < 200; n++) {
+        same = de.scrollHeight === h ? same + 1 : 0; h = de.scrollHeight;
+        await new Promise(r => setTimeout(r, 30));
+      }
+      window.scrollTo(0, 300);
+    });
     let kept0 = await navInPlace(() => page.evaluate((sel) => document.querySelector(sel).click(), rowSel('Sub folder') + ' .nm'), `/${T}/Docs/Sub folder/`);
     s = await state();
     check(kept0, 'tap folder: opens in place (no page load)');
