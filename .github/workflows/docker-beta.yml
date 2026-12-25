@@ -92,6 +92,11 @@ jobs:
           cache-from: type=gha,scope=${{ steps.meta.outputs.channel }}
           cache-to: type=gha,mode=max,scope=${{ steps.meta.outputs.channel }}
 
+      - name: "🧪 Run the image (start refused without an admin, sign-in, FTP, SMB, stop)"
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq smbclient >/dev/null
+          REQUIRE_SMB=1 python3 .github/scripts/image_test.py "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.short }}"
+
       - name: "📝 Beta changelog + GitHub pre-release"
         if: steps.meta.outputs.channel == 'beta'
         env:
