@@ -2,13 +2,15 @@
 """Nâng các GitHub Action (ghim theo commit SHA) lên bản phát hành mới nhất, có kiểm tra tương thích.
 
 Tìm các dòng `uses: owner/repo@<sha40> # vX.Y.Z` trong .github/workflows/*.yml. Với mỗi action:
-  * lấy tag phát hành vX.Y.Z mới nhất (git ls-remote) và commit SHA của nó;
+  * lấy tag phát hành vX.Y.Z mới nhất (git ls-remote) đã phát hành ít nhất MIN_AGE_DAYS ngày (theo GitHub Releases, không
+    theo ngày của commit vì ngày đó tự đặt được) và commit SHA của nó: một bản bị cài mã độc thường bị phát hiện trong
+    vài ngày đầu. Bản mới hơn nhưng chưa đủ ngày được báo trong "skipped";
   * đọc action.yml của bản mới: phải chạy node>=24 (hoặc composite/docker), còn đủ mọi input (`with:`)
     và output (`steps.<id>.outputs.<name>`) mà workflow đang dùng; không đạt -> giữ bản cũ và báo lại;
   * thay SHA + chú thích phiên bản trong mọi workflow.
 In ra JSON {"updated": [...], "skipped": [...]} và sửa file tại chỗ.
 """
-import glob, json, re, subprocess, urllib.request
+import datetime, glob, json, os, re, subprocess, urllib.request
 import yaml
 
 USES = re.compile(r"uses:\s*([\w.-]+/[\w.-]+)@([0-9a-f]{40})\s*#\s*(v\d+\.\d+\.\d+)")
@@ -16,7 +18,31 @@ TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 FILES = sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/workflows/*.yaml"))
 
 
-def latest_tag(repo):
+MIN_AGE_DAYS = 7
+
+
+def version(tag):
+    return tuple(int(x) for x in TAG.match(tag).groups())
+
+
+def release_age(repo, tag):
+    """Days since the release was published; None for a pre-release, or when there is no release or no answer."""
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", headers={"Accept": "application/vnd.github+json"})
+    if os.environ.get("GH_TOKEN"):
+        req.add_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            rel = json.load(r)
+        if rel["draft"] or rel["prerelease"]:
+            return None
+        at = datetime.datetime.fromisoformat(rel["published_at"].replace("Z", "+00:00"))
+        return (datetime.datetime.now(datetime.timezone.utc) - at).total_seconds() / 86400
+    except Exception:
+        return None
+
+
+def newer_tags(repo, current):
+    """[(tag, commit SHA)] of the releases above `current`, newest first."""
     out = subprocess.check_output(["git", "ls-remote", "--tags", f"https://github.com/{repo}"], text=True, timeout=60)
     shas, peeled = {}, {}
     for line in out.splitlines():
@@ -26,11 +52,8 @@ def latest_tag(repo):
             peeled[name[:-3]] = sha
         else:
             shas[name] = sha
-    tags = [t for t in shas if TAG.match(t)]
-    if not tags:
-        return None, None
-    best = max(tags, key=lambda t: tuple(int(x) for x in TAG.match(t).groups()))
-    return best, peeled.get(best, shas[best])   # tag annotated -> lấy commit đã "peel"
+    tags = sorted((t for t in shas if TAG.match(t) and version(t) > version(current)), key=version, reverse=True)
+    return [(t, peeled.get(t, shas[t])) for t in tags]   # tag annotated -> lấy commit đã "peel"
 
 
 def action_meta(repo, sha):
@@ -71,10 +94,15 @@ def main():
             found[repo] = (sha, ver)
     updated, skipped = [], []
     for repo, (sha, ver) in sorted(found.items()):
-        tag, new_sha = latest_tag(repo)
+        tag = new_sha = None
+        for t, t_sha in newer_tags(repo, ver)[:10]:
+            age = release_age(repo, t)
+            if age is not None and age >= MIN_AGE_DAYS:
+                tag, new_sha = t, t_sha
+                break
+            skipped.append({"action": repo, "to": t, "reason": "no published release found" if age is None else
+                            "released %.1f days ago, waiting for %d" % (age, MIN_AGE_DAYS)})
         if not tag or new_sha == sha:
-            continue
-        if tuple(int(x) for x in TAG.match(tag).groups()) <= tuple(int(x) for x in TAG.match(ver).groups()):
             continue
         meta = action_meta(repo, new_sha)
         if not meta:

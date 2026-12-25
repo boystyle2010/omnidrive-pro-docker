@@ -226,7 +226,7 @@ The workflows in this repository keep the image up to date by themselves and com
 | :--- | :--- | :--- |
 | Alpine base and **Alpine security patches** (Samba, OpenSSH, vsftpd, OpenSSL…) | daily | A fingerprint of the package versions changes → image rebuilt with `apk upgrade` for `amd64` + `arm64`, patch release |
 | **Web UI libraries** (`vendor-fetch.sh`: Ace, marked, DOMPurify, js-yaml, JSZip, pdf.js, xterm.js) | daily | Checksum-verified against npm, then a headless-browser test opens the real UI. If the newest major fails, the newest version of the same major is tried; if that fails too, nothing changes |
-| **GitHub Actions** used by the workflows (pinned by commit SHA) | weekly (Monday) | Only updated when the new release runs on Node.js 24+ and still has every input/output the workflows use |
+| **GitHub Actions** used by the workflows (pinned by commit SHA) | weekly (Monday) | Only updated when the new release is at least 7 days old, runs on Node.js 24+ and still has every input/output the workflows use |
 
 **Version numbers.** The first number is never raised automatically (it only changes by hand, for a rewrite). New Alpine release (about twice a year) → second number (`1.1.x` → `1.2.0`). Every other release (push to `main`, Alpine security patches, Web UI libraries) → last number (`1.1.25` → `1.1.26`). Test builds from the `beta` / `dev` branches are `X.Y.Z-beta.N` / `X.Y.Z-dev.N` and never replace `:latest`.
 

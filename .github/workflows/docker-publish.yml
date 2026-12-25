@@ -20,11 +20,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-publish-release:
-    name: "🚀 OmniDrive Pro Docker CI/CD"
+  # What is new, is there something to release? Cheap: the daily run usually ends here.
+  plan:
+    name: "🔍 Plan"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]')
+    permissions:
+      contents: read
+    outputs:
+      cur_alpine: ${{ steps.check.outputs.cur_alpine }}
+      cur_app: ${{ steps.check.outputs.cur_app }}
+      latest_alpine: ${{ steps.check.outputs.latest_alpine }}
+      go_ver: ${{ steps.check.outputs.go_ver }}
+      samba_ver: ${{ steps.check.outputs.samba_ver }}
+      openssh_ver: ${{ steps.check.outputs.openssh_ver }}
+      vsftpd_ver: ${{ steps.check.outputs.vsftpd_ver }}
+      new_app: ${{ steps.check.outputs.new_app }}
+      upstream_changed: ${{ steps.check.outputs.upstream_changed }}
+      pkgs_changed: ${{ steps.check.outputs.pkgs_changed }}
+      latest_fp: ${{ steps.check.outputs.latest_fp }}
+      need_version_bump: ${{ steps.check.outputs.need_version_bump }}
+      should_build: ${{ steps.check.outputs.should_build }}
+      update_type: ${{ steps.check.outputs.update_type }}
+      image: ${{ steps.check.outputs.image }}
+      vendor_changed: ${{ steps.vendor.outputs.vendor_changed }}
+      vendor_notes: ${{ steps.vendor.outputs.vendor_notes }}
+      vendor_b64: ${{ steps.vendor_file.outputs.vendor_b64 }}
     steps:
       - name: "📥 1. Checkout Repository"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,9 +54,23 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
 
+      - name: "🧭 1b. Is this commit still the newest one on main?"
+        # A run that waited in the queue starts from an old commit: it would build a version again that is already out
+        run: |
+          git fetch -q --no-tags origin main
+          if [ "$(git rev-parse FETCH_HEAD)" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::main has a newer commit than this run. Its own run (or the next scheduled one, or 'Run workflow') releases it."
+            exit 1
+          fi
+
       - name: "🧩 2a. Update & Test Web UI Libraries (vendor-fetch.sh)"
         id: vendor
         run: bash .github/scripts/vendor_auto_update.sh
+
+      - name: "🧩 2b. Hand the new vendor-fetch.sh to the tests and the build"
+        id: vendor_file
+        if: steps.vendor.outputs.vendor_changed == 'true'
+        run: echo "vendor_b64=$(base64 -w0 vendor-fetch.sh)" >> "$GITHUB_OUTPUT"
 
       - name: "🔍 2. Check Alpine Base & Protocol Engines (Multi-Arch Verified)"
         id: check
@@ -107,21 +143,16 @@ jobs:
           NEED_VERSION_BUMP="false"
           UPDATE_TYPE="⏸️ Up-to-date"
 
-          CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
-          PREV_APP=$(git show HEAD~1:Dockerfile 2>/dev/null | grep -E '^ARG APP_VERSION=' | cut -d'=' -f2 | tr -d '" \r\n' || echo "")
+          STATE=$(bash .github/scripts/release_state.sh)
+          echo "Compared with the last release: ${STATE}"
 
           # Version rules (the first number is never raised by the workflow; change it by hand for a rewrite):
           #   minor (1.1.x -> 1.2.0): new Alpine release (about twice a year)
-          #   patch (1.1.25 -> 1.1.26): every push to main, Alpine security patches, Web UI libraries
-          # A push that changes APP_VERSION itself keeps that version (no extra bump on top of it).
-          MANUAL_VER="false"
-          if [ "${{ github.event_name }}" = "push" ] && [ -n "$PREV_APP" ] && [ "$PREV_APP" != "$CUR_APP" ]; then
-            MANUAL_VER="true"
-          fi
-
-          if [ "$MANUAL_VER" = "true" ]; then
+          #   patch (1.1.25 -> 1.1.26): changes on main, Alpine security patches, Web UI libraries
+          # A version without a release (APP_VERSION set by hand, or its release did not finish) is released as it is.
+          if [ "$STATE" = "new" ]; then
             NEED_VERSION_BUMP="true"
-            UPDATE_TYPE="✍️ Version set by hand (\`${PREV_APP}\` ➡️ \`${CUR_APP}\`)"
+            UPDATE_TYPE="✍️ Version without a release yet (\`${CUR_APP}\`)"
           elif [ "$CUR_ALPINE" != "$LATEST_ALPINE" ]; then
             NEW_APP="${MAJOR}.$((MINOR + 1)).0"
             NEED_VERSION_BUMP="true"
@@ -130,7 +161,7 @@ jobs:
             NEW_APP="${MAJOR}.${MINOR}.$((PATCH + 1))"
             NEED_VERSION_BUMP="true"
             UPDATE_TYPE="🛡️ PATCH Release (Alpine security patches / Web UI libraries)"
-          elif [ "${{ github.event_name }}" = "push" ] && [ -n "$PREV_APP" ] && [ "$PREV_APP" = "$CUR_APP" ] && gh release view "v${CUR_APP}" >/dev/null 2>&1; then
+          elif [ "$STATE" = "changed" ] || { [ "$STATE" = "held" ] && [ "${{ github.event_name }}" != "schedule" ]; }; then
             NEW_APP="${MAJOR}.${MINOR}.$((PATCH + 1))"
             NEED_VERSION_BUMP="true"
             UPDATE_TYPE="🔧 PATCH Release (Code / Security Update)"
@@ -138,9 +169,8 @@ jobs:
 
           IMAGE_NAME=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           SHOULD_BUILD="false"
-          if [ "$NEED_VERSION_BUMP" = "true" ] || [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            SHOULD_BUILD="true"
-          elif ! gh release view "v${NEW_APP}" >/dev/null 2>&1; then
+          # A push alone is no reason to build: that would replace the image of a version people already have
+          if [ "$NEED_VERSION_BUMP" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             SHOULD_BUILD="true"
           fi
 
@@ -162,24 +192,60 @@ jobs:
             echo "image=ghcr.io/${IMAGE_NAME}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: "📝 3. Update Dockerfile, Clean Changelog & README Badges"
-        if: steps.check.outputs.should_build == 'true'
+      - name: "📋 2c. Result"
         env:
-          CUR_ALPINE: ${{ steps.check.outputs.cur_alpine }}
-          CUR_APP: ${{ steps.check.outputs.cur_app }}
-          LATEST_ALPINE: ${{ steps.check.outputs.latest_alpine }}
-          GO_VER: ${{ steps.check.outputs.go_ver }}
-          SAMBA_VER: ${{ steps.check.outputs.samba_ver }}
-          OPENSSH_VER: ${{ steps.check.outputs.openssh_ver }}
-          VSFTPD_VER: ${{ steps.check.outputs.vsftpd_ver }}
-          NEW_APP: ${{ steps.check.outputs.new_app }}
-          UPSTREAM_CHANGED: ${{ steps.check.outputs.upstream_changed }}
-          NEED_VERSION_BUMP: ${{ steps.check.outputs.need_version_bump }}
-          IMAGE: ${{ steps.check.outputs.image }}
-          PKGS_CHANGED: ${{ steps.check.outputs.pkgs_changed }}
-          LATEST_FP: ${{ steps.check.outputs.latest_fp }}
-          VENDOR_CHANGED: ${{ steps.vendor.outputs.vendor_changed }}
-          VENDOR_NOTES: ${{ steps.vendor.outputs.vendor_notes }}
+          RESULT: "${{ steps.check.outputs.update_type }} · v${{ steps.check.outputs.cur_app }} → v${{ steps.check.outputs.new_app }} · build: ${{ steps.check.outputs.should_build }}"
+        run: printf '%s\n' "$RESULT" >> "$GITHUB_STEP_SUMMARY"
+
+  # Nothing is built, pushed or committed when a test fails
+  tests:
+    needs: plan
+    if: needs.plan.outputs.should_build == 'true'
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+    with:
+      vendor_b64: ${{ needs.plan.outputs.vendor_b64 }}
+
+  release:
+    name: "🚀 Build, publish & release"
+    needs: [ plan, tests ]
+    if: needs.plan.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: "📥 1. Checkout Repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: "🧩 2. Web UI libraries of this release"
+        if: needs.plan.outputs.vendor_b64 != ''
+        env:
+          VENDOR_B64: ${{ needs.plan.outputs.vendor_b64 }}
+        run: printf '%s' "$VENDOR_B64" | base64 -d > vendor-fetch.sh
+
+      - name: "📝 3. Update Dockerfile, Clean Changelog & README Badges"
+        env:
+          CUR_ALPINE: ${{ needs.plan.outputs.cur_alpine }}
+          CUR_APP: ${{ needs.plan.outputs.cur_app }}
+          LATEST_ALPINE: ${{ needs.plan.outputs.latest_alpine }}
+          GO_VER: ${{ needs.plan.outputs.go_ver }}
+          SAMBA_VER: ${{ needs.plan.outputs.samba_ver }}
+          OPENSSH_VER: ${{ needs.plan.outputs.openssh_ver }}
+          VSFTPD_VER: ${{ needs.plan.outputs.vsftpd_ver }}
+          NEW_APP: ${{ needs.plan.outputs.new_app }}
+          UPSTREAM_CHANGED: ${{ needs.plan.outputs.upstream_changed }}
+          NEED_VERSION_BUMP: ${{ needs.plan.outputs.need_version_bump }}
+          IMAGE: ${{ needs.plan.outputs.image }}
+          PKGS_CHANGED: ${{ needs.plan.outputs.pkgs_changed }}
+          LATEST_FP: ${{ needs.plan.outputs.latest_fp }}
+          VENDOR_CHANGED: ${{ needs.plan.outputs.vendor_changed }}
+          VENDOR_NOTES: ${{ needs.plan.outputs.vendor_notes }}
         run: |
           set -e
           sed -i "s|^ARG ALPINE_VERSION=.*|ARG ALPINE_VERSION=${LATEST_ALPINE}|" Dockerfile
@@ -194,7 +260,6 @@ jobs:
             sed -i -E "s#badge/alpine(%20|_| )base-[0-9][0-9.]*-#badge/alpine\1base-${LATEST_ALPINE}-#g" README.md
           fi
 
-          CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
           # An entry for this version written by hand is kept. (Not "the last commit touched CHANGELOG.md": the last
           # commit is often the release commit of the run before, so every second release got no entry.)
           MANUAL_CHANGELOG=$(grep -qxF "## ${NEW_APP}" CHANGELOG.md 2>/dev/null && echo "true" || echo "false")
@@ -216,32 +281,18 @@ jobs:
             NOTES_LINES=""
             if [ "$UPSTREAM_CHANGED" = "true" ]; then
               NOTES_LINES="- **Upstream Base & Engines:** Refreshed Alpine (\`${LATEST_ALPINE}\`), Samba (\`${SAMBA_VER}\`), OpenSSH (\`${OPENSSH_VER}\`), and vsftpd (\`${VSFTPD_VER}\`) with latest security patches."
-            else
-              COMMIT_MSG=$(git log -1 --pretty=%s | tr -d '"`')
-              # Merge pull request: lấy tiêu đề commit thật của nhánh được merge thay vì "Merge pull request #..."
-              if git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
-                COMMIT_MSG=$(git log -1 --pretty=%s HEAD^2 | tr -d '"`')
-              fi
-              if [[ "$COMMIT_MSG" == *"[skip ci]"* ]]; then
-                # Scheduled run on top of a release / docs commit: the packages and libraries below are the news
-                [ "$PKGS_CHANGED" = "true" ] || [ "$VENDOR_CHANGED" = "true" ] || NOTES_LINES="- **Maintenance:** Rebuilt image."
-              elif [[ ! "$COMMIT_MSG" =~ ^(Add\ files\ via\ upload|Update\ |Create\ |Delete\ |Rename\ |Merge\ ) ]] && [ -n "$COMMIT_MSG" ]; then
-                NOTES_LINES="- **Update:** ${COMMIT_MSG}"
-              else
-                echo "$CHANGED_FILES" | grep -q 'entrypoint\.sh' && NOTES_LINES+="- **Security & Core Engine:** Hardened RBAC (\`admin\`/\`user\`), enforced \`allowed_users\`/\`read_only\` isolation, fixed FTP symlink access, and added graceful shutdown."$'\n'
-                echo "$CHANGED_FILES" | grep -q 'fancyindex/' && NOTES_LINES+="- **Web UI & IDE:** Refined FancyIndex interface, Cloud Code IDE, and client UX."$'\n'
-                echo "$CHANGED_FILES" | grep -q 'Dockerfile' && NOTES_LINES+="- **Container Image:** Updated multi-arch Dockerfile build and healthcheck."$'\n'
-                echo "$CHANGED_FILES" | grep -q 'docker-compose\.yml' && NOTES_LINES+="- **Compose Template:** Updated the example \`docker-compose.yml\` in the repository (your own compose file is never changed by an image update)."$'\n'
-                [ -z "$NOTES_LINES" ] && NOTES_LINES="- **Maintenance:** Stability improvements and multi-arch GHCR package sync."
-              fi
             fi
             NL=$'\n'
+            COMMITS=$(bash .github/scripts/release_commits.sh)
+            [ -n "$COMMITS" ] && NOTES_LINES="${NOTES_LINES:+${NOTES_LINES}${NL}}${COMMITS}"
             if [ "$PKGS_CHANGED" = "true" ] && [ "$UPSTREAM_CHANGED" != "true" ]; then
               NOTES_LINES="${NOTES_LINES:+${NOTES_LINES}${NL}}- **Security:** Rebuilt on the latest Alpine \`${LATEST_ALPINE}\` security updates (Samba \`${SAMBA_VER}\`, OpenSSH \`${OPENSSH_VER}\`, vsftpd \`${VSFTPD_VER}\`, OpenSSL)."
             fi
             if [ "$VENDOR_CHANGED" = "true" ] && [ -n "$VENDOR_NOTES" ]; then
               NOTES_LINES="${NOTES_LINES:+${NOTES_LINES}${NL}}${VENDOR_NOTES}"
             fi
+
+            [ -z "$NOTES_LINES" ] && NOTES_LINES="- **Maintenance:** Rebuilt image."
 
             BLOCK=$(cat <<EOF
           ## ${NEW_APP}
@@ -281,15 +332,12 @@ jobs:
           fi
 
       - name: "⚙️ 4a. Set up QEMU (Multi-Arch Support)"
-        if: steps.check.outputs.should_build == 'true'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: "⚙️ 4b. Set up Docker Buildx"
-        if: steps.check.outputs.should_build == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: "🔐 4c. Log in to GitHub Container Registry (GHCR)"
-        if: steps.check.outputs.should_build == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -298,7 +346,6 @@ jobs:
 
       - name: "🐳 4d. Build & Push Multi-Arch Image (amd64 + arm64) BEFORE Commit"
         id: build_push
-        if: steps.check.outputs.should_build == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -307,18 +354,17 @@ jobs:
           provenance: false
           sbom: false
           tags: |
-            ${{ steps.check.outputs.image }}:latest
-            ${{ steps.check.outputs.image }}:${{ steps.check.outputs.new_app }}
+            ${{ needs.plan.outputs.image }}:${{ needs.plan.outputs.new_app }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: "📤 5. Commit (Verified), Push & Update GitHub Release from CHANGELOG.md"
-        if: steps.check.outputs.should_build == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NEW_APP: ${{ steps.check.outputs.new_app }}
-          LATEST_ALPINE: ${{ steps.check.outputs.latest_alpine }}
-          IMAGE: ${{ steps.check.outputs.image }}
+          NEW_APP: ${{ needs.plan.outputs.new_app }}
+          VERSION: ${{ needs.plan.outputs.new_app }}
+          LATEST_ALPINE: ${{ needs.plan.outputs.latest_alpine }}
+          IMAGE: ${{ needs.plan.outputs.image }}
           DIGEST: ${{ steps.build_push.outputs.digest }}
         run: |
           set -e
@@ -328,128 +374,8 @@ jobs:
             sed -i "s|\(${IMAGE}:${NEW_APP}\`\).*|\1 (\`${DIGEST}\`)|" CHANGELOG.md
           fi
 
-          # Keep-alive (đặt tại .github/.keepalive để GITHUB_TOKEN được phép ghi)
-          LAST_COMMIT_TS=$(git log -1 --format=%ct || date +%s)
-          NOW_TS=$(date +%s)
-          DAYS_IDLE=$(( (NOW_TS - LAST_COMMIT_TS) / 86400 ))
-          if [ "$DAYS_IDLE" -ge 45 ]; then
-            mkdir -p .github
-            echo "Last automated keep-alive check: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" > .github/.keepalive
-          fi
-
-          # README.md carries the version badge: add it even when .github/.keepalive does not exist
-          git add Dockerfile CHANGELOG.md README.md vendor-fetch.sh
-          [ -f .github/.keepalive ] && git add .github/.keepalive
-
-          if ! git diff --staged --quiet; then
-            export COMMIT_MSG="chore(release): v${NEW_APP} (Alpine ${LATEST_ALPINE}) [skip ci]"
-
-            python3 - <<'PY'
-          import base64, json, os, subprocess, sys, time, urllib.request, urllib.error
-
-          token = os.environ["GH_TOKEN"]
-          repo = os.environ["GITHUB_REPOSITORY"]
-          msg = os.environ["COMMIT_MSG"]
-
-          raw = subprocess.check_output(["git", "diff", "--cached", "--no-renames", "--name-status", "-z"])
-          parts = [p for p in raw.split(b"\x00") if p]
-          additions, deletions = [], []
-          for i in range(0, len(parts), 2):
-              st = parts[i].decode("utf-8")
-              path = parts[i + 1].decode("utf-8")
-              if st == "D":
-                  deletions.append({"path": path})
-              else:
-                  with open(path, "rb") as f:
-                      b64 = base64.b64encode(f.read()).decode("ascii")
-                  additions.append({"path": path, "contents": b64})
-
-          if not additions and not deletions:
-              sys.exit(0)
-
-          file_changes = {}
-          if additions: file_changes["additions"] = additions
-          if deletions: file_changes["deletions"] = deletions
-
-          query = """
-          mutation($input: CreateCommitOnBranchInput!) {
-            createCommitOnBranch(input: $input) {
-              commit { oid url }
-            }
-          }
-          """
-          headers = {
-              "Authorization": f"Bearer {token}",
-              "Content-Type": "application/json",
-              "Accept": "application/vnd.github+json",
-              "User-Agent": "github-actions-verified-commit"
-          }
-
-          for attempt in range(1, 4):
-              ref_req = urllib.request.Request(f"https://api.github.com/repos/{repo}/git/ref/heads/main", headers=headers)
-              with urllib.request.urlopen(ref_req, timeout=20) as r:
-                  head_oid = json.loads(r.read().decode("utf-8"))["object"]["sha"]
-
-              payload = {
-                  "query": query,
-                  "variables": {
-                      "input": {
-                          "branch": {"repositoryNameWithOwner": repo, "branchName": "main"},
-                          "message": {"headline": msg},
-                          "fileChanges": file_changes,
-                          "expectedHeadOid": head_oid
-                      }
-                  }
-              }
-              gql_req = urllib.request.Request(
-                  "https://api.github.com/graphql",
-                  data=json.dumps(payload).encode("utf-8"),
-                  headers=headers,
-                  method="POST"
-              )
-              try:
-                  with urllib.request.urlopen(gql_req, timeout=30) as r:
-                      resp = json.loads(r.read().decode("utf-8"))
-                  if "errors" not in resp:
-                      c = resp["data"]["createCommitOnBranch"]["commit"]
-                      print(f"✅ Verified commit created: {c['oid']} ({c['url']})")
-                      sys.exit(0)
-                  print(f"⚠️ Attempt {attempt} GraphQL error: {resp['errors']}", file=sys.stderr)
-              except urllib.error.HTTPError as e:
-                  print(f"⚠️ Attempt {attempt} HTTP {e.code}: {e.read().decode('utf-8', 'ignore')}", file=sys.stderr)
-              time.sleep(attempt * 5)
-          sys.exit(1)
-          PY
-
-            git reset --hard HEAD
-            git fetch origin main
-            git checkout -B main origin/main
-          fi
-
-          TAG="v${NEW_APP}"
-          python3 - <<'PY' > /tmp/release_notes.md
-          import re
-          with open("CHANGELOG.md", "r", encoding="utf-8") as f:
-              text = f.read()
-          text = re.sub(r'^#\s+Changelog\s*', '', text, flags=re.I).strip()
-          first_section = text.split("\n---\n")[0].strip() if "\n---\n" in text else re.split(r'\n(?=##\s)', text)[0].strip()
-          print(first_section)
-          PY
-
-          git tag -f "${TAG}"
-          git push origin "${TAG}" --force
-
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release edit "${TAG}" \
-              --title "OmniDrive Pro Docker ${TAG}" \
-              --notes-file /tmp/release_notes.md \
-              --latest
-          else
-            gh release create "${TAG}" \
-              --title "OmniDrive Pro Docker ${TAG}" \
-              --notes-file /tmp/release_notes.md \
-              --latest
-          fi
+          export COMMIT_MSG="chore(release): v${NEW_APP} (Alpine ${LATEST_ALPINE}) [skip ci]"
+          bash .github/scripts/publish_release.sh
 
       - name: "📊 6. Execution Dashboard"
         if: always()
@@ -459,9 +385,9 @@ jobs:
 
           | Component | Previous | Latest | Status |
           | :--- | :--- | :--- | :--- |
-          | **App Version** | \`v${{ steps.check.outputs.cur_app }}\` | \`v${{ steps.check.outputs.new_app }}\` | ${{ steps.check.outputs.update_type }} |
-          | **Alpine Base** | \`${{ steps.check.outputs.cur_alpine }}\` | \`${{ steps.check.outputs.latest_alpine }}\` | ✅ Multi-Arch Verified |
-          | **Web Server** | — | \`Go ${{ steps.check.outputs.go_ver }}\` (built in) | ✅ Built |
-          | **Protocol Stack** | — | \`Samba ${{ steps.check.outputs.samba_ver }}\` • \`OpenSSH ${{ steps.check.outputs.openssh_ver }}\` • \`vsftpd ${{ steps.check.outputs.vsftpd_ver }}\` | ✅ Ready |
-          | **GHCR Publish** | — | \`${{ steps.check.outputs.image }}:${{ steps.check.outputs.new_app }}\` | ${{ steps.build_push.outcome == 'success' && '🟢 Published (amd64 + arm64)' || '⏭️ Skipped / Failed' }} |
+          | **App Version** | \`v${{ needs.plan.outputs.cur_app }}\` | \`v${{ needs.plan.outputs.new_app }}\` | ${{ needs.plan.outputs.update_type }} |
+          | **Alpine Base** | \`${{ needs.plan.outputs.cur_alpine }}\` | \`${{ needs.plan.outputs.latest_alpine }}\` | ✅ Multi-Arch Verified |
+          | **Web Server** | — | \`Go ${{ needs.plan.outputs.go_ver }}\` (built in) | ✅ Built |
+          | **Protocol Stack** | — | \`Samba ${{ needs.plan.outputs.samba_ver }}\` • \`OpenSSH ${{ needs.plan.outputs.openssh_ver }}\` • \`vsftpd ${{ needs.plan.outputs.vsftpd_ver }}\` | ✅ Ready |
+          | **GHCR Publish** | — | \`${{ needs.plan.outputs.image }}:${{ needs.plan.outputs.new_app }}\` | ${{ steps.build_push.outcome == 'success' && '🟢 Published (amd64 + arm64)' || '⏭️ Skipped / Failed' }} |
           EOF

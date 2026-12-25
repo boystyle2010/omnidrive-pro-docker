@@ -27,6 +27,8 @@ jobs:
 
       - name: "🔍 Check for new action releases (with compatibility check)"
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 -c "import yaml" 2>/dev/null || pip install --quiet pyyaml
@@ -61,4 +63,4 @@ jobs:
             exit 0
           fi
           # [skip ci]: chỉ đổi phiên bản action, không cần build lại các add-on
-          python3 .github/scripts/commit_to_main.py "ci: update GitHub Actions (${SUMMARY}) [skip ci]"
+          python3 .github/scripts/commit_to_main.py "ci: update GitHub Actions (${SUMMARY}) [skip ci]" .github/workflows

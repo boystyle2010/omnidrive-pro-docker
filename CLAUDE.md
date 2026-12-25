@@ -11,7 +11,7 @@ Ghi chú bàn giao cho phiên Claude mới. **Đọc `docs/PLAN.md` trước** (
 ## Chủ dự án & cách làm việc
 - Chủ repo **boystyle2010**: trả lời **tiếng Việt**, ngắn gọn, nói rõ đã test thật gì / chưa test gì; gửi ảnh Playwright 390×844, deviceScaleFactor 2.
 - Chủ repo dùng **iPhone (Safari)**: ưu tiên mobile; thư mục `.github/` bị ẩn trên iPhone → tài liệu để trong `docs/`.
-- Được push thẳng `main`. **Mỗi push `main` = CI tự tăng bản vá + build + tạo Release** (`.github/workflows/docker-publish.yml`, chỉ bỏ qua `README.md`). Thay đổi chỉ tài liệu → thêm `[skip ci]` vào commit. Không sửa tay `APP_VERSION` / `CHANGELOG.md` (bot quản lý). Không force-push.
+- Được push thẳng `main`. **Mỗi push `main` = CI tự tăng bản vá + build + tạo Release** (`.github/workflows/docker-publish.yml`, chỉ bỏ qua `README.md`). Test (`tests.yml`) chạy trước, trượt thì không build; `main` có commit mới trong lúc chạy thì lần chạy đó dừng, không commit, không đổi `:latest`. Thay đổi chỉ tài liệu → thêm `[skip ci]` vào commit. Không sửa tay `APP_VERSION` / `CHANGELOG.md` (bot quản lý). Không force-push.
 - Thử nghiệm: nhánh **`beta`** → image `:beta` (`.github/workflows/docker-beta.yml`, không Release, không đụng `:latest`). Push từ Claude: 2026-12-09 thấy CI tự chạy (run 17) — kiểm tra `actions/runs` trước, chỉ khi không có run mới chạy tay `gh api -X POST .../actions/workflows/docker-beta.yml/dispatches -f ref=beta` (tránh 2 bản beta). Mỗi bản beta: số = bản vá kế tiếp (`1.1.22-beta.N`, để AppManager thấy kênh BETA) + GitHub **pre-release** `v…-beta.N` có changelog (tiêu đề commit từ bản ổn định gần nhất; AppManager hiện nó; giữ 5 bản beta gần nhất) → tiêu đề commit trên `beta` phải dễ hiểu. Không tạo PR; chủ repo tự merge vào `main` khi thử xong.
 - Icon chỉ SVG, không emoji trong giao diện. Code / commit / changelog: tiếng Anh.
 
@@ -55,6 +55,7 @@ python3 .github/scripts/webdav_litmus.py   # WebDAV litmus (cần apt litmus)
 python3 .github/scripts/webdav_real_test.py   # WebDAV + API đăng nhập THẬT + rclone (cần thêm apt rclone)
 python3 .github/scripts/security_test.py   # đường dẫn / quyền share, danh sách gốc, khoá đăng nhập khi gửi song song
 bash .github/scripts/shutdown_test.sh   # dừng container (thêm đường dẫn run.sh của add-on để thử add-on)
+python3 .github/scripts/release_test.py   # script phát hành: trạng thái so với tag, changelog, commit lên main, thứ tự thẻ phiên bản → commit → latest → tag
 python3 .github/scripts/ftp_ports_test.py   # FTP_PASV_MAX_PORT + cổng FTP trong các file compose mẫu (biến và dải cổng mở phải trùng nhau)
 python3 .github/scripts/share_folders_test.py   # Shared folders + smb.conf (cần testparm: samba-common-bin)
 ```

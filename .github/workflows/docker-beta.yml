@@ -8,8 +8,7 @@ name: OmniDrive Pro Docker - Beta / dev image (branches beta, dev)
 # No version bump, no commit to main, ":latest" is never touched (that stays main-only).
 #
 # Branch "dev" (Go migration, docs/PLAN.md): same checks + build, image ":dev" (+ ":dev-<sha7>"), version
-# "<next patch>-dev.<run>", NO pre-release (AppManager / update checks never see it). The tests run the real web
-# server and API (Go, server/: "omnidrive" / "omnidrive api"), built here like in the image.
+# "<next patch>-dev.<run>", NO pre-release (AppManager / update checks never see it). tests.yml runs first.
 
 on:
   push:
@@ -28,7 +27,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tests:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   beta:
+    needs: tests
     name: "🧪 ${{ github.ref_name }} image"
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -38,48 +44,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      - name: "🔎 Checks (JS syntax, UI smoke test, Go server + API: navigation, WebDAV, sign-in tests)"
-        run: |
-          set -e
-          node --check fancyindex/odp-settings.js
-          node --check fancyindex/js/odp-app.js
-          node --check fancyindex/js/odp-editor.js
-          node --check fancyindex/js/odp-tools.js
-          bash -n entrypoint.sh
-          WORK="$(mktemp -d)"
-          bash vendor-fetch.sh "$WORK/vendor"
-          # Tailwind v4: fancyindex/tailwind.css as the image builds it (the tests serve fancyindex/ as it is)
-          TW_DIR="$WORK/tw" sh tailwind-build.sh
-          TW_DIR="$WORK/tw" python3 .github/scripts/tailwind_check.py
-          TW_DIR="$WORK/tw" node .github/scripts/css_dead.mjs   # no CSS declaration that can never apply
-          npm install --silent --no-save --prefix "$WORK/pw" playwright@1.65.1 >/dev/null
-          sudo apt-get update -qq   # a stale package index made "playwright install --with-deps" fail (fonts not found)
-          (cd "$WORK/pw" && npx --yes playwright install --with-deps chromium >/dev/null)
-          NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/vendor_smoke_test.py "$WORK/vendor"
-          # Web server + API (server/): format, vet, unit tests, then the binary every test below runs
-          (cd server && test -z "$(gofmt -l .)" && go vet ./... && go test ./... \
-            && CGO_ENABLED=0 go build -trimpath -o "$WORK/omnidrive" ./cmd/omnidrive)
-          export ODP_GO_BIN="$WORK/omnidrive"
-          # plain nginx only plays Home Assistant Ingress in nav_test (the Supervisor's Ingress is nginx too)
-          sudo apt-get install -y -qq nginx litmus rclone samba samba-common-bin smbclient >/dev/null
-          sudo systemctl stop nginx 2>/dev/null || true
-          # Navigation (open / Back / Forward / create / upload / rename / delete...), directly and through Ingress
-          PATH="$PATH:/usr/sbin" NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/nav_test.py "$WORK/vendor"
-          # Folder listings byte for byte as nginx fancyindex wrote them (the UI parses them) + HTTP behaviour
-          python3 .github/scripts/server_test.py "$WORK/vendor"
-          # WebDAV conformance (litmus, locks included) + copying a 300-file folder at the real rate limits
-          python3 .github/scripts/webdav_litmus.py
-          # WebDAV with the real sign-in / permission API (passwords, lockout, read-only / private shares, root lock)
-          # + a real sync client (rclone: copy, byte compare, sync, move, purge)
-          python3 .github/scripts/webdav_real_test.py
-          python3 .github/scripts/security_test.py
-          bash .github/scripts/shutdown_test.sh
-          /usr/bin/python3 .github/scripts/ftp_ports_test.py   # FTP_PASV_MAX_PORT and the ports of the sample compose files
-          # Settings -> Shared folders: on / off / read only through the API, then what WebDAV and smb.conf show
-          sudo systemctl stop smbd nmbd 2>/dev/null || true
-          # (root: it also starts a real smbd)
-          sudo env PATH="$PATH:/usr/sbin" ODP_GO_BIN="$ODP_GO_BIN" python3 .github/scripts/share_folders_test.py
 
       - name: "🏷️ Tags"
         id: meta
