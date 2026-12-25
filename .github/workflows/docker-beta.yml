@@ -75,6 +75,7 @@ jobs:
           python3 .github/scripts/webdav_real_test.py
           python3 .github/scripts/security_test.py
           bash .github/scripts/shutdown_test.sh
+          /usr/bin/python3 .github/scripts/ftp_ports_test.py   # FTP_PASV_MAX_PORT and the ports of the sample compose files
           # Settings -> Shared folders: on / off / read only through the API, then what WebDAV and smb.conf show
           sudo systemctl stop smbd nmbd 2>/dev/null || true
           # (root: it also starts a real smbd)

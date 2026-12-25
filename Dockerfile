@@ -88,7 +88,7 @@ RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
     CMD pgrep -f '^/usr/local/bin/omnidrive -' >/dev/null && pgrep -f '^/usr/local/bin/omnidrive api' >/dev/null || exit 1
 
-EXPOSE 8090 445 2222 2121 21000-21002
+EXPOSE 8090 445 2222 2121 21000-21009
 
 VOLUME ["/data", "/storage", "/backup", "/ssl"]
 

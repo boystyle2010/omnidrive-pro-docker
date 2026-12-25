@@ -94,7 +94,7 @@ hình) — các mục 1–3, 5, 5b, 6 dưới đây đã xong.
 ## Add-on hiện tại (đã đọc)
 
 - `omnidrive_pro/`: `config.yaml` (bản `6.0.0`, `ingress: true`, `ingress_port: 8099`, cổng 8090 / 445 / 2222 / 2121
-  / 21000–21002, `map:` `homeassistant_config`, `all_addon_configs`, `addons`, `backup`, `media`, `share`, `ssl`;
+  / 21000–21009, `map:` `homeassistant_config`, `all_addon_configs`, `addons`, `backup`, `media`, `share`, `ssl`;
   options: `unified_root`, `smb/sftp/ftp_enabled`, `ssl`, `certfile`, `keyfile`, `max_upload_size`, `fancy_ui`,
   `show_dotfiles`, `log_level`, `root_access`, `enable_terminal`, `lock_root`, `lan_ip`, `public_url`,
   `ftp_pasv_address`, `ftp_tls`, `trusted_proxies` (mặc định `172.30.33.0/24,127.0.0.1`), `share_zip_max_mb`,

@@ -38,7 +38,7 @@ This repository automatically tracks official **Alpine Linux** upstream releases
   - **WebDAV & Web UI (Port `8090`):** Full WebDAV Class 1 & 2 (locks, properties, ETags and conditional `If` headers, checked with the `litmus` test suite) for Cloudflare Tunnel, macOS Finder, Windows Explorer, iOS apps and Rclone. Large folders list fast (3000 files in about 20 ms), and a file locked by one client cannot be overwritten, moved or deleted (also as part of a folder) by another.
   - **SMB / Samba v3 (Port `445`):** Native network drive mounting for **iOS/iPadOS Files**, **macOS Finder (`smb://`)**, **Windows Explorer (`\\ip\`)**, and 4K media streaming to **Infuse / VLC**.
   - **SFTP Server (Port `2222`):** Encrypted SSH File Transfer Protocol for **Termius, Cyberduck, Transmit, FileZilla, WinSCP, and FE File Explorer**.
-  - **FTP Server (Port `2121`, Passive `21000–21002`):** High-speed LAN file transfers for network scanners, cameras, and standard FTP clients.
+  - **FTP Server (Port `2121`, Passive `21000–21009`):** High-speed LAN file transfers for network scanners, cameras, and standard FTP clients.
 - **Hybrid Dual-Auth & iOS Glass Login UI:** Replaces ugly browser Basic Auth popups with a sleek **iOS Glassmorphism Login Page (`login.html`)** featuring `HMAC-SHA256` 30-day session cookies, while seamlessly supporting HTTP Basic Auth in the background for native WebDAV clients.
 - **Full Host Filesystem & Auto-Mount Discovery:**
   - **Optional (opt-in):** mount `/` to `/host_root:rw` to inspect and edit **100% of your Linux server files** under `/host_system`.
@@ -74,7 +74,7 @@ This repository automatically tracks official **Alpine Linux** upstream releases
 > 1. **Change `OMNI_PASS`.** The default password is public, so the container **refuses to start** while any account still uses `changeme_strong_password` (the log says which one). Anyone who guessed it would get full file access (see [Security Notes](#-security-notes)).
 > 2. **Set `FTP_PASV_ADDRESS`** to your server's LAN IP *only if you use FTP* (find it with `hostname -I`). Not needed for Web UI, WebDAV, SMB or SFTP.
 > 3. **Terminal and full-host access are OFF by default** (`ENABLE_TERMINAL=false`, `/:/host_root` commented out). Enable them only if you understand the risk — see [Security Notes](#-security-notes).
-> 4. **Check that the ports are free** (`8090`, `445`, `2222`, `2121`, `21000-21002`). See [Troubleshooting](#-troubleshooting) if Docker reports `port is already allocated`.
+> 4. **Check that the ports are free** (`8090`, `445`, `2222`, `2121`, `21000-21009`). See [Troubleshooting](#-troubleshooting) if Docker reports `port is already allocated`.
 
 Create a `docker-compose.yml` file in an **empty folder** on your Linux server:
 
@@ -133,6 +133,9 @@ services:
       # Without it, FTP clients may hang when listing folders.
       # Not needed for Web UI, WebDAV, SMB or SFTP.
       # - FTP_PASV_ADDRESS=192.168.1.100
+      # Last FTP data port (21000-21009). Must match the range published under "ports" below: with the variable
+      # but without the ports FTP clients hang. Not set = 21002 (3 ports).
+      - FTP_PASV_MAX_PORT=21009
 
       # Reverse proxy / Cloudflare Tunnel / Nginx Proxy Manager users:
       # list the IP or subnet your proxy connects from (comma-separated) so the real
@@ -150,7 +153,7 @@ services:
       - "445:445"                 # SMB / Samba
       - "2222:2222"               # SFTP
       - "2121:2121"               # FTP control port
-      - "21000-21002:21000-21002" # FTP passive data ports
+      - "21000-21009:21000-21009" # FTP passive data ports: up to FTP_PASV_MAX_PORT (above), keep both the same
     volumes:
       # 1. OmniDrive Pro config, audit log & share links
       - ./data:/data
@@ -267,6 +270,8 @@ services:
       - ROOT_ACCESS=false
       # FTP only: set to your server's LAN IP (hostname -I), otherwise leave empty
       - FTP_PASV_ADDRESS=
+      # Last FTP data port: must match the ports 21000-21009 below
+      - FTP_PASV_MAX_PORT=21009
     labels:
       icon: https://raw.githubusercontent.com/boystyle2010/omnidrive-pro-docker/main/icon.png
       name: OmniDrive Pro
@@ -292,6 +297,27 @@ services:
         protocol: tcp
       - target: 21002
         published: "21002"
+        protocol: tcp
+      - target: 21003
+        published: "21003"
+        protocol: tcp
+      - target: 21004
+        published: "21004"
+        protocol: tcp
+      - target: 21005
+        published: "21005"
+        protocol: tcp
+      - target: 21006
+        published: "21006"
+        protocol: tcp
+      - target: 21007
+        published: "21007"
+        protocol: tcp
+      - target: 21008
+        published: "21008"
+        protocol: tcp
+      - target: 21009
+        published: "21009"
         protocol: tcp
     volumes:
       - type: bind
@@ -347,7 +373,8 @@ On first boot, OmniDrive Pro automatically generates `/data/options.json` from y
 | `SMB_ENABLED` | `true` | Enable or disable the built-in Samba server (`445/tcp`). |
 | `SFTP_ENABLED` | `true` | Enable or disable the built-in OpenSSH SFTP server (`2222/tcp`). |
 | `FTP_ENABLED` | `true` | Enable or disable the built-in `vsftpd` server (`2121/tcp`). |
-| `FTP_PASV_ADDRESS`| *(empty)* | Host LAN IP address for FTP Passive data connections (`21000-21002`). **Required for FTP only.** Use the IP your FTP client connects to (LAN IP, or Tailscale IP when connecting over Tailscale). Give the server a static IP / DHCP reservation so it does not change. |
+| `FTP_PASV_ADDRESS`| *(empty)* | Host LAN IP address for FTP Passive data connections. **Required for FTP only.** Use the IP your FTP client connects to (LAN IP, or Tailscale IP when connecting over Tailscale). Give the server a static IP / DHCP reservation so it does not change. |
+| `FTP_PASV_MAX_PORT` | `21002` | Last FTP data port, `21000` to `21009`. Every running transfer or folder listing needs one port of `21000`–`FTP_PASV_MAX_PORT`. **Publish exactly this range:** a variable higher than the published ports makes FTP clients hang, published ports without the variable are only unused. The sample compose files use `21009` with ten ports; an older compose file without the variable keeps its three ports. Any other value: warning in the log and `21002`. |
 | `MAX_UPLOAD_SIZE` | `0` | Max upload size (`0` = unlimited). |
 | `SHOW_DOTFILES` | `true` | Show hidden files and folders starting with `.` (e.g., `.env`, `.gitignore`). |
 | `ROOT_ACCESS` | `false` | `false`: Web UI file operations, WebDAV, SMB, FTP, the Terminal and zip/share jobs act as the normal user **`omnidrive`** (`PUID:PGID`) and can only touch what that user may touch. `true`: they act as **root** (full file-manager power, can manage any file, e.g. a mounted `/DATA` or the whole host). `RUN_AS_ROOT` is still accepted as the old name. |
@@ -410,7 +437,8 @@ OmniDrive Pro is powerful by design, so please harden it before exposing it beyo
 | Port `445` already in use (CasaOS / ZimaOS / host Samba) | The host's own Samba owns port 445. Either stop it (`sudo systemctl disable --now smbd nmbd`) or map SMB to another port, e.g. `"4450:445"`, and connect with `smb://<SERVER_IP>:4450/OmniDrive`. |
 | `No services to build` | Your compose file has no `build:` section. That is normal: the image is pulled, not built. Use `docker compose pull && docker compose up -d`. |
 | I changed the compose file on GitHub but nothing changed on my server | `docker-compose.yml` is a **local file**. Pulling a new image does not update it. Edit the file on your server (or re-download it) and run `docker compose up -d`. |
-| FTP connects but folder listing hangs or times out | `FTP_PASV_ADDRESS` is missing or wrong. Set it to the IP your client connects to and recreate the container. Also make sure ports `21000-21002` are open in your firewall. |
+| FTP connects but folder listing hangs or times out | `FTP_PASV_ADDRESS` is missing or wrong. Set it to the IP your client connects to and recreate the container. Also make sure the FTP data ports (`21000` up to `FTP_PASV_MAX_PORT`) are published in your compose file and open in your firewall: `docker logs omnidrive-pro` shows the range in use. |
+| FTP works, but fails when several files are transferred at once (`500 OOPS: vsf_sysutil_bind`) | All FTP data ports are in use; an older compose file has only three. Publish `"21000-21009:21000-21009"` **and** set `FTP_PASV_MAX_PORT=21009`, then run `docker compose up -d`. vsftpd picks ports at random, so with about seven of the ten in use it may already refuse one more. |
 | Rename / Duplicate / Move does nothing | Update to the latest image (`docker compose pull && docker compose up -d`) and hard-refresh the browser. If a toast like `Rename failed (502)` appears, check `docker logs omnidrive-pro` and your reverse proxy: it must forward the original `Host` header. |
 | A WebDAV app reports `423 Locked` | Another app (or another device) holds a lock on that file, or on a file inside the folder you are deleting / moving. Close the file in the other app; locks also expire by themselves after their timeout. |
 | Terminal button is missing | The Web Terminal is disabled by default. Set `ENABLE_TERMINAL=true` in `docker-compose.yml` and recreate the container (`docker compose up -d`). |

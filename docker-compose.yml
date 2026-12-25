@@ -46,6 +46,9 @@ services:
       # Connect Hub & FTP Passive: đặt IP LAN của máy chủ Docker (và tên miền Cloudflare nếu có)
       # - LAN_IP=192.168.1.100
       # - FTP_PASV_ADDRESS=192.168.1.100
+      # Cổng dữ liệu FTP cuối cùng (21000-21009). Phải trùng với dải cổng mở ở mục "ports" bên dưới:
+      # đặt biến này mà không mở đủ cổng thì FTP client sẽ bị treo. Không đặt = 21002 (3 cổng).
+      - FTP_PASV_MAX_PORT=21009
       # - PUBLIC_URL=https://drive.example.com
 
       # Reverse proxy / Cloudflare Tunnel: IP hoặc dải IP proxy tin cậy để lấy đúng IP thật của client
@@ -80,7 +83,7 @@ services:
       - "445:445"                 # SMB / Samba
       - "2222:2222"               # SFTP (Chỉ Admin)
       - "2121:2121"               # FTP control port (Chỉ Admin)
-      - "21000-21002:21000-21002" # FTP passive data ports
+      - "21000-21009:21000-21009" # FTP passive data ports: up to FTP_PASV_MAX_PORT (above), keep both the same
     volumes:
       - ./data:/data
       - ./ssl:/ssl

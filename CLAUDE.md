@@ -55,6 +55,7 @@ python3 .github/scripts/webdav_litmus.py   # WebDAV litmus (cần apt litmus)
 python3 .github/scripts/webdav_real_test.py   # WebDAV + API đăng nhập THẬT + rclone (cần thêm apt rclone)
 python3 .github/scripts/security_test.py   # đường dẫn / quyền share, danh sách gốc, khoá đăng nhập khi gửi song song
 bash .github/scripts/shutdown_test.sh   # dừng container (thêm đường dẫn run.sh của add-on để thử add-on)
+python3 .github/scripts/ftp_ports_test.py   # FTP_PASV_MAX_PORT + cổng FTP trong các file compose mẫu (biến và dải cổng mở phải trùng nhau)
 python3 .github/scripts/share_folders_test.py   # Shared folders + smb.conf (cần testparm: samba-common-bin)
 ```
 Không build được image trong sandbox (apk Alpine bị chặn) → giao diện thử bằng server giả phục vụ header + bảng fancyindex giả + footer.

@@ -166,6 +166,13 @@ MAX_UPLOAD=$(cfg_val '.max_upload_size // "0"')
 FANCY_UI=$(cfg_val '.fancy_ui // true')
 SHOW_DOTFILES=$(cfg_val '.show_dotfiles // true')
 PASV_ADDRESS="${FTP_PASV_ADDRESS:-${LAN_IP:-}}"
+# Last FTP data port. The container cannot see which ports are published: without the variable only the three every
+# older compose file publishes are used, a client that is sent to an unpublished port hangs.
+PASV_MAX_PORT="${FTP_PASV_MAX_PORT:-21002}"
+if ! [[ "$PASV_MAX_PORT" =~ ^2100[0-9]$ ]]; then
+    log_warn "FTP_PASV_MAX_PORT must be a number from 21000 to 21009 (got '${PASV_MAX_PORT}'): using 21002."
+    PASV_MAX_PORT=21002
+fi
 
 # 1b. Privilege mode (ROOT_ACCESS=false dùng PUID:PGID; ROOT_ACCESS=true dùng root)
 RUN_AS_ROOT_VAL="${ROOT_ACCESS:-${RUN_AS_ROOT:-false}}"
@@ -524,7 +531,7 @@ userlist_deny=NO
 userlist_file=/etc/vsftpd/allowed_users
 pasv_enable=YES
 pasv_min_port=21000
-pasv_max_port=21002
+pasv_max_port=${PASV_MAX_PORT}
 seccomp_sandbox=NO
 delay_failed_login=5
 max_login_fails=3
@@ -573,7 +580,7 @@ EOF
     fi
     supervise "FTP (vsftpd)" 1 vsftpd /etc/vsftpd/vsftpd.conf
     VSFTPD_PID=$SUPERVISE_PID
-    log_info "Protocol [FTP] active on port 2121 (Passive ports: 21000-21002)"
+    log_info "Protocol [FTP] active on port 2121 (Passive ports: 21000-${PASV_MAX_PORT}, publish exactly these)"
 fi
 
 # 7. SSL/TLS for WebDAV & Web UI (the web server gets the files in step 10)
