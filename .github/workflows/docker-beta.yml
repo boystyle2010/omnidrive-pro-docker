@@ -62,7 +62,7 @@ jobs:
             && CGO_ENABLED=0 go build -trimpath -o "$WORK/omnidrive" ./cmd/omnidrive)
           export ODP_GO_BIN="$WORK/omnidrive"
           # plain nginx only plays Home Assistant Ingress in nav_test (the Supervisor's Ingress is nginx too)
-          sudo apt-get install -y -qq nginx litmus rclone samba-common-bin >/dev/null
+          sudo apt-get install -y -qq nginx litmus rclone samba samba-common-bin smbclient >/dev/null
           sudo systemctl stop nginx 2>/dev/null || true
           # Navigation (open / Back / Forward / create / upload / rename / delete...), directly and through Ingress
           PATH="$PATH:/usr/sbin" NODE_PATH="$WORK/pw/node_modules" python3 .github/scripts/nav_test.py "$WORK/vendor"
@@ -76,7 +76,9 @@ jobs:
           python3 .github/scripts/security_test.py
           bash .github/scripts/shutdown_test.sh
           # Settings -> Shared folders: on / off / read only through the API, then what WebDAV and smb.conf show
-          PATH="$PATH:/usr/sbin" python3 .github/scripts/share_folders_test.py
+          sudo systemctl stop smbd nmbd 2>/dev/null || true
+          # (root: it also starts a real smbd)
+          sudo env PATH="$PATH:/usr/sbin" ODP_GO_BIN="$ODP_GO_BIN" python3 .github/scripts/share_folders_test.py
 
       - name: "🏷️ Tags"
         id: meta

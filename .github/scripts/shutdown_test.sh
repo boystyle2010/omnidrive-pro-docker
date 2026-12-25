@@ -33,5 +33,20 @@ for times in 1 3 1 3; do
     if [ "$(wc -l < "$PIDS")" = 4 ] && [ -z "$left" ] && [ "$n" = 1 ] && [ "$ms" -lt 4000 ]; then echo "  ok   TERM x$times: stopped in $ms ms, nothing left"
     else echo "  FAIL TERM x$times: $ms ms, cleanup ran $n time(s), still running:${left:- none}"; tail -3 "$D/out"; bad=1; fi
 done
+# A service that keeps crashing: TERM comes while supervise() waits before the next start (first pause 4 s, up to 60 s)
+{ sed '/^supervise smbd 1/,$d' "$D/run.sh"
+  echo 'supervise crashing 1 false; SMBD_PID=$SUPERVISE_PID; sleep 1000 & WEB_PID=$!; echo $$ > "$PIDS.main"; wait "$WEB_PID"'; } > "$D/crash.sh"
+for times in 1 2; do
+    export PIDS="$D/pids.crash$times"
+    setsid bash "$D/crash.sh" > "$D/out" 2>&1 < /dev/null &
+    for _ in $(seq 60); do grep -q "restarting in" "$D/out" 2>/dev/null && [ -s "$PIDS.main" ] && break; sleep 0.05; done
+    sleep 0.2; M=$(cat "$PIDS.main"); S0=$(date +%s%N)
+    for _ in $(seq "$times"); do kill -TERM "$M" 2>/dev/null; sleep 0.05; done
+    for _ in $(seq 160); do alive "$M" || break; sleep 0.05; done
+    ms=$(( ($(date +%s%N) - S0) / 1000000 )); sleep 0.1; left=$(pgrep -r R,S,D -s "$M" | tr '\n' ' ')
+    n=$(grep -c "Shutting down" "$D/out")
+    if grep -q "restarting in" "$D/out" && [ -z "$left" ] && [ "$n" = 1 ] && [ "$ms" -lt 2000 ]; then echo "  ok   crashing service, TERM x$times: stopped in $ms ms, nothing left"
+    else echo "  FAIL crashing service, TERM x$times: $ms ms, cleanup ran $n time(s), still running: ${left:-none}"; tail -3 "$D/out"; bad=1; [ -z "$left" ] || kill -9 $left; fi
+done
 [ $bad = 0 ] && echo "SHUTDOWN TEST PASSED" || echo "SHUTDOWN TEST FAILED"
 exit $bad

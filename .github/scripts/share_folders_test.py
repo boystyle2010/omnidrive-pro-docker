@@ -138,6 +138,8 @@ def run(work, disk, cfg):
     check("backup file on disk", open(os.path.join(disk, "backup", "b.txt"), "rb").read() == b"b")
     set_share(adm, "docs", False)
 
+    bad_shares(adm, cfg, disk)
+
     print("options.json")
     c = json.load(open(cfg))
     check("users kept", [u["username"] for u in c["users"]] == ["admin", "alice", "carol"], c.get("users"))
@@ -152,6 +154,88 @@ def run(work, disk, cfg):
     return c
 
 
+BAD_SHARES = [   # (entry, part of the reason); none of them may be served, the rest must stay as they are
+    ({"name": "omnidrive"}, "reserved"), ({"name": " OmniDrive "}, "reserved"), ({"name": "GLOBAL"}, "reserved"),
+    ({"name": "homes"}, "reserved"), ({"name": "printers"}, "reserved"), ({"name": "MEDIA"}, "same name"),
+    ({"name": ""}, "name is empty"), ({"name": None}, "name is empty"), ({"name": ".."}, "name is empty"),
+    ({"name": "x]\n[OmniDrive"}, "name is empty"), ({"name": "a/b"}, "name is empty"),
+    ({"name": "nopath", "path": ""}, "path is empty"), ({"name": "nullpath", "path": None}, "path is empty"),
+    ({"name": "relative", "path": "media"}, "path is empty"), ({"name": "inject", "path": "/x\n   wide links = yes"}, "path is empty"),
+]
+
+
+def share_list_fn():
+    src = open(os.path.join(N.ROOT, "entrypoint.sh"), encoding="utf-8").read()
+    return re.search(r"^share_list\(\) \{\n.*?^\}\n", src, flags=re.M | re.S).group(0)
+
+
+def bad_shares(adm, cfg, disk):
+    """The web side (skippedShares in api_store.go) and share_list() in entrypoint.sh drop the same entries."""
+    print("Names / paths that cannot be shared")
+    before = open(cfg).read()
+    c = json.loads(before)
+    c["shares"] = [s for s in c["shares"] if s["name"] == "media"] + [dict({"path": os.path.join(disk, "docs")}, **s) for s, _ in BAD_SHARES]
+    c["shares"].append({"name": "Media", "path": os.path.join(disk, "docs"), "enabled": False})
+    json.dump(c, open(cfg, "w"))
+    r = subprocess.run(["bash", "-c", "CONFIG_PATH=%s\n%s\nshare_list" % (cfg, share_list_fn())], capture_output=True, text=True)
+    lines = r.stdout.strip().split("\n")
+    check("entrypoint: only media served", [l for l in lines if l.startswith("ok ")] == ["ok 0"], r.stdout + r.stderr)
+    skips = [l for l in lines if l.startswith("skip ")]
+    check("entrypoint: one line and the right reason for each", len(skips) == len(BAD_SHARES) and all(w in l for l, (_, w) in zip(skips, BAD_SHARES)), r.stdout)
+    st, _ = set_share(adm, "media", True, False)     # makes the API match the root links to the shares
+    st2, names = root_names()
+    check("web: only media (and /mnt/usb) at the root", st == 200 and st2 == 207 and names == {"media", "usb"}, (st, names))
+    st, data = set_share(adm, "Media", True)
+    check("turning on a second 'Media' -> refused, not saved", st == 400 and b"same name" in data and
+          json.load(open(cfg))["shares"][-1].get("enabled") is False, (st, data[:200]))
+    open(cfg, "w").write(before)
+    set_share(adm, "media", True, False)
+
+
+def real_smbd(work, conf_text, disk):
+    """A real smbd: a plain user must not read a file outside the share through a link (needs root, smbd, smbclient)."""
+    if os.geteuid() != 0 or not (shutil.which("smbd") and shutil.which("smbclient") and shutil.which("smbpasswd")):
+        print("  --   real smbd: skipped (needs root + samba + smbclient)")
+        return
+    print("Real smbd")
+    d, port = os.path.join(work, "smbd"), "18445"
+    for x in ("p", "l", "s", "c"):
+        os.makedirs(os.path.join(d, x))
+    os.makedirs("/run/samba", exist_ok=True)
+    own = "[global]\n   private dir = {0}/p\n   lock directory = {0}/l\n   state directory = {0}/s\n   cache directory = {0}/c\n   pid directory = {0}/l\n" \
+          "   smb ports = {1}\n   bind interfaces only = yes\n   interfaces = lo\n   log file = {0}/log\n   vfs objects =\n".format(d, port)
+    conf = os.path.join(d, "smb.conf")
+    open(conf, "w").write(conf_text.replace("[global]\n", own, 1))
+    made = []
+    try:
+        for u in ("admin", "alice"):
+            if subprocess.run(["id", u], capture_output=True).returncode:
+                subprocess.run(["useradd", "-M", u], check=True); made.append(u)
+            subprocess.run(["smbpasswd", "-c", conf, "-a", "-s", u], input="pw12345\npw12345\n", text=True, capture_output=True, check=True)
+        srv = subprocess.Popen(["smbd", "-s", conf, "--foreground", "--no-process-group"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+        def smb(user, share, cmd):
+            r = subprocess.run(["smbclient", "//127.0.0.1/" + share, "-p", port, "-U", user + "%pw12345", "-c", cmd],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            return r.stdout + r.stderr
+        for _ in range(50):
+            out = smb("alice", "media", "get in.txt -")
+            if "inside" in out:
+                break
+            time.sleep(0.1)
+        check("alice reads a file in media", "inside" in out, out)
+        for share, cmd in (("media", "get out/secret.txt -"), ("OmniDrive", "get out/secret.txt -"), ("OmniDrive", "ls")):
+            out = smb("alice", share, cmd)
+            check("alice: %s in %s refused" % (cmd, share), "NT_STATUS" in out and "topsecret" not in out, out)
+        out = smb("admin", "OmniDrive", "ls")
+        check("admin: OmniDrive still lists the shares", "media" in out and "NT_STATUS" not in out, out)
+        srv.terminate(); srv.wait(10)
+    finally:
+        for u in made:
+            subprocess.run(["userdel", u], capture_output=True)
+
+
 def smbconf(work, cfg, disk):
     print("smb.conf generator (wpro_smbconf.sh from entrypoint.sh)")
     body = entry_block("        cat <<'SMBCONF'", "SMBCONF")
@@ -161,7 +245,7 @@ def smbconf(work, cfg, disk):
     open(os.path.join(wp, "all_users.txt"), "w").write("admin alice carol\n")
     body = body.replace("/etc/samba/", etc + "/").replace("/data/wpro/", wp + "/").replace("/mnt/*", os.path.join(disk, "mnt") + "/*")
     head = "#!/bin/bash\nRUN_USER=root\nRUN_GROUP=root\nROOT_DIR=%s\nCONFIG_PATH=%s\nROOT_WRITABLE=no\nSMB_LOG_LEVEL=1\nSMB_APPLE=''\n" % (
-        os.path.join(work, "www"), cfg)
+        os.path.join(work, "www"), cfg) + share_list_fn()
     sh = os.path.join(work, "smbconf.sh")
     open(sh, "w").write(head + body + "\n")
     r = subprocess.run(["bash", sh], capture_output=True, text=True)
@@ -181,6 +265,19 @@ def smbconf(work, cfg, disk):
     check("[usb] admins only", "valid users = admin\n" in sec.get("usb", "") + "\n", sec.get("usb"))
     check("[backup] added, everyone", "valid users = admin alice carol" in sec.get("backup", ""), sec.get("backup"))
     check("usb only once (config share, not a second /mnt share)", conf.count("[usb]") == 1, conf.count("[usb]"))
+    good, c = open(cfg).read(), json.load(open(cfg))
+    c["shares"] = [dict({"path": os.path.join(disk, "media")}, **s) for s, _ in BAD_SHARES if s["name"] != "MEDIA"] + c["shares"]
+    json.dump(c, open(cfg, "w"))
+    os.makedirs(os.path.join(disk, "mnt", "Media")); os.makedirs(os.path.join(disk, "mnt", "omnidrive"))
+    subprocess.run(["bash", sh], capture_output=True)
+    bad = open(os.path.join(etc, "smb.conf")).read()
+    check("reserved / duplicate / broken entries and mounts: smb.conf unchanged", bad == conf, bad)
+    secret = os.path.join(work, "secret"); os.makedirs(secret)
+    open(os.path.join(secret, "secret.txt"), "w").write("topsecret")
+    open(os.path.join(disk, "media", "in.txt"), "w").write("inside")
+    os.symlink(secret, os.path.join(disk, "media", "out"))
+    real_smbd(work, bad, disk)
+    open(cfg, "w").write(good)
     c = json.load(open(cfg))
     for s in c["shares"]:
         if s["name"] == "media":

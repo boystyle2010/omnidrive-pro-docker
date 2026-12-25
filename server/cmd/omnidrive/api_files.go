@@ -1050,9 +1050,11 @@ type shareFolder struct {
 func (a *apiServer) shareFolders() []shareFolder {
 	out := []shareFolder{}
 	seenN, seenP := map[string]bool{}, map[string]bool{}
-	for _, s := range objList(a.config(), "shares") {
+	cfg := a.config()
+	skip := skippedShares(cfg)
+	for _, s := range objList(cfg, "shares") {
 		name := strings.TrimSpace(s.str("name", ""))
-		if name == "" || name == "host_system" {
+		if name == "" || name == "host_system" || skip[s] != "" {
 			continue
 		}
 		p := s.str("path", "")
@@ -1169,11 +1171,21 @@ func (a *apiServer) applyShareChange(name string, enabled, readOnly bool) (bool,
 		arr = append(arr, entry)
 	}
 	cfg.set("shares", arr)
+	skippedBefore := len(skippedShares(cfg))
 	entry.set("read_only", readOnly)
 	if enabled {
 		entry.del("enabled")
 	} else {
 		entry.set("enabled", false)
+	}
+	// Turned on, but it (or a later share of the same name) would then not be served
+	if skip := skippedShares(cfg); enabled && len(skip) > skippedBefore {
+		a.cfgMu.Unlock()
+		why := skip[entry]
+		if why == "" {
+			why = "another share has the same name (upper / lower case does not count)"
+		}
+		return false, "This folder cannot be shared: " + why
 	}
 	err := a.saveConfig(cfg)
 	a.cfgMu.Unlock()

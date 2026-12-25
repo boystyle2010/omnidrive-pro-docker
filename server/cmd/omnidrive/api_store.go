@@ -224,6 +224,57 @@ func allowedUsers(s *omap) []string {
 	return out
 }
 
+// smbReserved: names Samba (or the [OmniDrive] share of all folders) uses itself. A second [OmniDrive] section would
+// take over its "wide links = yes" and let plain users follow links out of the share.
+var smbReserved = map[string]bool{"global": true, "homes": true, "printers": true, "omnidrive": true}
+
+// skippedShares: the entries of "shares" that are turned on but not served, with the reason. Same rules as
+// share_list() in entrypoint.sh (links at the root, smb.conf): change both.
+func skippedShares(cfg *omap) map[*omap]string {
+	skip, seen := map[*omap]string{}, map[string]bool{}
+	for _, s := range objList(cfg, "shares") {
+		if !shareEnabled(s) {
+			continue
+		}
+		// str() writes null as "None" (Python): here null is empty
+		name, p := s.str("name", ""), s.str("path", "")
+		if v, _ := s.get("name"); v == nil {
+			name = ""
+		}
+		if v, _ := s.get("path"); v == nil {
+			p = ""
+		}
+		key := asciiLower(strings.TrimSpace(name))
+		switch {
+		case key == "" || key == "." || key == ".." || strings.ContainsAny(name, "[]/") || hasControl(name):
+			skip[s] = "the name is empty or has characters that are not allowed"
+		case smbReserved[key]:
+			skip[s] = "the name is reserved"
+		case !strings.HasPrefix(p, "/") || hasControl(p):
+			skip[s] = "the path is empty or not an absolute path"
+		case seen[key]:
+			skip[s] = "another share has the same name (upper / lower case does not count)"
+		default:
+			seen[key] = true
+		}
+	}
+	return skip
+}
+
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < 32 || r == 127 })
+}
+
+// asciiLower is jq's ascii_downcase.
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 32
+		}
+		return r
+	}, s)
+}
+
 // shareMap is get_share_map(): the shares a request can reach, in options.json order, then host_system and
 // the /mnt/<name> mounts (admins only until declared).
 func (a *apiServer) shareMap() (map[string]*shareInfo, []string) {
@@ -236,9 +287,11 @@ func (a *apiServer) shareMap() (map[string]*shareInfo, []string) {
 		m[s.Name] = s
 	}
 	offNames, offPaths := map[string]bool{}, map[string]bool{}
-	for _, s := range objList(a.config(), "shares") {
+	cfg := a.config()
+	skip := skippedShares(cfg)
+	for _, s := range objList(cfg, "shares") {
 		name := strings.TrimSpace(s.str("name", ""))
-		if name == "" {
+		if name == "" || skip[s] != "" {
 			continue
 		}
 		if !shareEnabled(s) {
