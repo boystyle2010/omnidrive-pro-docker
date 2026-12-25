@@ -17,7 +17,11 @@ Sửa theo báo cáo rà soát + 2 lỗi tìm thêm (tái hiện trên bản cũ
   zip đếm đủ hardlink + báo lỗi thật, token share 128 bit, bỏ tên người dùng trùng (giữ mục đầu), CSP + X-Frame-Options,
   trần output terminal, SFTP tắt mọi forwarding. CHANGELOG: bù 1.1.27 / 29 / 32 / 34; workflow bỏ sót cách một bản
   (nhầm commit phát hành của bot là sửa tay) + chỉ giữ 5 mục → đã sửa, giữ toàn bộ lịch sử.
-- [ ] Add-on Home Assistant (`ha-addons`): entrypoint riêng → xem lại cấu hình Samba / SSH / FTP như trên.
+- [x] Add-on Home Assistant (`ha-addons`, nhánh `claude/busy-carson-5awcvm`): `run.sh` có đủ các bản vá trên (Samba, sshd,
+  vsftpd, quyền `/data/wpro`), tuỳ chọn mới `smb_lockout`, `frame_ancestors`, workflow CHANGELOG sửa như bản Docker.
+  Bản cũ: tài khoản thường đọc được `secrets.yaml` và `/data/options.json` qua symlink trong share SMB.
+- Dừng container (cả 2 bản): `smbd` gửi TERM cho cả nhóm tiến trình → `cleanup` chạy lồng, `wait` có lúc quay vô hạn
+  (bash 5.3) tới khi bị SIGKILL → `trap '' TERM INT` ở đầu `cleanup` + `supervise`. Test: `shutdown_test.sh`.
 
 ## ⏭️ BỎ HẲN PYTHON + PROPFIND NHANH 2026-12-11 (phiên 4) — trên `dev`
 

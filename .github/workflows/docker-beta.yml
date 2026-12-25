@@ -74,6 +74,7 @@ jobs:
           # + a real sync client (rclone: copy, byte compare, sync, move, purge)
           python3 .github/scripts/webdav_real_test.py
           python3 .github/scripts/security_test.py
+          bash .github/scripts/shutdown_test.sh
           # Settings -> Shared folders: on / off / read only through the API, then what WebDAV and smb.conf show
           PATH="$PATH:/usr/sbin" python3 .github/scripts/share_folders_test.py
 

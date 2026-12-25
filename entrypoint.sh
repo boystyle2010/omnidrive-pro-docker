@@ -41,6 +41,9 @@ API_PID=""
 WEB_PID=""
 
 cleanup() {
+    # smbd passes the signal on to its whole process group, this script too: without this, cleanup would start again
+    # inside itself and its 'wait' never end (the container was then killed after the stop timeout)
+    trap '' TERM INT
     log_info "Shutting down OmniDrive Pro services gracefully..."
     [ -n "${WEB_PID}" ]    && kill -TERM "${WEB_PID}" 2>/dev/null || true
     [ -n "${API_PID}" ]    && kill -TERM "${API_PID}" 2>/dev/null || true
@@ -62,7 +65,7 @@ supervise() {
         child=""
         out="/tmp/omnidrive-svc-$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_').log"
         last_err=""
-        trap '[ -n "$child" ] && kill -TERM "$child" 2>/dev/null; wait 2>/dev/null; exit 0' TERM INT
+        trap 'trap "" TERM INT; [ -n "$child" ] && kill -TERM "$child" 2>/dev/null; wait 2>/dev/null; exit 0' TERM INT
         delay=2
         while true; do
             started=$(date +%s)
