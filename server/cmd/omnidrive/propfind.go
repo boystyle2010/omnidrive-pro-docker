@@ -143,7 +143,7 @@ func (s *server) fastPropfind(w http.ResponseWriter, r *http.Request, p, full st
 	}
 	entries := []pfEntry{{reqPath, fi}}
 	if fi.IsDir() {
-		entries = append(entries, s.pfChildren(full, reqPath)...)
+		entries = append(entries, s.pfChildren(full, reqPath, rootOnly(r.Context()))...)
 	}
 
 	w.Header().Add("Content-Type", "text/xml; charset=utf-8")
@@ -165,7 +165,7 @@ func (s *server) fastPropfind(w http.ResponseWriter, r *http.Request, p, full st
 const webdavStatusMulti = 207
 
 // pfChildren: the entries of a folder as x/net's walk sees them through davFS (Readdir + Stat).
-func (s *server) pfChildren(dir, reqPath string) []pfEntry {
+func (s *server) pfChildren(dir, reqPath string, only map[string]bool) []pfEntry {
 	f, err := os.Open(dir)
 	if err != nil {
 		return nil
@@ -173,8 +173,14 @@ func (s *server) pfChildren(dir, reqPath string) []pfEntry {
 	names, _ := f.Readdirnames(-1)
 	f.Close()
 	rc := realCache{}
+	if reqPath != "/" {
+		only = nil
+	}
 	out := make([]pfEntry, 0, len(names))
 	for _, n := range names {
+		if only != nil && !only[n] {
+			continue
+		}
 		if n[0] == '.' && (!s.c.ShowDotfiles || strings.HasPrefix(n, uploadTemp)) {
 			continue
 		}

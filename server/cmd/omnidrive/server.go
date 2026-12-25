@@ -230,7 +230,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(p, "/__wpro_api/"):
 		logAccess = false
-		if _, ok := s.authorize(rec, r); !ok {
+		if _, _, ok := s.authorize(rec, r, p); !ok {
 			return
 		}
 		s.proxyAPI(rec, r, 1<<20)
@@ -252,6 +252,16 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if forceDownload(p) {
 		h.Set("Content-Disposition", "attachment")
 	}
+	// Destination (COPY / MOVE) is read once, here: the root lock, the sign-in check and the write itself must all
+	// look at the same path. Each reading the raw header its own way let "/private/x://h/../../media/f" pass as /media/f.
+	if d := r.Header.Get("Destination"); d != "" {
+		dp, ok := destPath(d)
+		if !ok {
+			errorPage(rec, http.StatusBadRequest)
+			return
+		}
+		r.Header.Set("Destination", escapePath(dp))
+	}
 	if s.c.LockRoot {
 		if msg := rootLock(r, p); msg != "" {
 			textError(rec, http.StatusForbidden, msg)
@@ -271,12 +281,36 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u, ok := s.authorize(rec, r)
+	u, shares, ok := s.authorize(rec, r, p)
 	if !ok {
 		return
 	}
 	user = u
+	if shares != nil {
+		r = r.WithContext(context.WithValue(r.Context(), rootOnlyKey{}, shares))
+	}
 	s.serveDAV(rec, r, p)
+}
+
+// escapePath writes a decoded path the way it goes into a URL or header ("#", "?", "%" escaped).
+func escapePath(p string) string { return (&url.URL{Path: p}).EscapedPath() }
+
+// destPath: the path a Destination header names, decoded and normalised like the request path. nginx only looks at its
+// path (the host may be a proxy's: Home OS, Ingress, Cloudflare).
+func destPath(d string) (string, bool) {
+	u, err := url.Parse(d)
+	if err != nil || u.Path == "" {
+		return "", false
+	}
+	return cleanPath(u.Path)
+}
+
+// rootOnlyKey: the names a user may see at the root (map[string]bool in the request context); not set = everything.
+type rootOnlyKey struct{}
+
+func rootOnly(ctx context.Context) map[string]bool {
+	m, _ := ctx.Value(rootOnlyKey{}).(map[string]bool)
+	return m
 }
 
 // cleanPath decodes and normalises like nginx $uri: merges slashes, resolves . and .., keeps the final slash.
@@ -364,11 +398,14 @@ func rootLock(r *http.Request, p string) string {
 // ---------------------------------------------------------------------------------------------------------
 // Sign-in check: the API decides (like nginx auth_request /__wpro_auth_check did)
 
-func (s *server) authorize(w http.ResponseWriter, r *http.Request) (string, bool) {
+// p is the path that will be served (cleanPath), never the raw request line: the API must decide about the same path
+// ("/#/../private/x" was "/" for the API and /private/x here). Destination was normalised by ServeHTTP.
+// The second result is set for the root folder when the user may not see all of it (header X-WPro-Shares).
+func (s *server) authorize(w http.ResponseWriter, r *http.Request, p string) (string, map[string]bool, bool) {
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", "http://"+s.c.API+"/__wpro_api/auth_check", nil)
 	req.Host = r.Host
 	req.Header.Set("X-Real-IP", clientIP(r))
-	req.Header.Set("X-Original-URI", r.RequestURI)
+	req.Header.Set("X-Original-URI", escapePath(p))
 	req.Header.Set("X-Original-Method", r.Method)
 	if v := r.Header.Get("Destination"); v != "" {
 		req.Header.Set("X-Original-Destination", v)
@@ -393,13 +430,22 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) (string, bool
 			log.Printf("auth_check: %v", err)
 		}
 		errorPage(w, http.StatusInternalServerError)
-		return "", false
+		return "", nil, false
 	}
 	io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 	res.Body.Close()
 	switch {
 	case res.StatusCode >= 200 && res.StatusCode < 300:
-		return res.Header.Get("X-Wpro-User"), true
+		var only map[string]bool
+		if v, ok := res.Header["X-Wpro-Shares"]; ok && p == "/" {
+			only = map[string]bool{}
+			for _, n := range strings.Split(v[0], ",") {
+				if n, err := url.PathUnescape(n); err == nil && n != "" {
+					only[n] = true
+				}
+			}
+		}
+		return res.Header.Get("X-Wpro-User"), only, true
 	case res.StatusCode == http.StatusUnauthorized && isIngress(r):
 		log.Printf("ingress: the API refused the Ingress secret (no accounts, or the API was started without INGRESS_TOKEN)")
 		errorPage(w, http.StatusForbidden)
@@ -410,7 +456,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) (string, bool
 	default:
 		errorPage(w, http.StatusInternalServerError)
 	}
-	return "", false
+	return "", nil, false
 }
 
 // loginOrBasic: browsers go to the sign-in page, WebDAV clients get a Basic challenge (@login_or_basic).

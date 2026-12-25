@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -57,14 +56,8 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	dest := ""
-	// Destination: nginx only looks at its path (the host may be a proxy's: Home OS, Ingress, Cloudflare)
 	if d := r.Header.Get("Destination"); d != "" {
-		u, err := url.Parse(d)
-		if err != nil || u.Path == "" {
-			errorPage(w, http.StatusBadRequest)
-			return
-		}
-		dp, ok := cleanPath(u.Path)
+		dp, ok := destPath(d) // already normalised by ServeHTTP, before the sign-in check
 		if !ok {
 			errorPage(w, http.StatusBadRequest)
 			return
@@ -77,7 +70,7 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 			errorPage(w, http.StatusForbidden)
 			return
 		}
-		r.Header.Set("Destination", (&url.URL{Path: dp}).EscapedPath())
+		r.Header.Set("Destination", escapePath(dp))
 		dest = dp
 	}
 	src := p
@@ -119,7 +112,8 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		}
 		r.Body = &trackedBody{ReadCloser: body, st: st}
 	}
-	fs := &davFS{s: s, st: st, real: realCache{}, lazy: r.Method == "PROPFIND", stats: map[string]os.FileInfo{}}
+	fs := &davFS{s: s, st: st, real: realCache{}, lazy: r.Method == "PROPFIND", stats: map[string]os.FileInfo{},
+		only: rootOnly(r.Context())}
 	if r.Method == "MKCOL" {
 		s.mkcolMu.Lock()
 		defer s.mkcolMu.Unlock()
@@ -231,6 +225,7 @@ type davFS struct {
 	// PROPFIND only (reads nothing, changes nothing): webdav opens every entry twice just to read its properties,
 	// so a read-only open is put off until something is read, and stat results are kept for the request.
 	lazy  bool
+	only  map[string]bool // names shown at the root (rootOnlyKey); nil = all
 	stats map[string]os.FileInfo
 }
 
@@ -435,8 +430,15 @@ func (f *davFile) Readdir(count int) ([]os.FileInfo, error) {
 	if err != nil && (err != io.EOF || len(names) == 0) {
 		return nil, err
 	}
+	only := f.fs.only
+	if f.dir != filepath.Clean(f.fs.s.c.Root) {
+		only = nil
+	}
 	out := make([]os.FileInfo, 0, len(names))
 	for _, n := range names {
+		if only != nil && !only[n] {
+			continue
+		}
 		if n[0] == '.' && (!f.fs.s.c.ShowDotfiles || strings.HasPrefix(n, uploadTemp)) {
 			continue
 		}

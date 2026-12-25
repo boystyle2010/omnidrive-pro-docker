@@ -172,6 +172,11 @@ def smbconf(work, cfg, disk):
         sec[name] = txt
     check("[OmniDrive] read only (root locked)", "writable = no" in sec.get("OmniDrive", ""), sec.get("OmniDrive"))
     check("[media] read & write, everyone", "writable = yes" in sec.get("media", "") and "valid users = admin alice carol" in sec.get("media", ""), sec.get("media"))
+    # Links out of a share: only [OmniDrive] (admins; its entries are links to the shares) may follow them
+    glob = conf[conf.index("[global]"):conf.index("[OmniDrive]")]
+    check("[global] wide links = no", re.findall(r"^\s*wide links = (\w+)", glob, flags=re.M) == ["no"], glob)
+    check("[OmniDrive] wide links = yes, admins only", "wide links = yes" in sec.get("OmniDrive", "") and "valid users = admin\n" in sec["OmniDrive"], sec.get("OmniDrive"))
+    check("no other share follows links out", conf.count("wide links = yes") == 1 and "allow insecure" not in conf, conf)
     check("[docs] left out (off)", "docs" not in sec, sorted(sec))
     check("[usb] admins only", "valid users = admin\n" in sec.get("usb", "") + "\n", sec.get("usb"))
     check("[backup] added, everyone", "valid users = admin alice carol" in sec.get("backup", ""), sec.get("backup"))

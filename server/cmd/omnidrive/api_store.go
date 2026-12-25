@@ -479,12 +479,60 @@ func pyJSON(v any) []byte {
 type lockout struct {
 	mu    sync.Mutex
 	fails map[string][]time.Time
+	held  map[string]*heldKey // keys being checked right now
+}
+
+type heldKey struct {
+	mu    sync.Mutex
+	users int // holding or waiting; 0 = dropped from the map
 }
 
 const (
 	maxLoginFails = 10
 	loginWindow   = 300 * time.Second
 )
+
+// attempt is one try at a secret. The key is held from the lockout check until the result is counted, so tries sent at
+// the same time go one after the other: without that every request of a burst passes the check before the first
+// failure is counted, and all of them are tried. verify says whether the secret is right, and when it is not, whether
+// that counts as a wrong guess. verify must not start another attempt.
+func (l *lockout) attempt(key string, verify func() (ok, wrong bool)) (ok, locked bool) {
+	defer l.hold(key)()
+	if l.locked(key) {
+		return false, true
+	}
+	ok, wrong := verify()
+	if ok {
+		l.ok(key)
+	} else if wrong {
+		l.failed(key)
+	}
+	return ok, false
+}
+
+// hold waits until nobody else holds key; the returned function lets it go.
+func (l *lockout) hold(key string) func() {
+	l.mu.Lock()
+	if l.held == nil {
+		l.held = map[string]*heldKey{}
+	}
+	h := l.held[key]
+	if h == nil {
+		h = &heldKey{}
+		l.held[key] = h
+	}
+	h.users++
+	l.mu.Unlock()
+	h.mu.Lock()
+	return func() {
+		h.mu.Unlock()
+		l.mu.Lock()
+		if h.users--; h.users == 0 {
+			delete(l.held, key)
+		}
+		l.mu.Unlock()
+	}
+}
 
 func (l *lockout) locked(key string) bool {
 	now := time.Now()

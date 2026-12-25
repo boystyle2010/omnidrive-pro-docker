@@ -274,14 +274,13 @@ func (q *apiReq) authUser() string {
 			return ""
 		}
 		key := q.ip + "|" + strings.ToLower(uname)
-		if a.fails.locked(key) {
+		good, locked := a.fails.attempt(key, func() (bool, bool) { return a.verifyCredentials(uname, upass), true })
+		if locked {
 			return ""
 		}
-		if a.verifyCredentials(uname, upass) {
-			a.fails.ok(key)
+		if good {
 			return uname
 		}
-		a.fails.failed(key)
 	}
 	if q.ingress {
 		return a.ingressUser()
@@ -299,15 +298,12 @@ func (q *apiReq) tokenUser() string {
 		return ""
 	}
 	key := q.ip + "|token"
-	if q.a.fails.locked(key) {
-		return ""
-	}
-	if owner := q.a.tokenLookup(strings.TrimSpace(h[7:]), q.ip); owner != "" {
-		q.a.fails.ok(key)
-		return owner
-	}
-	q.a.fails.failed(key)
-	return ""
+	owner := ""
+	q.a.fails.attempt(key, func() (bool, bool) {
+		owner = q.a.tokenLookup(strings.TrimSpace(h[7:]), q.ip)
+		return owner != "", true
+	})
+	return owner
 }
 
 func (q *apiReq) isHTTPS() bool {
@@ -695,6 +691,13 @@ func (q *apiReq) authCheck() {
 	} else if isWrite && (a.c.LockRoot || !a.isAdmin(user)) {
 		q.w.WriteHeader(403)
 		return
+	} else if !a.isAdmin(user) {
+		// The root folder: the web server shows only the shares this user can open (an admin sees everything)
+		names := a.allowedShares(user)
+		for i, n := range names {
+			names[i] = url.PathEscape(n)
+		}
+		q.w.Header().Set("X-WPro-Shares", strings.Join(names, ","))
 	}
 	ok()
 }
@@ -724,16 +727,14 @@ func (q *apiReq) homeosSSO() {
 	nxt := homeosSafeNext(q.qget("next", "/"))
 	key := q.ip + "|homeos"
 	account, why := "", "locked"
-	if !a.fails.locked(key) {
+	a.fails.attempt(key, func() (bool, bool) {
 		account, why = a.homeosTicketCheck(q.qget("ticket", ""))
-	}
+		return account != "", why == "sig"
+	})
 	h := q.w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	if account == "" {
-		if why == "sig" {
-			a.fails.failed(key)
-		}
 		if why == "" {
 			why = "?"
 		}
@@ -742,7 +743,6 @@ func (q *apiReq) homeosSSO() {
 		q.w.WriteHeader(302)
 		return
 	}
-	a.fails.ok(key)
 	if q.authUser() != account {
 		var ttl int64 = 2592000
 		tok := a.createSession(account, ttl, q.ip, q.r.Header.Get("User-Agent"), "homeos")
@@ -1156,13 +1156,13 @@ func (q *apiReq) login(body *omap) {
 	if who == "" {
 		who = "unknown"
 	}
-	if a.fails.locked(key) {
+	good, locked := a.fails.attempt(key, func() (bool, bool) { return a.verifyCredentials(uname, upass), true })
+	if locked {
 		a.audit(who, "LOGIN_LOCKED", "/", 429, q.ip)
 		q.json(map[string]any{"ok": false, "error": "Too many failed attempts. Try again in a few minutes."}, 429, nil)
 		return
 	}
-	if a.verifyCredentials(uname, upass) {
-		a.fails.ok(key)
+	if good {
 		var ttl int64 = 86400
 		if remember {
 			ttl = 2592000
@@ -1176,7 +1176,6 @@ func (q *apiReq) login(body *omap) {
 		q.json(o, 200, map[string]string{"Set-Cookie": q.sessionCookie(tok, ttl)})
 		return
 	}
-	a.fails.failed(key)
 	time.Sleep(400 * time.Millisecond)
 	a.audit(who, "LOGIN_FAIL", "/", 401, q.ip)
 	q.json(map[string]any{"ok": false, "error": "Invalid username or password"}, 401, nil)
@@ -1186,12 +1185,12 @@ func (q *apiReq) changePassword(user string, body *omap) {
 	a, ip := q.a, q.ip
 	oldPw, newPw := bstr(body, "old", ""), bstr(body, "new", "")
 	key := "chpw|" + ip + "|" + strings.ToLower(user)
-	if a.fails.locked(key) {
+	good, locked := a.fails.attempt(key, func() (bool, bool) { return a.verifyCredentials(user, oldPw), true })
+	if locked {
 		q.json(map[string]any{"ok": false, "error": "Too many wrong attempts. Try again in a few minutes."}, 429, nil)
 		return
 	}
-	if !a.verifyCredentials(user, oldPw) {
-		a.fails.failed(key)
+	if !good {
 		time.Sleep(400 * time.Millisecond)
 		a.audit(user, "PASSWORD_CHANGE_FAIL", "wrong current password", 403, ip)
 		msg := "Current password is wrong"
@@ -1201,7 +1200,6 @@ func (q *apiReq) changePassword(user string, body *omap) {
 		q.json(map[string]any{"ok": false, "error": msg}, 403, nil)
 		return
 	}
-	a.fails.ok(key)
 	n := utf8.RuneCountInString(newPw)
 	bad := n < 8 || n > 128
 	for _, c := range newPw {
@@ -1451,13 +1449,11 @@ func (q *apiReq) homeosBackup() {
 	// Signed like the Home OS sign-in (one-time ticket in X-HomeOS-Ticket): the read-only API token never writes
 	key := ip + "|homeos"
 	account, why := "", "locked"
-	if !a.fails.locked(key) {
+	a.fails.attempt(key, func() (bool, bool) {
 		account, why = a.homeosTicketCheck(q.r.Header.Get("X-HomeOS-Ticket"))
-	}
+		return account != "", why == "sig"
+	})
 	if account == "" {
-		if why == "sig" {
-			a.fails.failed(key)
-		}
 		msg := "Ticket refused: " + why
 		if why == "sig" || why == "off" {
 			msg = "Home OS sign-in code is wrong or off (OmniDrive -> Security -> Sign-in from Home OS)"
@@ -1465,7 +1461,6 @@ func (q *apiReq) homeosBackup() {
 		q.json(map[string]any{"ok": false, "error": msg}, 401, nil)
 		return
 	}
-	a.fails.ok(key)
 	n, _ := strconv.ParseInt(q.r.Header.Get("Content-Length"), 10, 64)
 	if n <= 0 || n > 20*1024*1024 {
 		q.w.Header().Set("Connection", "close")

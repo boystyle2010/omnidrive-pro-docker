@@ -273,6 +273,10 @@ if is_true "$SMB_ENABLED"; then
    fruit:wipe_intentionally_left_blank_rfork = yes
    fruit:delete_empty_adfiles = yes"
     fi
+    # Links: every share runs as RUN_USER, so a link inside a share pointing outside it (common in media / backup / git
+    # folders) would take its users to shares they may not open. "wide links" is therefore off, like the web server's
+    # inShare; only [OmniDrive] (admins) has it on: its entries are links to the shares. Clients may not make links
+    # either (SMB3 unix extensions are on by default since Samba 4.23).
     # smb.conf is written by /usr/local/bin/wpro_smbconf.sh: here at start, and again by the API when a folder is
     # turned on / off or made read-only in Settings -> Shared folders (with --reload: smbd re-reads it, no restart).
     {
@@ -293,8 +297,9 @@ cat <<EOF > "$OUT"
    smb encrypt = desired
    min protocol = SMB2
    unix extensions = no
-   wide links = yes
+   smb3 unix extensions = no
    follow symlinks = yes
+   wide links = no
    force user = ${RUN_USER}
    force group = ${RUN_GROUP}
    create mask = 0664
@@ -312,6 +317,7 @@ ${SMB_APPLE}
    writable = ${ROOT_WRITABLE}
    guest ok = no
    valid users = ${ADMIN_USERS}
+   wide links = yes
 EOF
 
 # Turned off in Settings -> Shared folders ("enabled": false): no share, also not as an automatic /mnt/<name> share
@@ -398,6 +404,19 @@ SMBCONF
     chmod 700 /usr/local/bin/wpro_smbconf.sh
     /usr/local/bin/wpro_smbconf.sh
 
+    # Wrong passwords: Samba has no limit of its own and SMB uses the same password as the web sign-in. After
+    # SMB_LOCKOUT wrong ones in 5 minutes the account is refused over SMB (only there) for 5 minutes. Samba counts per
+    # account, not per device: 0 turns it off if a device with an old saved password keeps locking someone out.
+    SMB_LOCKOUT="${SMB_LOCKOUT:-20}"
+    if ! [[ "$SMB_LOCKOUT" =~ ^[0-9]{1,3}$ ]]; then log_warn "SMB_LOCKOUT=${SMB_LOCKOUT} is not a number from 0 to 999: using 20."; SMB_LOCKOUT=20; fi
+    SMB_LOCKOUT=$((10#$SMB_LOCKOUT))
+    if ! { pdbedit -P "reset count minutes" -C 5 && pdbedit -P "lockout duration" -C 5 \
+            && pdbedit -P "bad lockout attempt" -C "$SMB_LOCKOUT"; } >/dev/null 2>&1; then
+        log_warn "Could not set the SMB wrong-password limit."
+    elif [ "$SMB_LOCKOUT" = 0 ]; then
+        log_warn "SMB_LOCKOUT=0: no limit on wrong passwords over SMB."
+    fi
+
     supervise "Samba (smbd)" 1 smbd --foreground --no-process-group
     SMBD_PID=$SUPERVISE_PID
     log_info "Protocol [SMB/Samba] active on port 445 (RBAC valid users enforced)"
@@ -407,12 +426,16 @@ fi
 if is_true "$SFTP_ENABLED"; then
     ssh-keygen -A >/dev/null 2>&1
     mkdir -p /run/sshd
+    # Wrong passwords: 4 a connection, each such connection adds 60 s; from 180 s on the address is refused until they
+    # have passed (the built-in values, 6 tries / 5 s / 15 s, allow about 70 guesses a minute)
     cat <<EOF > /etc/ssh/sshd_config
 Port 2222
 Protocol 2
 PermitRootLogin no
 AllowUsers ${ADMIN_USERS}
 PasswordAuthentication yes
+MaxAuthTries 4
+PerSourcePenalties authfail:60s min:180s max:600s
 PubkeyAuthentication yes
 ChallengeResponseAuthentication no
 UsePAM no
@@ -431,6 +454,8 @@ if is_true "$FTP_ENABLED"; then
     mkdir -p /var/run/vsftpd/empty /etc/vsftpd
     printf '%s\n' ${ADMIN_USERS} > /etc/vsftpd/allowed_users
     chmod 600 /etc/vsftpd/allowed_users
+    # Wrong passwords: vsftpd cannot lock an account; it answers each one after 5 s, closes after 3, and one address
+    # has at most 12 connections (else guesses run in parallel without limit)
     cat <<EOF > /etc/vsftpd/vsftpd.conf
 listen=YES
 listen_ipv6=NO
@@ -448,6 +473,9 @@ pasv_enable=YES
 pasv_min_port=21000
 pasv_max_port=21002
 seccomp_sandbox=NO
+delay_failed_login=5
+max_login_fails=3
+max_per_ip=12
 EOF
     if [ -n "$PASV_ADDRESS" ]; then
         echo "pasv_address=${PASV_ADDRESS}" >> /etc/vsftpd/vsftpd.conf

@@ -51,7 +51,8 @@ func cmpInt(a, b int64) int {
 // uploadTemp marks the temporary files of uploads in progress: never listed.
 const uploadTemp = ".odp-upload-"
 
-func (s *server) readEntries(dir string) ([]listEntry, error) {
+// readEntries: the entries of a folder; only (root folder, rootOnlyKey) limits it to these names, nil = all.
+func (s *server) readEntries(dir string, only map[string]bool) ([]listEntry, error) {
 	f, err := os.Open(dir)
 	if err != nil {
 		return nil, err
@@ -64,6 +65,9 @@ func (s *server) readEntries(dir string) ([]listEntry, error) {
 	fd := int(f.Fd())
 	keep := names[:0]
 	for _, n := range names {
+		if only != nil && !only[n] {
+			continue
+		}
 		if n[0] == '.' && (!s.c.ShowDotfiles || strings.HasPrefix(n, uploadTemp)) {
 			continue
 		}
@@ -74,14 +78,18 @@ func (s *server) readEntries(dir string) ([]listEntry, error) {
 	}
 	all := make([]listEntry, len(keep))
 	ok := make([]bool, len(keep))
-	// stat relative to the open folder (links followed, like nginx); a broken link is listed as itself.
+	// stat relative to the open folder (links followed, like nginx); a broken link is listed as itself, and so is a link
+	// leaving its share: size, date and "is a folder" of its target are not this user's to see (opening it gives 403).
 	// Big folders: several stats at once (a spinning disk or a network mount answers them in parallel).
 	statRange := func(lo, hi int) {
 		var st unix.Stat_t
 		for i := lo; i < hi; i++ {
-			err := unix.Fstatat(fd, keep[i], &st, 0)
-			if err == unix.ENOENT {
-				err = unix.Fstatat(fd, keep[i], &st, unix.AT_SYMLINK_NOFOLLOW)
+			err := unix.Fstatat(fd, keep[i], &st, unix.AT_SYMLINK_NOFOLLOW)
+			if err == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK && s.inShare(filepath.Join(dir, keep[i])) {
+				own := st
+				if err = unix.Fstatat(fd, keep[i], &st, 0); err == unix.ENOENT {
+					st, err = own, nil
+				}
 			}
 			if err == nil {
 				all[i] = listEntry{name: keep[i], dir: st.Mode&unix.S_IFMT == unix.S_IFDIR, size: st.Size, mtime: st.Mtim.Sec}
@@ -377,7 +385,11 @@ func (u *uiPart) get(file string) []byte {
 
 // serveListing answers GET / HEAD on a folder.
 func (s *server) serveListing(w http.ResponseWriter, r *http.Request, dir, uri string) {
-	es, err := s.readEntries(dir)
+	only := rootOnly(r.Context())
+	if uri != "/" {
+		only = nil
+	}
+	es, err := s.readEntries(dir, only)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) {
 			errorPage(w, http.StatusForbidden)

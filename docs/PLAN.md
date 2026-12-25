@@ -3,6 +3,18 @@
 Ghi chú do Claude viết sau bản phát hành giao diện mới (v1.1.2 + v1.1.3, 2026-12-05).
 Đánh dấu `[x]` khi xong.
 
+## 🔒 SỬA LỖI BẢO MẬT 2026-12-25 (nhánh `claude/busy-carson-5awcvm`)
+
+Sửa theo báo cáo rà soát + 2 lỗi tìm thêm (tái hiện trên bản cũ; daemon thật: Samba 4.23, OpenSSH 10.2, vsftpd 3.0.5):
+- **Vượt quyền share (nặng nhất, tìm thêm):** `GET / PUT /#/../private/x` và `Destination: /private/x://h/../../media/f` —
+  API và máy chủ web đọc cùng dòng request ra 2 đường dẫn khác nhau. Giờ API nhận đường dẫn đã chuẩn hoá. Cùng gốc:
+  `Destination: /media/#/../../x` vượt khoá thư mục gốc, thay link share bằng file.
+- Khoá đăng nhập bị vượt khi đoán song song → `lockout.attempt`.
+- Samba `wide links` toàn cục → chỉ `[OmniDrive]`; `smb3 unix extensions = no`.
+- SMB khoá theo tài khoản (`SMB_LOCKOUT`), SFTP `PerSourcePenalties`, FTP chậm lại + giới hạn kết nối.
+- Danh sách gốc chỉ hiện share được mở; link ra ngoài share không lộ cỡ / giờ / loại của đích.
+- [ ] Add-on Home Assistant (`ha-addons`): entrypoint riêng → xem lại cấu hình Samba / SSH / FTP như trên.
+
 ## ⏭️ BỎ HẲN PYTHON + PROPFIND NHANH 2026-12-11 (phiên 4) — trên `dev`
 
 **Yêu cầu chủ repo:** sửa PROPFIND chậm (so sánh cũ / mới: 3000 file Go ~210 ms, nginx ~10 ms) + thay 2 script

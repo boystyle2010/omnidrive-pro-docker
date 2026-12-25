@@ -173,10 +173,6 @@ func (q *apiReq) sharePost(route string) {
 		return
 	}
 	key := "share|" + token + "|" + q.ip
-	if a.fails.locked(key) {
-		q.sharePage(info, "Too many wrong attempts. Try again in a few minutes.", 429)
-		return
-	}
 	n, _ := strconv.ParseInt(q.r.Header.Get("Content-Length"), 10, 64)
 	n = max(0, min(n, 4096))
 	b, _ := io.ReadAll(io.LimitReader(q.r.Body, n))
@@ -188,14 +184,17 @@ func (q *apiReq) sharePost(route string) {
 			break
 		}
 	}
-	if !checkSharePw(info, pw) {
-		a.fails.failed(key)
+	good, locked := a.fails.attempt(key, func() (bool, bool) { return checkSharePw(info, pw), true })
+	if locked {
+		q.sharePage(info, "Too many wrong attempts. Try again in a few minutes.", 429)
+		return
+	}
+	if !good {
 		a.audit("share-link", "SHARE_PW_FAIL", info.str("path", ""), 403, q.ip)
 		time.Sleep(400 * time.Millisecond)
 		q.sharePage(info, "Wrong password.", 403)
 		return
 	}
-	a.fails.ok(key)
 	q.serveShare(token, info)
 }
 
