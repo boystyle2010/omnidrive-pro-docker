@@ -24,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 
 FROM alpine:${ALPINE_VERSION}
 
-ARG APP_VERSION=1.1.35
+ARG APP_VERSION=1.1.36
 
 LABEL maintainer="Minh Hua" \
       org.opencontainers.image.title="OmniDrive Pro (Standalone Docker)" \

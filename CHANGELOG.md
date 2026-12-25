@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.1.36
+_Released: 2026-12-25_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.35` ➡️ **`v1.1.36`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.15-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.36` (`sha256:b7530f891ab568ba115bce6b273ef0067447538e92bd5b2e87da9d7253329f98`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** Test images: the finished image is started and checked (refused without an admin, sign-in, FTP, SMB, stop)
+- **Update:** Shared folders test: works on machines that already have a group named admin (GitHub runners)
+- **Update:** Releases: tests run before the build, the changelog lists every commit, :latest moves only after the commit
+- **Update:** FTP: up to ten data ports with FTP_PASV_MAX_PORT
+- **Update:** smb.conf: with an empty admin list the admins' shares are left out instead of opened to every account
+- **Update:** Shares named OmniDrive, global, homes or printers, listed twice or without a path are skipped with a warning; stopping no longer waits for a crashed service
+- **Update:** Without a usable admin account the start is refused instead of turning the first user into an admin
+
+---
+
 ## 1.1.35
 _Released: 2026-12-25_
 
