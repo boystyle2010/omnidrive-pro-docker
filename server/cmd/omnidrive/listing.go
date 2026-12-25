@@ -410,6 +410,7 @@ func (s *server) serveListing(w http.ResponseWriter, r *http.Request, dir, uri s
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html")
+	s.pageHeaders(h)
 	h.Set("Vary", "Accept-Encoding")
 	if len(page) >= 1024 && acceptsGzip(r) {
 		var z bytes.Buffer

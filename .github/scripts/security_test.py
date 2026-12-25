@@ -7,6 +7,7 @@
   paths     the sign-in check and the web server read the request path / Destination the same way ("#" in the path,
             "://" inside the Destination path)
   root      a user sees only the shares they can open (page + PROPFIND, both PROPFIND paths); an admin sees all
+  pages     Content-Security-Policy + X-Frame-Options; folder zips (hard links, empty, uses); API rate limit
   links     the listing tells nothing about the target of a link that leaves its share
 
   python3 .github/scripts/security_test.py      (binary: ODP_GO_BIN or built from server/)
@@ -159,6 +160,65 @@ def part_lockout():
     check("share link password: locked after the burst", post("Link-pass")[0] == 429)
 
 
+def part_headers():
+    print("Page headers")
+    ck = cookie(login("alice"))
+    for name, res in (("folder page", req("GET", "/media/", cookie=ck)), ("sign-in page", req("GET", "/.fancyindex/login.html"))):
+        h = res[1]
+        csp = h.getheader("Content-Security-Policy") or ""
+        check("%s: only the same origin may frame it" % name, res[0] == 200 and "frame-ancestors 'self'" in csp
+              and h.getheader("X-Frame-Options") == "SAMEORIGIN", (res[0], csp))
+        check("%s: no scripts of other sites" % name, "script-src 'self' 'unsafe-inline'" in csp and "object-src 'none'" in csp, csp)
+
+
+def part_zip():
+    print("Share links of folders")
+    m = DISK["media"]
+    os.makedirs(m + "/empty")
+    os.makedirs(m + "/links")
+    open(m + "/links/a.bin", "wb").write(b"z" * 700_000)
+    for i in range(3):
+        os.link(m + "/links/a.bin", m + "/links/b%d.bin" % i)      # 2.8 MB to zip, 0.7 MB for du; limit in this test: 2 MB
+    os.makedirs(m + "/ok")
+    open(m + "/ok/f.txt", "w").write("f")
+    ck = cookie(login("alice"))
+    def link(path):
+        data = json.loads(req("POST", "/__wpro_api/share", cookie=ck, headers=JSON, body=json.dumps({"path": path, "ttl": 3600, "max_uses": 1}))[2])
+        return data["token"]
+    left = lambda: [s["token"] for s in json.loads(req("GET", "/__wpro_api/shares", cookie=ck)[2])["shares"]]
+    tok = link("/media/ok")
+    check("token has 128 bits", len(tok) == 22, tok)
+    st, _, data = req("GET", "/s/" + tok)
+    check("folder downloads as a zip, use counted", st == 200 and data[:2] == b"PK" and tok not in left(), (st, data[:60]))
+    tok = link("/media/empty")
+    st, _, data = req("GET", "/s/" + tok)
+    check("empty folder: says so, no use counted", st == 404 and b"nothing" in data and tok in left(), (st, data[:60]))
+    st, _, data = req("GET", "/s/" + link("/media/links"))
+    check("hard links count in full for the size limit", st == 413, (st, data[:60]))
+    st, _, data = req("POST", "/__wpro_api/zip_prepare", cookie=ck, headers=JSON, body=json.dumps({"paths": ["/media/links"]}))
+    check("same for a selection", b"too large" in data, (st, data[:80]))
+
+
+def part_flood():
+    print("API rate limit")
+    ck = cookie(login("alice"))
+    res = burst([lambda: [req("GET", "/__wpro_api/protocols", cookie=ck)[0] for _ in range(8)]] * 16)
+    codes = [c for r in res for c in r]
+    check("128 requests at once (opening the app many times): all answered", set(codes) == {200}, sorted(set(codes)))
+    import socket
+    socks = []                                  # more than the burst: refused, not queued without end
+    for _ in range(700):
+        s = socket.create_connection(("127.0.0.1", N.SITE_PORT), 5)
+        s.sendall(b"GET /__wpro_api/protocols HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        socks.append(s)
+    refused = 0
+    for s in socks:
+        s.settimeout(20)
+        refused += b" 429 " in s.recv(200)
+        s.close()
+    check("700 requests at once: those past the burst refused (429)", refused > 100, refused)
+
+
 def main():
     global LINKS
     work = tempfile.mkdtemp(prefix="omni-sec-")
@@ -168,6 +228,7 @@ def main():
         site = os.path.join(work, "site")
         for d in ("fancyindex", "data", "tmp", "www"):
             os.makedirs(os.path.join(site, d))
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "fancyindex", "login.html"), os.path.join(site, "fancyindex"))
         LINKS = www = os.path.join(site, "www")
         for name in ("media", "docs", "private", "adminonly"):
             DISK[name] = os.path.join(work, "disk", name)
@@ -188,12 +249,15 @@ def main():
                               {"name": "docs", "path": DISK["docs"], "read_only": True},
                               {"name": "private", "path": DISK["private"], "allowed_users": ["admin"]},
                               {"name": "adminonly", "path": DISK["adminonly"], "admin_only": True}]}, open(cfg, "w"))
-        api, port = W.start_api(work, www, data, cfg, env={"LOCK_ROOT": "true", "RUN_AS_ROOT": "true"})
+        api, port = W.start_api(work, www, data, cfg, env={"LOCK_ROOT": "true", "RUN_AS_ROOT": "true", "SHARE_ZIP_MAX_MB": "2"})
         srv = N.start_server(site, www, port, lock_root=True, max_upload="0", show_dotfiles=True)
         time.sleep(0.3)
         part_paths()
         part_root()
+        part_headers()
+        part_zip()
         part_lockout()
+        part_flood()
         print("SECURITY TEST FAILED: %d check(s)" % len(FAILS) if FAILS else "SECURITY TEST PASSED")
         return 1 if FAILS else 0
     finally:

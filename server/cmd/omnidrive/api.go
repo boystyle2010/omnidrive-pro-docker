@@ -72,6 +72,9 @@ type apiServer struct {
 	zipMu   sync.Mutex
 	zipJobs map[string]*zipJob
 
+	zipSem chan struct{}
+	du     duCache
+
 	storMu  sync.Mutex
 	storage map[string]*storageHit
 
@@ -146,6 +149,7 @@ func runAPI(args []string) {
 	if err != nil {
 		log.Fatalf("api listen: %v", err)
 	}
+	go a.auditLoop()
 	hs := &http.Server{Handler: a, ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10,
 		ErrorLog: log.New(quietErrors{}, "", 0)}
 	log.Printf("omnidrive api listening on %s (root %s, data %s)", c.Listen, c.Root, c.DataDir)
@@ -161,7 +165,7 @@ func newAPIServer(c apiConfig) (*apiServer, error) {
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return nil, err
 	}
-	a := &apiServer{c: c, pbkdf2Sem: make(chan struct{}, 2), nonces: map[string]int64{}, zipJobs: map[string]*zipJob{},
+	a := &apiServer{c: c, pbkdf2Sem: make(chan struct{}, 2), zipSem: make(chan struct{}, maxZips), nonces: map[string]int64{}, zipJobs: map[string]*zipJob{},
 		storage: map[string]*storageHit{}}
 	a.fails.fails = map[string][]time.Time{}
 	a.pw.m = map[string]time.Time{}
@@ -582,7 +586,7 @@ func (q *apiReq) auditList(user string) {
 		limit = 150
 	}
 	logs := []json.RawMessage{}
-	data, err := os.ReadFile(q.a.auditFile())
+	data, err := q.a.auditTail()
 	if err == nil {
 		text := strings.ToValidUTF8(string(data), "")
 		lines := strings.SplitAfter(text, "\n")
@@ -1101,7 +1105,7 @@ func (q *apiReq) post() {
 		if !adminOnly() {
 			return
 		}
-		if err := os.WriteFile(a.auditFile(), nil, 0o644); err != nil {
+		if err := a.auditClear(); err != nil {
 			q.json(map[string]any{"ok": false, "error": err.Error()}, 500, nil)
 			return
 		}
@@ -1324,16 +1328,16 @@ func (q *apiReq) snapshot(user string, body *omap) {
 	cmd := exec.CommandContext(ctx, "zip", append([]string{"-r", "-y", "-q", zipPath}, args...)...)
 	cmd.Dir = cwd
 	a.asUser(cmd)
-	if err := cmd.Run(); err != nil {
-		var ee *exec.ExitError
-		if !errors.As(err, &ee) {
-			msg := err.Error()
-			if ctx.Err() != nil {
-				msg = fmt.Sprintf("Command '%s' timed out after %d seconds", "zip", int(timeout.Seconds()))
-			}
-			q.json(map[string]any{"ok": false, "error": msg}, 500, nil)
-			return
+	skipped, err := runZip(ctx, cmd)
+	if err != nil {
+		os.Remove(zipPath)
+		msg := err.Error()
+		if err == errZipTime {
+			msg = fmt.Sprintf("The backup was stopped: it took longer than %d seconds. Nothing was saved.", int(timeout.Seconds()))
 		}
+		a.audit(user, "SNAPSHOT_FAIL", "/backup/"+name, 500, q.ip)
+		q.json(map[string]any{"ok": false, "error": msg}, 500, nil)
+		return
 	}
 	size := 0.0
 	if st, err := os.Stat(zipPath); err == nil {
@@ -1345,6 +1349,9 @@ func (q *apiReq) snapshot(user string, body *omap) {
 	o.set("filename", name)
 	o.set("path", "/backup/"+name)
 	o.set("size_kb", size)
+	if skipped {
+		o.set("warning", "Some files could not be read and are not in the zip.")
+	}
 	q.json(o, 200, nil)
 }
 
@@ -1404,7 +1411,7 @@ func (q *apiReq) shareCreate(user string, adm bool, body *omap) {
 	if dir {
 		display += ".zip"
 	}
-	token := tokenURLSafe(10)
+	token := tokenURLSafe(16) // 128 bits
 	t := now()
 	entry := newOmap()
 	entry.set("path", relPath)
@@ -1422,6 +1429,17 @@ func (q *apiReq) shareCreate(user string, adm bool, body *omap) {
 	}
 	a.shareMu.Lock()
 	shares := a.loadSharesLocked()
+	live := 0
+	for _, v := range shares.m {
+		if e, _ := v.(*omap); e != nil && e.m["owner"] == any(user) {
+			live++
+		}
+	}
+	if live >= maxShareLinks {
+		a.shareMu.Unlock()
+		q.json(map[string]any{"ok": false, "error": fmt.Sprintf("You have %d share links. Revoke some first (Tools -> Share links).", live)}, 409, nil)
+		return
+	}
 	shares.set(token, entry)
 	a.saveSharesLocked(shares)
 	a.shareMu.Unlock()

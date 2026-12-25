@@ -20,6 +20,7 @@ import (
 type propStore struct {
 	mu   sync.Mutex
 	file string
+	root string
 	m    map[string]map[xml.Name]webdav.Property
 }
 
@@ -30,10 +31,41 @@ type savedProp struct {
 	InnerXML string `json:"xml"`
 }
 
-const maxPropBytes = 64 << 10 // one property value; the whole file stays small
+const (
+	maxPropBytes = 64 << 10  // one property value
+	maxPathBytes = 256 << 10 // all properties of one file or folder
+	maxPathProps = 200
+)
+
+var maxStoreBytes = 16 << 20 // everything: the store is kept in memory and written whole at every change
+
+func propBytes(path string, props map[xml.Name]webdav.Property) int {
+	n := 0
+	for k, p := range props {
+		n += len(path) + len(k.Space) + len(k.Local) + len(p.Lang) + len(p.InnerXML)
+	}
+	return n
+}
+
+// prune drops the properties of files removed some other way (SMB, SFTP, terminal...); called with mu held.
+func (ps *propStore) prune() {
+	for p := range ps.m {
+		if _, err := os.Lstat(filepath.Join(ps.root, filepath.FromSlash(p))); os.IsNotExist(err) {
+			delete(ps.m, p)
+		}
+	}
+}
+
+func (ps *propStore) total() int {
+	n := 0
+	for p, props := range ps.m {
+		n += propBytes(p, props)
+	}
+	return n
+}
 
 func newPropStore(file, root string) *propStore {
-	ps := &propStore{file: file, m: map[string]map[xml.Name]webdav.Property{}}
+	ps := &propStore{file: file, root: root, m: map[string]map[xml.Name]webdav.Property{}}
 	if file == "" {
 		return ps
 	}
@@ -107,10 +139,11 @@ func (ps *propStore) patch(name string, patches []webdav.Proppatch) ([]webdav.Pr
 			}
 		}
 	}
-	props := ps.m[key]
-	if props == nil {
-		props = map[xml.Name]webdav.Property{}
+	props := map[xml.Name]webdav.Property{} // a copy: the store changes only when the request is accepted
+	for k, v := range ps.m[key] {
+		props[k] = v
 	}
+	before := propBytes(key, props)
 	st := webdav.Propstat{Status: http.StatusOK}
 	for _, pp := range patches {
 		for _, p := range pp.Props {
@@ -120,6 +153,16 @@ func (ps *propStore) patch(name string, patches []webdav.Proppatch) ([]webdav.Pr
 				props[p.XMLName] = p
 			}
 			st.Props = append(st.Props, webdav.Property{XMLName: p.XMLName})
+		}
+	}
+	if after := propBytes(key, props); after > before { // removing always works
+		full := after > maxPathBytes || len(props) > maxPathProps
+		if grow := after - before; !full && ps.total()+grow > maxStoreBytes {
+			ps.prune()
+			full = ps.total()+grow > maxStoreBytes
+		}
+		if full {
+			return failAll(patches, http.StatusInsufficientStorage), nil
 		}
 	}
 	if len(props) == 0 {

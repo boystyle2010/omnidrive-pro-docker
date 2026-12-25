@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"os/user"
@@ -23,6 +24,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -31,6 +33,8 @@ import (
 // ---- Share links (shares.json) --------------------------------------------------------------------------
 
 func (a *apiServer) sharesFile() string { return filepath.Join(a.c.DataDir, "shares.json") }
+
+const maxShareLinks = 500 // live links per user (shares.json is read and written whole)
 
 func shareAlive(v *omap, t float64) bool {
 	mu, _ := pyInt(orZero(v.m["max_uses"]))
@@ -201,7 +205,7 @@ func (a *apiServer) zipPlan(username string, raw any) (*zipPlan, error) {
 			return nil, valueErr("Cannot read: " + name)
 		}
 		if isDir(real) {
-			sz, ok := duBytes(real)
+			sz, ok := zipBytes(real, a.c.ShareZipMax)
 			if !ok {
 				return nil, valueErr("A selected folder is too large to measure")
 			}
@@ -234,16 +238,120 @@ func (a *apiServer) zipJobCreate(user string, raw any) (string, *zipPlan, error)
 			delete(a.zipJobs, k)
 		}
 	}
+	mine, oldest := 0, ""
+	for k, v := range a.zipJobs {
+		if v.user == user {
+			mine++
+			if oldest == "" || v.exp.Before(a.zipJobs[oldest].exp) {
+				oldest = k
+			}
+		}
+	}
+	if mine >= maxZipJobs {
+		delete(a.zipJobs, oldest)
+	}
 	tok := tokenURLSafe(18)
 	a.zipJobs[tok] = &zipJob{user: user, paths: paths, exp: time.Now().Add(120 * time.Second)}
 	return tok, pl, nil
 }
 
-// makeZip runs zip as the file owner into a fresh temp folder; the caller removes dir.
+const (
+	maxZipJobs  = 20               // prepared, not yet downloaded selections per user
+	maxZips     = 3                // zips made at the same time (each up to ShareZipMax in /tmp)
+	zipSlotWait = 60 * time.Second // then "busy"
+)
+
+var (
+	errZipBusy  = errors.New("Too many zip downloads at once. Try again in a minute.")
+	errZipEmpty = errors.New("There is nothing to put in the zip.")
+	errZipTime  = errors.New("Making the zip took too long. Download smaller parts instead.")
+	errZip      = errors.New("Could not create the zip file.")
+)
+
+// zipBytes: what zip would read from a folder: every name counts in full (du counts a hard linked file once and a
+// sparse file by its blocks, zip stores each whole). Links are stored as links. Stops as soon as the sum is over limit;
+// ok false when the folder cannot be measured in 8 s.
+func zipBytes(root string, limit int64) (total int64, ok bool) {
+	end := time.Now().Add(8 * time.Second)
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // zip cannot read it either
+		}
+		if time.Now().After(end) {
+			return context.DeadlineExceeded
+		}
+		if d.Type().IsRegular() {
+			if fi, err := d.Info(); err == nil {
+				total += fi.Size()
+			}
+		}
+		if total > limit {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return total, err == nil
+}
+
+// runZip runs a zip command and tells what went wrong. Exit code 18 = some files could not be read, the rest is in the
+// archive: skipped is true then. On a timeout zip is asked to stop first, so it removes its temporary file.
+func runZip(ctx context.Context, cmd *exec.Cmd) (skipped bool, err error) {
+	var out capWriter
+	out.max = 4 << 10
+	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return false, errZipTime
+	}
+	if err == nil {
+		return false, nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		switch ee.ExitCode() {
+		case 18:
+			return true, nil
+		case 12:
+			return false, errZipEmpty
+		}
+	}
+	log.Printf("zip in %s: %v: %s", cmd.Dir, err, strings.TrimSpace(out.String()))
+	return false, errZip
+}
+
+// capWriter keeps the first max bytes and drops the rest (the program writing goes on).
+type capWriter struct {
+	b   bytes.Buffer
+	max int
+	cut bool
+}
+
+func (c *capWriter) Write(p []byte) (int, error) {
+	if room := c.max - c.b.Len(); len(p) > room {
+		c.b.Write(p[:room])
+		c.cut = true
+	} else {
+		c.b.Write(p)
+	}
+	return len(p), nil
+}
+
+func (c *capWriter) String() string { return c.b.String() }
+
+// makeZip runs zip as the file owner into a fresh temp folder; the caller removes dir (nothing is left on an error).
 func (a *apiServer) makeZip(cwd string, args []string, timeout time.Duration) (dir, zipPath string, err error) {
+	select {
+	case a.zipSem <- struct{}{}:
+		defer func() { <-a.zipSem }()
+	case <-time.After(zipSlotWait):
+		return "", "", errZipBusy
+	}
 	dir, err = os.MkdirTemp("", "odpzip")
 	if err != nil {
-		return "", "", err
+		log.Printf("zip: %v", err)
+		return "", "", errZip
 	}
 	if !a.c.RunAsRoot {
 		_ = os.Chown(dir, int(a.c.UID), int(a.c.GID))
@@ -255,7 +363,14 @@ func (a *apiServer) makeZip(cwd string, args []string, timeout time.Duration) (d
 	cmd := exec.CommandContext(ctx, "zip", replaceArg(append([]string{"-r", "-y", "-q"}, args...), "@ZIP@", zipPath)...)
 	cmd.Dir = cwd
 	a.asUser(cmd)
-	_ = cmd.Run()
+	skipped, err := runZip(ctx, cmd)
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", "", err
+	}
+	if skipped {
+		log.Printf("zip in %s: some files could not be read and are not in the archive", cwd)
+	}
 	return dir, zipPath, nil
 }
 
@@ -564,6 +679,33 @@ func (a *apiServer) diskRef() string {
 	return a.c.Root
 }
 
+// duCache: du of a share, kept for a short time and measured by one request at a time (du reads the whole disk).
+type duCache struct {
+	mu sync.Mutex
+	m  map[string]duHit // real path
+}
+
+type duHit struct {
+	at time.Time
+	n  int64
+}
+
+func (c *duCache) get(p string, maxAge time.Duration) int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h, ok := c.m[p]; ok && time.Since(h.at) < maxAge {
+		return h.n
+	}
+	n, _ := duBytes(p)
+	if c.m == nil {
+		c.m = map[string]duHit{}
+	}
+	c.m[p] = duHit{time.Now(), n}
+	return n
+}
+
+const duMaxAge = 30 * time.Second
+
 // folderSizes: du of each top-level folder the user may open (host_system never).
 func (a *apiServer) folderSizes(user string) []folderSize {
 	allowed := map[string]bool{}
@@ -577,8 +719,7 @@ func (a *apiServer) folderSizes(user string) []folderSize {
 		}
 		fp := filepath.Join(a.c.Root, name)
 		if isDir(fp) {
-			n, _ := duBytes(realpath(fp))
-			out = append(out, folderSize{name, n})
+			out = append(out, folderSize{name, a.du.get(realpath(fp), duMaxAge)})
 		}
 	}
 	return out
@@ -771,6 +912,8 @@ func (a *apiServer) homeosBackupSave(user, folder string, data []byte) (map[stri
 
 // ---- Web terminal ---------------------------------------------------------------------------------------
 
+const maxTermOutput = 1 << 20
+
 // runShell: sh -c as the file owner, stdout + stderr together, 25 s at most (the whole process group is stopped).
 func (a *apiServer) runShell(cmdStr, cwd string) (string, int, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -783,7 +926,7 @@ func (a *apiServer) runShell(cmdStr, cwd string) (string, int, bool, error) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setpgid = true
-	var out bytes.Buffer
+	out := capWriter{max: maxTermOutput}
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		return "", 1, false, err
@@ -812,6 +955,9 @@ func (a *apiServer) runShell(cmdStr, cwd string) (string, int, bool, error) {
 	}
 	s := strings.ToValidUTF8(out.String(), "�")
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n") // text=True: universal newlines
+	if out.cut {
+		s += "\n[Output cut at 1 MB. Send it to a file to see all of it: command > file.txt]\n"
+	}
 	return s, code, false, nil
 }
 

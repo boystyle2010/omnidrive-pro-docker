@@ -9,7 +9,7 @@ kiểm tra: mọi thư viện nạp được, Ace mở YAML và báo lỗi cú p
 JSZip đọc được file zip, không có lỗi JavaScript và không có request hỏng.
 Exit 0 = đạt, khác 0 = trượt.
 """
-import functools, http.server, os, shutil, subprocess, sys, tempfile, threading, zipfile
+import functools, http.server, os, shutil, subprocess, sys, tempfile, threading, zipfile, re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FANCY = os.path.join(ROOT, "fancyindex")
@@ -65,6 +65,13 @@ def build_site(vendor, site):
     os.symlink(site, os.path.join(site, "api", "hassio_ingress", "tok"))
 
 
+def csp():
+    """Content-Security-Policy as pageHeaders() in server.go builds it."""
+    src = open(os.path.join(ROOT, "server", "cmd", "omnidrive", "server.go"), encoding="utf-8").read()
+    expr = re.search(r'"Content-Security-Policy", (.*?)\+fa\)', src, flags=re.S).group(1)
+    return "".join(re.findall(r'"([^"]*)"', expr)) + "'self'"
+
+
 def main():
     vendor = os.path.abspath(sys.argv[1])
     site = tempfile.mkdtemp(prefix="omni-smoke-")
@@ -72,6 +79,10 @@ def main():
         build_site(vendor, site)
         class Quiet(http.server.SimpleHTTPRequestHandler):
             def log_message(self, *a): pass
+            def end_headers(self):      # the policy the web server sends with its pages: nothing the UI needs may be blocked
+                if self.path.split("?")[0].endswith("/"):
+                    self.send_header("Content-Security-Policy", csp())
+                super().end_headers()
         handler = functools.partial(Quiet, directory=site)
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()

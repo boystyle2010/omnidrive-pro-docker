@@ -324,6 +324,7 @@ func (u *usersRun) run() int {
 
 	plain := map[string]string{}
 	var out []*omap
+	dup, lower := map[string]bool{}, map[string]string{}
 	for idx, x := range users {
 		name := strings.TrimSpace(x.str("username", ""))
 		if !userNameRe.MatchString(name) || isDigits(name) {
@@ -333,6 +334,16 @@ func (u *usersRun) run() int {
 		if u.isSystemAccount(name) {
 			uWarn(fmt.Sprintf("Skipping username %s: it is a reserved system account of the container (e.g. root, sshd). Choose another name.", pyRepr(name)))
 			continue
+		}
+		if dup[name] {
+			uWarn(fmt.Sprintf("Username %s is listed more than once: only the first entry is used.", pyRepr(name)))
+			continue
+		}
+		dup[name] = true
+		if low := strings.ToLower(name); lower[low] != "" {
+			uWarn(fmt.Sprintf("Usernames %s and %s differ only in upper / lower case: SMB treats them as one account (one password). Rename one of them.", pyRepr(lower[low]), pyRepr(name)))
+		} else {
+			lower[low] = name
 		}
 		rv, _ := x.get("role")
 		rawRole := ""

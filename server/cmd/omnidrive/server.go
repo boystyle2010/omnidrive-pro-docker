@@ -32,6 +32,7 @@ type server struct {
 	ui       *staticFiles
 
 	davLimit   *limiter // nginx zone dav_auth_limit: 20 r/s per IP (sign-in, SSO, v1)
+	apiLimit   *limiter // /__wpro_api/* once signed in: 30 r/s per IP, burst 400 delay 150
 	filesLimit *limiter // nginx zone files_limit: 100 r/s per IP, burst 1000 delay 400 (folder pages + WebDAV)
 	shareLimit *limiter // nginx zone share_limit: 5 r/s per IP
 
@@ -52,6 +53,9 @@ func newServer(c config) (*server, error) {
 	}
 	if st, err := os.Stat(c.UIDir); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("ui %s is not a folder", c.UIDir)
+	}
+	if !reFrameAncestors.MatchString(c.FrameAncestors) {
+		return nil, fmt.Errorf("frame-ancestors %q: only site addresses separated by spaces", c.FrameAncestors)
 	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return nil, fmt.Errorf("tls-cert and tls-key go together")
@@ -103,6 +107,7 @@ func newServer(c config) (*server, error) {
 		},
 	}
 	s.davLimit = newLimiter(20)
+	s.apiLimit = newLimiter(30)
 	s.filesLimit = newLimiter(c.FilesRate)
 	s.shareLimit = newLimiter(5)
 	return s, nil
@@ -123,7 +128,7 @@ func (s *server) openLogs() error {
 	if s.c.AuditFile == "" {
 		return nil
 	}
-	f, err := os.OpenFile(s.c.AuditFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(s.c.AuditFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
 	if err != nil {
 		return err
 	}
@@ -186,6 +191,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/.fancyindex/login.html":
 		logAccess = false
 		h.Set("Cache-Control", noStore)
+		s.pageHeaders(h)
+		h.Set("X-Content-Type-Options", "nosniff")
 		s.ui.serve(rec, r, "login.html", "")
 		return
 	case strings.HasPrefix(p, "/.fancyindex/"):
@@ -202,6 +209,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case p == "/__wpro_api/logout":
 		logAccess = false
+		if !s.pace(rec, r, s.apiLimit, 400, 150, http.StatusTooManyRequests) {
+			return
+		}
 		s.proxyAPI(rec, r, 16<<10)
 		return
 	case strings.HasPrefix(p, "/s/"):
@@ -230,6 +240,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(p, "/__wpro_api/"):
 		logAccess = false
+		if !s.pace(rec, r, s.apiLimit, 400, 150, http.StatusTooManyRequests) {
+			return
+		}
 		if _, _, ok := s.authorize(rec, r, p); !ok {
 			return
 		}
@@ -269,17 +282,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// file apps copying a folder send hundreds of requests at once: past 400 extra they are slowed, past 1000 refused
-	if ing {
-		// Ingress: no rate limit (all requests come through the Supervisor, like the add-on's nginx)
-	} else if wait, ok := s.filesLimit.reserve(clientIP(r), 1000, 400); !ok {
-		errorPage(rec, http.StatusServiceUnavailable)
+	// Ingress: no rate limit (all requests come through the Supervisor, like the add-on's nginx)
+	if !ing && !s.pace(rec, r, s.filesLimit, 1000, 400, http.StatusServiceUnavailable) {
 		return
-	} else if wait > 0 {
-		select {
-		case <-time.After(wait):
-		case <-r.Context().Done():
-			return
-		}
 	}
 	u, shares, ok := s.authorize(rec, r, p)
 	if !ok {
@@ -291,6 +296,45 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.serveDAV(rec, r, p)
 }
+
+// pace applies a limit: past delay extra requests the client is slowed, past burst refused with code. False: answered
+// (or the client is gone).
+func (s *server) pace(w http.ResponseWriter, r *http.Request, l *limiter, burst, delay, code int) bool {
+	wait, ok := l.reserve(clientIP(r), burst, delay)
+	if !ok {
+		errorPage(w, code)
+		return false
+	}
+	if wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-r.Context().Done():
+			return false
+		}
+	}
+	return true
+}
+
+// pageHeaders: for the UI's own pages (folder page, sign-in page). Only pages of the same origin may show them in a
+// frame (Home Assistant and Home OS serve them from their own origin); -frame-ancestors names others. The pages use
+// inline scripts, so 'unsafe-inline' stays; scripts, plugins, forms and connections to other sites are refused.
+// Pictures may come from anywhere (Markdown preview).
+func (s *server) pageHeaders(h http.Header) {
+	fa := strings.TrimSpace(s.c.FrameAncestors)
+	if fa == "" {
+		fa = "'self'"
+	}
+	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; "+
+		"style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src 'self' data: blob:; font-src 'self' data: blob:; "+
+		"connect-src 'self' data: blob: https://api.github.com; worker-src 'self' blob:; frame-src 'self' blob:; "+
+		"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors "+fa)
+	if fa == "'self'" { // older browsers; it cannot name other sites
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+	}
+	h.Set("Referrer-Policy", "same-origin")
+}
+
+var reFrameAncestors = regexp.MustCompile(`^[A-Za-z0-9 .:/*'\[\]-]*$`)
 
 // escapePath writes a decoded path the way it goes into a URL or header ("#", "?", "%" escaped).
 func escapePath(p string) string { return (&url.URL{Path: p}).EscapedPath() }

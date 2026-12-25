@@ -60,6 +60,8 @@ services:
       # - SMB_LOG_LEVEL=3
       # Wrong SMB passwords in 5 minutes before the account is refused over SMB for 5 minutes (default 20, 0 = no limit)
       # - SMB_LOCKOUT=20
+      # Show OmniDrive in a frame of a dashboard on another address (Home OS / Home Assistant Ingress need nothing)
+      # - FRAME_ANCESTORS='self' https://home.example.com
 
       # Connect Hub: nếu bạn đổi cổng host bên dưới (ví dụ "8095:8090" hoặc "4450:445"),
       # khai báo lại tại đây để UI hiển thị đúng địa chỉ kết nối

@@ -28,6 +28,10 @@ WPRO_DATA="/data/wpro"
 mkdir -p "$WPRO_DATA" /backup /storage /media /share /ssl /mnt
 touch "$WPRO_DATA/audit.jsonl"
 [ ! -f "$WPRO_DATA/shares.json" ] && echo "{}" > "$WPRO_DATA/shares.json"
+# SFTP / FTP accounts and the web server's user may pass through this folder (webdav/, below) but not list it or read
+# the log, the share links' tokens or the sessions
+chmod 711 "$WPRO_DATA"
+chmod 640 "$WPRO_DATA/audit.jsonl" && chmod 600 "$WPRO_DATA/shares.json"
 
 # Theo dõi PID các dịch vụ nền để dừng êm khi Docker stop/restart container
 SMBD_PID=""
@@ -426,6 +430,8 @@ fi
 if is_true "$SFTP_ENABLED"; then
     ssh-keygen -A >/dev/null 2>&1
     mkdir -p /run/sshd
+    # No chroot: the root folder holds links to /storage, /media... which lead nowhere inside a chroot, and mounting them
+    # there needs SYS_ADMIN. Admins only, as their own (not root) account; no shell, no forwarding (also not of sockets).
     # Wrong passwords: 4 a connection, each such connection adds 60 s; from 180 s on the address is refused until they
     # have passed (the built-in values, 6 tries / 5 s / 15 s, allow about 70 guesses a minute)
     cat <<EOF > /etc/ssh/sshd_config
@@ -440,8 +446,9 @@ PubkeyAuthentication yes
 ChallengeResponseAuthentication no
 UsePAM no
 Subsystem sftp internal-sftp
-AllowTcpForwarding no
-X11Forwarding no
+DisableForwarding yes
+PermitTTY no
+PermitUserRC no
 ForceCommand internal-sftp -d ${ROOT_DIR}
 EOF
     supervise "SFTP (sshd)" 1 /usr/sbin/sshd -D -e
@@ -571,6 +578,7 @@ if [ -n "${ODP_FAST_PROPFIND:-}" ] && ! is_true "$ODP_FAST_PROPFIND"; then
     WEB_ARGS+=(-fast-propfind=false)
     log_warn "ODP_FAST_PROPFIND=false: PROPFIND uses the slower generic WebDAV code."
 fi
+[ -n "${FRAME_ANCESTORS:-}" ] && WEB_ARGS+=(-frame-ancestors "${FRAME_ANCESTORS}")
 is_true "$SSL" && WEB_ARGS+=(-tls-cert "/ssl/${CERTFILE}" -tls-key "/ssl/${KEYFILE}")
 if [ -n "$TRUSTED_PROXIES" ] && [ "${TRUSTED_PROXIES,,}" != "none" ]; then
     if [[ "$REAL_IP_HEADER" =~ ^[A-Za-z0-9-]+$ ]]; then

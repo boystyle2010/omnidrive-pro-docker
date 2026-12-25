@@ -13,6 +13,10 @@ Sửa theo báo cáo rà soát + 2 lỗi tìm thêm (tái hiện trên bản cũ
 - Samba `wide links` toàn cục → chỉ `[OmniDrive]`; `smb3 unix extensions = no`.
 - SMB khoá theo tài khoản (`SMB_LOCKOUT`), SFTP `PerSourcePenalties`, FTP chậm lại + giới hạn kết nối.
 - Danh sách gốc chỉ hiện share được mở; link ra ngoài share không lộ cỡ / giờ / loại của đích.
+- Đợt 2 (cùng ngày): giới hạn tốc độ API, đệm `disk`, trần share link / phiên / thuộc tính WebDAV, xoay vòng audit log,
+  zip đếm đủ hardlink + báo lỗi thật, token share 128 bit, bỏ tên người dùng trùng (giữ mục đầu), CSP + X-Frame-Options,
+  trần output terminal, SFTP tắt mọi forwarding. CHANGELOG: bù 1.1.27 / 29 / 32 / 34; workflow bỏ sót cách một bản
+  (nhầm commit phát hành của bot là sửa tay) + chỉ giữ 5 mục → đã sửa, giữ toàn bộ lịch sử.
 - [ ] Add-on Home Assistant (`ha-addons`): entrypoint riêng → xem lại cấu hình Samba / SSH / FTP như trên.
 
 ## ⏭️ BỎ HẲN PYTHON + PROPFIND NHANH 2026-12-11 (phiên 4) — trên `dev`

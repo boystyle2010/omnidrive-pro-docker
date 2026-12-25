@@ -180,6 +180,7 @@ func (a *apiServer) createSession(user string, ttl int64, ip, ua, via string) st
 			a.dropSession(k)
 		}
 	}
+	a.dropOldest(user, maxSessions-1)
 	s := &session{User: user, Created: t, LastSeen: t, Exp: t + ttl, IP: ip, LastIP: ip, UA: truncRunes(ua, 200), Via: via}
 	if via == "" { // Sign-in from Home OS: Home OS already checked the person, so no "new device" warning
 		s.New = a.isNewDevice(user, ua)
@@ -188,6 +189,26 @@ func (a *apiServer) createSession(user string, ttl int64, ip, ua, via string) st
 	a.sess.order = append(a.sess.order, sid)
 	a.saveSessions()
 	return sid + "." + a.sessSign(sid)
+}
+
+const maxSessions = 100 // per user; the file is written whole at every change
+
+// dropOldest signs out the devices of user not seen for the longest time until keep are left (sess.mu held).
+func (a *apiServer) dropOldest(user string, keep int) {
+	for {
+		n, old := 0, ""
+		for _, k := range a.sess.order {
+			if s := a.sess.m[k]; s.User == user {
+				if n++; old == "" || s.LastSeen < a.sess.m[old].LastSeen {
+					old = k
+				}
+			}
+		}
+		if n <= keep {
+			return
+		}
+		a.dropSession(old)
+	}
 }
 
 func (a *apiServer) rotateSecret() int {
@@ -360,8 +381,9 @@ func makePwHash(pw string) string {
 func (a *apiServer) verifyCredentials(username, password string) bool {
 	var found *omap
 	for _, u := range a.users() {
-		if eqStr(u.str("username", ""), username) {
+		if eqStr(u.str("username", ""), username) { // the first one, like userRole and the password change
 			found = u
+			break
 		}
 	}
 	if found != nil && len(found.keys) == 0 {

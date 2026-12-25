@@ -42,6 +42,15 @@ for (const base of process.argv.slice(2)) {
   const page = await ctx.newPage();
   const errs = [];
   page.on('pageerror', e => errs.push(e.message));
+  // Playwright's own version uses eval in the page, which the page's Content-Security-Policy refuses
+  page.waitForFunction = async (fn, arg, { timeout = 30000 } = {}) => {
+    for (const end = Date.now() + timeout; ;) {
+      if (await page.evaluate(fn, arg).catch(e => { if (/closed/.test(e.message)) throw e; return false; })) return;
+      if (Date.now() > end) throw new Error('waitForFunction: timeout ' + timeout + ' ms: ' + String(fn).slice(0, 120));
+      await new Promise(r => setTimeout(r, 50));
+    }
+  };
+  page.on('console', m => { if (/Content Security Policy/i.test(m.text())) errs.push(m.text().slice(0, 200)); });
   page.on('dialog', d => d.dismiss());
 
   const ready = () => page.waitForFunction(() => document.documentElement.classList.contains('odp-ready'), null, { timeout: 10000 });

@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path"
@@ -583,7 +585,8 @@ func (a *apiServer) audit(user, method, p string, status int, ip string) {
 	}{time.Now().Format("2006-01-02 15:04:05"), user, method, pyUnquote(p), status, ip})
 	a.auditMu.Lock()
 	defer a.auditMu.Unlock()
-	f, err := os.OpenFile(a.auditFile(), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	a.auditRotate()
+	f, err := os.OpenFile(a.auditFile(), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
 	if err != nil {
 		return
 	}
@@ -592,6 +595,101 @@ func (a *apiServer) audit(user, method, p string, status int, ip string) {
 }
 
 func (a *apiServer) auditFile() string { return filepath.Join(a.c.DataDir, "audit.jsonl") }
+
+// auditMax: at this size audit.jsonl becomes audit.jsonl.1 (the one before is dropped): 2 files of 10 MB at most.
+var auditMax int64 = 10 << 20
+
+// auditRotate (auditMu held). The web server keeps audit.jsonl open and, no longer root, could not open a new one: the
+// file is copied and emptied, never renamed. Both write with O_APPEND, so they go on at the new end. Lines written
+// during the copy are copied too; only one written between the last read and the truncate (microseconds) could be lost.
+func (a *apiServer) auditRotate() {
+	st, err := os.Stat(a.auditFile())
+	if err != nil || st.Size() < auditMax {
+		return
+	}
+	src, err := os.Open(a.auditFile())
+	if err != nil {
+		return
+	}
+	defer src.Close()
+	old := a.auditFile() + ".1"
+	dst, err := os.OpenFile(old+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		log.Printf("audit log: %v", err)
+		return
+	}
+	_, err = io.Copy(dst, src)
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(old+".tmp", old)
+	}
+	if err != nil { // e.g. disk full: keep the log as it is
+		os.Remove(old + ".tmp")
+		log.Printf("audit log: %v", err)
+		return
+	}
+	_ = os.Truncate(a.auditFile(), 0)
+}
+
+// auditLoop: file requests are logged by the web server, so the size is also checked without any API entry.
+func (a *apiServer) auditLoop() {
+	for range time.Tick(time.Minute) {
+		a.auditMu.Lock()
+		a.auditRotate()
+		a.auditMu.Unlock()
+	}
+}
+
+func (a *apiServer) auditClear() error {
+	a.auditMu.Lock()
+	defer a.auditMu.Unlock()
+	if err := os.Remove(a.auditFile() + ".1"); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.WriteFile(a.auditFile(), nil, 0o640)
+}
+
+// auditTail: the newest 4 MB of the log (audit.jsonl.1 + audit.jsonl), whole lines.
+func (a *apiServer) auditTail() ([]byte, error) {
+	const most = 4 << 20
+	a.auditMu.Lock()
+	defer a.auditMu.Unlock()
+	cur, cut, err := fileTail(a.auditFile(), most)
+	if err != nil {
+		return nil, err
+	}
+	if !cut && len(cur) < most {
+		if old, _, err := fileTail(a.auditFile()+".1", int64(most-len(cur))); err == nil {
+			cur = append(old, cur...)
+		}
+	}
+	return cur, nil
+}
+
+// fileTail: the last n bytes of a file, without the line they may start in the middle of (cut = there was more).
+func fileTail(name string, n int64) (data []byte, cut bool, err error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	off := st.Size() - n
+	if off > 0 {
+		if _, err := f.Seek(off-1, io.SeekStart); err != nil { // one more byte: a line may start right at off
+			return nil, false, err
+		}
+	}
+	if data, err = io.ReadAll(f); err != nil || off <= 0 {
+		return data, false, err
+	}
+	return data[bytes.IndexByte(data, '\n')+1:], true, nil
+}
 
 // ---- Commands as the file owner -------------------------------------------------------------------------
 

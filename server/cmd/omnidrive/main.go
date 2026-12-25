@@ -50,6 +50,8 @@ type config struct {
 	Props        string
 	FastPropfind bool
 
+	FrameAncestors string // sites that may show the UI in a frame (CSP); empty = 'self'
+
 	// Home Assistant Ingress (ingress.go): a second listener, no sign-in, only from the Supervisor's proxy
 	IngressListen string
 	IngressFrom   string
@@ -90,6 +92,7 @@ func main() {
 	flag.StringVar(&c.Group, "group", "", "group to run as (name or gid)")
 	flag.Float64Var(&c.FilesRate, "files-rate", 100, "requests a second per client IP on / (nginx zone files_limit; 0 = no limit)")
 	flag.BoolVar(&c.FastPropfind, "fast-propfind", true, "answer PROPFIND Depth 1 in one pass (propfind.go); false = x/net/webdav only")
+	flag.StringVar(&c.FrameAncestors, "frame-ancestors", "", "sites allowed to show the UI in a frame, e.g. \"'self' https://home.example.com\" (default 'self')")
 	flag.StringVar(&c.Props, "props", "", "file keeping WebDAV properties (PROPPATCH); empty = in memory only")
 	flag.StringVar(&c.IngressListen, "ingress-listen", "", "Home Assistant Ingress address (e.g. :8099); empty = off")
 	flag.StringVar(&c.IngressFrom, "ingress-from", "172.30.32.2", "comma separated IPs / CIDRs of the Ingress proxy (others get 403)")

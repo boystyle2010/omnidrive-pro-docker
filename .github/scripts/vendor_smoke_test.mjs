@@ -14,6 +14,15 @@ for (const url of process.argv.slice(2)) {
   const bad = [], errs = [];
   page.on('response', r => { if (r.status() >= 400 && r.url().includes('/.fancyindex/')) bad.push(r.status() + ' ' + r.url()); });
   page.on('pageerror', e => errs.push(e.message));
+  // Playwright's own version uses eval in the page, which the page's Content-Security-Policy refuses
+  page.waitForFunction = async (fn, arg, { timeout = 30000 } = {}) => {
+    for (const end = Date.now() + timeout; ;) {
+      if (await page.evaluate(fn, arg).catch(e => { if (/closed/.test(e.message)) throw e; return false; })) return;
+      if (Date.now() > end) throw new Error('waitForFunction: timeout ' + timeout + ' ms: ' + String(fn).slice(0, 120));
+      await new Promise(r => setTimeout(r, 50));
+    }
+  };
+  page.on('console', m => { if (/Content Security Policy/i.test(m.text())) errs.push(m.text().slice(0, 200)); });
   page.on('dialog', d => { errs.push('dialog: ' + d.message()); d.dismiss(); });
 
   await page.goto(url);

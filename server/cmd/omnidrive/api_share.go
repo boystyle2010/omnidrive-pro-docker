@@ -72,6 +72,10 @@ func (q *apiReq) sharePage(info *omap, errMsg string, code int) {
 	h := q.w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer") // the address holds the link's token
 	h.Set("Content-Length", strconv.Itoa(len(page)))
 	q.w.WriteHeader(code)
 	io.WriteString(q.w, page)
@@ -137,17 +141,24 @@ func (q *apiReq) serveShare(token string, info *omap) {
 		return
 	}
 	if dir {
-		if dsz, ok := duBytes(target); !ok || dsz > a.c.ShareZipMax {
+		if dsz, ok := zipBytes(target, a.c.ShareZipMax); !ok || dsz > a.c.ShareZipMax {
 			q.shareGone(413, "Folder is too large to download as a zip. Share individual files instead.")
 			return
 		}
 	}
-	if !a.consumeShareUse(token) {
-		gone()
-		return
+	// A use is counted only when there is something to send: for a folder after its zip was made
+	counted := func() bool {
+		if !a.consumeShareUse(token) {
+			gone()
+			return false
+		}
+		a.audit("share-link", "SHARE_DL", pyStr(pv), 200, q.ip)
+		return true
 	}
-	a.audit("share-link", "SHARE_DL", pyStr(pv), 200, q.ip)
 	if !dir {
+		if !counted() {
+			return
+		}
 		q.sendFile(target, "application/octet-stream", filepath.Base(target))
 		return
 	}
@@ -157,11 +168,24 @@ func (q *apiReq) serveShare(token string, info *omap) {
 	}
 	tmp, zipPath, err := a.makeZip(target, []string{"@ZIP@", ".", "-x", "*.db*", "*.log*"}, 90*time.Second)
 	if err != nil {
-		gone()
+		q.shareGone(zipStatus(err), err.Error())
 		return
 	}
 	defer os.RemoveAll(tmp)
+	if !counted() {
+		return
+	}
 	q.sendFile(zipPath, "application/zip", folder+".zip")
+}
+
+func zipStatus(err error) int {
+	switch err {
+	case errZipBusy:
+		return 503
+	case errZipEmpty:
+		return 404
+	}
+	return 500
 }
 
 func (q *apiReq) sharePost(route string) {
@@ -223,14 +247,10 @@ func (q *apiReq) serveZipSelection(user string, job *zipJob) {
 	}
 	tmp, zipPath, err := a.makeZip(pl.parent, args, 900*time.Second)
 	if err != nil {
-		q.shareGone(500, "Could not create the zip file.")
+		q.shareGone(zipStatus(err), err.Error())
 		return
 	}
 	defer os.RemoveAll(tmp)
-	if !exists(zipPath) {
-		q.shareGone(500, "Could not create the zip file.")
-		return
-	}
 	base := filepath.Base(pl.parent)
 	if base == "" || base == "/" {
 		base = "files"

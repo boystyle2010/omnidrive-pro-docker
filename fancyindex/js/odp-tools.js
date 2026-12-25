@@ -242,7 +242,7 @@
       .then(function (res) {
         if (!res.ok) throw new Error(res.error || 'Snapshot failed');
         st.style.color = '#30d158';
-        st.innerHTML = '✓ Snapshot saved: <b>' + esc(res.path) + '</b> (' + res.size_kb + ' KB)';
+        st.innerHTML = '✓ Snapshot saved: <b>' + esc(res.path) + '</b> (' + res.size_kb + ' KB)' + (res.warning ? '<br>' + esc(res.warning) : '');
         showToast('Saved to ' + res.path);
       }).catch(function (e) {
         st.style.color = 'var(--red)';

@@ -19,6 +19,8 @@ import (
 	"golang.org/x/net/webdav"
 )
 
+const maxDavXML = 2 << 20
+
 // serveDAV handles everything under / once signed in: folder listings and file downloads for GET / HEAD,
 // WebDAV (golang.org/x/net/webdav) for the rest.
 func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
@@ -99,6 +101,9 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 	// RFC 4918: no Overwrite header means "T" (x/net/webdav reads it as "F" for MOVE; nginx follows the RFC)
 	if r.Method == "MOVE" && r.Header.Get("Overwrite") == "" {
 		r.Header.Set("Overwrite", "T")
+	}
+	if r.Method != "PUT" && r.Body != nil { // PROPPATCH / PROPFIND / LOCK: XML, read into memory
+		r.Body = http.MaxBytesReader(w, r.Body, maxDavXML)
 	}
 	st := &bodyState{put: r.Method == "PUT"}
 	if st.put {
