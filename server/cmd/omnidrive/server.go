@@ -101,7 +101,7 @@ func newServer(c config) (*server, error) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() == nil {
-				log.Printf("api: %s %s: %v", r.Method, r.URL.Path, err)
+				log.Printf("api: %s %s: %v", r.Method, maskLink(r.URL.Path), err)
 			}
 			errorPage(w, http.StatusBadGateway)
 		},
@@ -586,6 +586,56 @@ func clientIP(r *http.Request) string {
 // ---------------------------------------------------------------------------------------------------------
 // Logs: stdout (nginx "combined") + audit.jsonl for PUT DELETE MKCOL COPY MOVE GET (format wpro_audit)
 
+// maskLink: whoever knows the token of a share link can open it, so logs only name its beginning (enough to tell links
+// apart). p is a path; anything but /s/<token> comes back as it is.
+func maskLink(p string) string {
+	i := strings.Index(p, "/s/")
+	if i < 0 || strings.Trim(p[:i], "/.") != "" {
+		return p
+	}
+	return p[:i] + "/s/" + maskToken(strings.TrimLeft(p[i+3:], "/"))
+}
+
+func maskToken(rest string) string {
+	token, _, _ := strings.Cut(rest, "/")
+	if strings.HasSuffix(token, "***") {
+		return token // already done
+	}
+	if len(token) < 16 {
+		return "***" // too short to show any of it
+	}
+	return truncRunes(token, 6) + "***"
+}
+
+// loggedURI: the request as it came, or the masked path for a share link however it was written (/%73/..., //s/...).
+func loggedURI(r *http.Request) string {
+	p, ok := cleanPath(r.URL.Path)
+	if !ok && strings.Contains(r.URL.Path, "/s/") {
+		return "(refused path)"
+	}
+	if m := maskLink(p); m != p {
+		return m
+	}
+	return r.RequestURI
+}
+
+// maskReferer: the page of a link sends its own address along with the password form. It may be behind a prefix
+// (reverse proxy, Home Assistant Ingress).
+func maskReferer(ref string) string {
+	if !strings.Contains(ref, "/s/") && !strings.Contains(ref, "%") {
+		return ref
+	}
+	u, err := url.Parse(ref)
+	if err != nil {
+		return "(unreadable)"
+	}
+	i := strings.Index(u.Path, "/s/")
+	if i < 0 {
+		return ref
+	}
+	return u.Scheme + "://" + u.Host + u.Path[:i] + "/s/" + maskToken(u.Path[i+3:])
+}
+
 func (s *server) logRequest(r *http.Request, rec *recorder, user string, start time.Time) {
 	if s.logOut == nil && s.audit == nil {
 		return
@@ -595,8 +645,8 @@ func (s *server) logRequest(r *http.Request, rec *recorder, user string, start t
 	defer s.logMu.Unlock()
 	if s.logOut != nil {
 		fmt.Fprintf(s.logOut, "%s - %s [%s] %q %d %d %q %q\n", clientIP(r), dash(user),
-			now.Format("02/Jan/2006:15:04:05 -0700"), r.Method+" "+r.RequestURI+" "+r.Proto, rec.status, rec.bytes,
-			dash(r.Referer()), dash(r.UserAgent()))
+			now.Format("02/Jan/2006:15:04:05 -0700"), r.Method+" "+loggedURI(r)+" "+r.Proto, rec.status, rec.bytes,
+			dash(maskReferer(r.Referer())), dash(r.UserAgent()))
 	}
 	if s.audit != nil {
 		switch r.Method {
@@ -609,7 +659,7 @@ func (s *server) logRequest(r *http.Request, rec *recorder, user string, start t
 				Method string `json:"method"`
 				Path   string `json:"path"`
 				Status int    `json:"status"`
-			}{now.Format("2006-01-02T15:04:05-07:00"), user, clientIP(r), r.Method, p, rec.status})
+			}{now.Format("2006-01-02T15:04:05-07:00"), user, clientIP(r), r.Method, maskLink(p), rec.status})
 			s.audit.Write(append(b, '\n'))
 		}
 	}

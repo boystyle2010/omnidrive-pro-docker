@@ -794,6 +794,8 @@ var imageTypes = map[string]string{"jpg": "image/jpeg", "jpeg": "image/jpeg", "p
 	"gif": "image/gif", "avif": "image/avif"}
 
 // imageFile: one picture for Home OS (wallpaper / icon picker); read-only, never SVG (it can carry script).
+const maxImage = 15 << 20
+
 func (a *apiServer) imageFile(user, rel string) (string, string, error) {
 	full, err := a.verifyUserPath(user, rel, false)
 	if err != nil {
@@ -816,7 +818,7 @@ func (a *apiServer) imageFile(user, rel string) (string, string, error) {
 	}
 	if st, err := os.Stat(full); err != nil {
 		return "", "", err
-	} else if st.Size() > 15*1024*1024 {
+	} else if st.Size() > maxImage {
 		return "", "", valueErr("Picture is larger than 15 MB")
 	}
 	return full, ctype, nil

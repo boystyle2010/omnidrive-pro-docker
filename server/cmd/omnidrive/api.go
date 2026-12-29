@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -214,7 +215,7 @@ func (a *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if e == http.ErrAbortHandler {
 				panic(e)
 			}
-			log.Printf("api: %s %s: %v", r.Method, r.URL.Path, e)
+			log.Printf("api: %s %s: %v", r.Method, maskLink(r.URL.Path), e)
 			rq.json(map[string]any{"ok": false, "error": "Internal error"}, 500, nil)
 		}
 	}()
@@ -625,6 +626,10 @@ func (q *apiReq) auditList(user string) {
 				continue
 			}
 			m, _ := obj.m["method"].(string)
+			if m := maskLink(p); m != p { // written before links were masked
+				p = m
+				obj.set("path", m)
+			}
 			if strings.HasPrefix(p, "/.fancyindex") || strings.HasPrefix(p, "/__wpro_api") || (m == "GET" && strings.HasSuffix(p, "/")) {
 				continue
 			}
@@ -760,8 +765,11 @@ func (q *apiReq) homeosSSO() {
 func (q *apiReq) v1() {
 	a := q.a
 	user := q.tokenUser()
+	// The whole host file system is for people signed in: a token kept by another app does not reach it
+	mayRead := a.tokenMayRead
 	if user == "" {
 		user = q.authUser()
+		mayRead = func(string) error { return nil }
 	}
 	if user == "" {
 		q.json(unauthorized, 401, nil)
@@ -792,6 +800,11 @@ func (q *apiReq) v1() {
 		}
 		q.json(res, 200, nil)
 	case "/__wpro_api/v1/list":
+		err := mayRead(q.qget("path", "/"))
+		if err != nil {
+			fail(err)
+			return
+		}
 		res, err := a.listFolder(user, q.qget("path", "/"), 500)
 		if err != nil {
 			fail(err)
@@ -803,26 +816,62 @@ func (q *apiReq) v1() {
 		o.set("total", res["total"])
 		q.json(o, 200, nil)
 	case "/__wpro_api/v1/image":
+		err := mayRead(q.qget("path", ""))
+		if err != nil {
+			fail(err)
+			return
+		}
 		full, ctype, err := a.imageFile(user, q.qget("path", ""))
 		if err != nil {
 			fail(err)
 			return
 		}
-		data, err := os.ReadFile(full)
+		f, err := openImage(full)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
 		if err != nil {
 			fail(err)
 			return
 		}
 		h := q.w.Header()
 		h.Set("Content-Type", ctype)
-		h.Set("Content-Length", strconv.Itoa(len(data)))
+		h.Set("Content-Length", strconv.FormatInt(st.Size(), 10))
 		h.Set("Cache-Control", "private, max-age=300")
 		h.Set("X-Content-Type-Options", "nosniff")
 		q.w.WriteHeader(200)
-		q.w.Write(data)
+		io.CopyN(q.w, f, st.Size()) // not read into memory: 15 MB for each request at the same time
 	default:
 		q.json(map[string]any{"error": "Unknown endpoint"}, 404, nil)
 	}
+}
+
+// tokenMayRead: a token reads the shares, not host_system (v1/info and the folder sizes leave it out as well).
+func (a *apiServer) tokenMayRead(rel string) error {
+	full, err := a.safeResolve(rel)
+	if err != nil {
+		return err
+	}
+	if top, _, _ := strings.Cut(strings.TrimLeft(full[len(a.c.Root):], "/"), "/"); top == "host_system" {
+		return permErr("API tokens cannot read host_system")
+	}
+	return nil
+}
+
+// openImage opens what imageFile checked; it may have been exchanged since (O_NONBLOCK: a named pipe must not wait).
+func openImage(full string) (*os.File, error) {
+	f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() || st.Size() > maxImage {
+		f.Close()
+		return nil, valueErr("Picture is larger than 15 MB")
+	}
+	return f, nil
 }
 
 func sortStrings(s []string) {
@@ -1376,7 +1425,7 @@ func (q *apiReq) shareCreate(user string, adm bool, body *omap) {
 		shares.del(tok)
 		a.saveSharesLocked(shares)
 		a.shareMu.Unlock()
-		a.audit(user, "SHARE_REVOKE", tok, 200, ip)
+		a.audit(user, "SHARE_REVOKE", maskLink("/s/"+tok), 200, ip)
 		q.json(map[string]any{"ok": true}, 200, nil)
 		return
 	}
