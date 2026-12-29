@@ -54,6 +54,10 @@ jobs:
           # Web server + API (server/): format, vet, unit tests, then the binary every test below runs
           (cd server && test -z "$(gofmt -l .)" && go vet ./... && go test ./... \
             && CGO_ENABLED=0 go build -trimpath -o "$WORK/omnidrive" ./cmd/omnidrive)
+          # Folders with a hostile git repository, as root with the git of the image (the runner's own git is another version)
+          (cd server && CGO_ENABLED=0 go test -c -o "$WORK/omnidrive.test" ./cmd/omnidrive)
+          docker run --rm -v "$WORK/omnidrive.test:/omnidrive.test:ro" "alpine:$(sed -n 's/^ARG ALPINE_VERSION=//p' Dockerfile)" \
+            sh -c 'apk add -q --no-cache git && git --version && ODP_NEED_GIT=1 /omnidrive.test -test.v -test.run "^TestGit"'
           export ODP_GO_BIN="$WORK/omnidrive"
           # plain nginx only plays Home Assistant Ingress in nav_test (the Supervisor's Ingress is nginx too)
           sudo apt-get install -y -qq nginx litmus rclone samba samba-common-bin smbclient >/dev/null

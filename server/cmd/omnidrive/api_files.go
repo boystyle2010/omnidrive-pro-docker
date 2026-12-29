@@ -27,7 +27,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 // ---- Share links (shares.json) --------------------------------------------------------------------------
@@ -557,31 +556,7 @@ func (a *apiServer) permApply(username, rel, modeStr string, recursive bool, sco
 	return out, nil
 }
 
-// ---- Git status (as nobody, hooks and fsmonitor off: a hostile .git/config cannot run commands) ---------
-
-func gitOut(args []string, timeout time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	full := append([]string{"-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-		"-c", "core.untrackedCache=false", "--no-optional-locks"}, args...)
-	cmd := exec.CommandContext(ctx, "git", full...)
-	p := os.Getenv("PATH")
-	if p == "" {
-		p = "/usr/sbin:/usr/bin:/sbin:/bin"
-	}
-	cmd.Env = []string{"PATH=" + p, "HOME=/tmp", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"}
-	cmd.Dir = "/tmp"
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{}}}
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	if !utf8.Valid(out) {
-		return "", errors.New("not UTF-8")
-	}
-	return string(out), nil
-}
+// ---- Git status (gitstatus.go reads the repository) -----------------------------------------------------
 
 func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 	full, err := a.verifyUserPath(user, rel, false)
@@ -592,16 +567,7 @@ func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 	if !isDir(target) {
 		target = filepath.Dir(target)
 	}
-	top, err := gitOut([]string{"-C", target, "rev-parse", "--show-toplevel"}, 4*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	top = strings.TrimSpace(top)
-	branch, err := gitOut([]string{"-C", target, "rev-parse", "--abbrev-ref", "HEAD"}, 4*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	porcelain, err := gitOut([]string{"-C", target, "status", "--porcelain", "-uall", "--ignore-submodules=all"}, 5*time.Second)
+	top, branch, porcelain, err := readRepo(target, func(p string) bool { return a.sameShare(full, p) })
 	if err != nil {
 		return nil, err
 	}
@@ -639,7 +605,7 @@ func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 			statuses.set(first, kind)
 		}
 	}
-	return map[string]any{"is_git": true, "branch": strings.TrimSpace(branch), "statuses": statuses}, nil
+	return map[string]any{"is_git": true, "branch": branch, "statuses": statuses}, nil
 }
 
 // splitLines is str.splitlines() for git's output.
