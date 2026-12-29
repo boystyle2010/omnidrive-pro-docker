@@ -150,6 +150,7 @@ func runAPI(args []string) {
 		log.Fatalf("api listen: %v", err)
 	}
 	go a.auditLoop()
+	go a.fails.sweepLoop()
 	hs := &http.Server{Handler: a, ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10,
 		ErrorLog: log.New(quietErrors{}, "", 0)}
 	log.Printf("omnidrive api listening on %s (root %s, data %s)", c.Listen, c.Root, c.DataDir)
@@ -167,7 +168,6 @@ func newAPIServer(c apiConfig) (*apiServer, error) {
 	}
 	a := &apiServer{c: c, pbkdf2Sem: make(chan struct{}, 2), zipSem: make(chan struct{}, maxZips), nonces: map[string]int64{}, zipJobs: map[string]*zipJob{},
 		storage: map[string]*storageHit{}}
-	a.fails.fails = map[string][]time.Time{}
 	a.pw.m = map[string]time.Time{}
 	a.pw.key = []byte(tokenHex(32))
 	if err := a.loadSecret(); err != nil {
@@ -1147,6 +1147,9 @@ func strOrEmpty(body *omap, k string) string {
 	return pyStr(v)
 }
 
+// maxAuditName: characters of a refused user name kept in the audit log.
+const maxAuditName = 128
+
 func (q *apiReq) login(body *omap) {
 	a := q.a
 	uname := strings.TrimSpace(bstr(body, "username", ""))
@@ -1159,6 +1162,8 @@ func (q *apiReq) login(body *omap) {
 	who := uname
 	if who == "" {
 		who = "unknown"
+	} else if r := []rune(who); len(r) > maxAuditName { // not signed in: 1 MB names would push out the whole log
+		who = string(r[:maxAuditName]) + "..."
 	}
 	good, locked := a.fails.attempt(key, func() (bool, bool) { return a.verifyCredentials(uname, upass), true })
 	if locked {
