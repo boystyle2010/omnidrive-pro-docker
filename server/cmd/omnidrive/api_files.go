@@ -557,31 +557,7 @@ func (a *apiServer) permApply(username, rel, modeStr string, recursive bool, sco
 	return out, nil
 }
 
-// ---- Git status (as nobody, hooks and fsmonitor off: a hostile .git/config cannot run commands) ---------
-
-func gitOut(args []string, timeout time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	full := append([]string{"-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-		"-c", "core.untrackedCache=false", "--no-optional-locks"}, args...)
-	cmd := exec.CommandContext(ctx, "git", full...)
-	p := os.Getenv("PATH")
-	if p == "" {
-		p = "/usr/sbin:/usr/bin:/sbin:/bin"
-	}
-	cmd.Env = []string{"PATH=" + p, "HOME=/tmp", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"}
-	cmd.Dir = "/tmp"
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{}}}
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	if !utf8.Valid(out) {
-		return "", errors.New("not UTF-8")
-	}
-	return string(out), nil
-}
+// ---- Git status (gitstatus.go reads the repository) -----------------------------------------------------
 
 func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 	full, err := a.verifyUserPath(user, rel, false)
@@ -592,16 +568,7 @@ func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 	if !isDir(target) {
 		target = filepath.Dir(target)
 	}
-	top, err := gitOut([]string{"-C", target, "rev-parse", "--show-toplevel"}, 4*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	top = strings.TrimSpace(top)
-	branch, err := gitOut([]string{"-C", target, "rev-parse", "--abbrev-ref", "HEAD"}, 4*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	porcelain, err := gitOut([]string{"-C", target, "status", "--porcelain", "-uall", "--ignore-submodules=all"}, 5*time.Second)
+	top, branch, porcelain, err := readRepo(target, func(p string) bool { return a.sameShare(full, p) })
 	if err != nil {
 		return nil, err
 	}
@@ -614,21 +581,22 @@ func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 		prefix = strings.TrimRight(relTop, "/") + "/"
 	}
 	statuses := newOmap()
-	for _, line := range splitLines(porcelain) {
-		if len([]rune(line)) < 4 {
+	// -z: "XY name", names as they are; for a rename or copy the old name follows as an entry of its own
+	entries := strings.Split(porcelain, "\x00")
+	for i := 0; i < len(entries); i++ {
+		if len(entries[i]) < 4 {
 			continue
 		}
-		st := line[:2]
-		fp := strings.Trim(strings.TrimSpace(line[3:]), `"`)
-		if i := strings.LastIndex(fp, " -> "); i >= 0 {
-			fp = strings.Trim(fp[i+4:], `"`)
+		st, fp := entries[i][:2], entries[i][3:]
+		if strings.ContainsAny(st, "RC") {
+			i++
 		}
 		if prefix != "" && !strings.HasPrefix(fp, prefix) {
 			continue
 		}
 		sub := strings.TrimPrefix(fp, prefix)
 		first := strings.SplitN(sub, "/", 2)[0]
-		if first == "" {
+		if first == "" || !utf8.ValidString(first) { // (JSON cannot name it)
 			continue
 		}
 		kind := "modified"
@@ -639,18 +607,7 @@ func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 			statuses.set(first, kind)
 		}
 	}
-	return map[string]any{"is_git": true, "branch": strings.TrimSpace(branch), "statuses": statuses}, nil
-}
-
-// splitLines is str.splitlines() for git's output.
-func splitLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
+	return map[string]any{"is_git": true, "branch": branch, "statuses": statuses}, nil
 }
 
 // ---- Storage --------------------------------------------------------------------------------------------
