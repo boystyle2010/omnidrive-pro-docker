@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.38
+_Released: 2026-12-29_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.37` ➡️ **`v1.1.38`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.15-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.38` (`sha256:a87686494107b3e6f4af45d1d5e46784a0ae05c02a0af8848e32b220c0739005`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** fix: git marks for names with accents; a repository may not borrow files from outside its share
+- **Update:** fix: opening a folder never runs commands of a git repository in it
+- **Update:** fix: guessing passwords can no longer fill the memory of the server or unlock an account
+- **Update:** fix: WebDAV COPY and MOVE never delete the source or a destination that cannot be replaced
+
+---
+
 ## 1.1.37
 _Released: 2026-12-29_
 
