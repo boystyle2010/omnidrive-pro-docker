@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.37
+_Released: 2026-12-29_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.36` ➡️ **`v1.1.37`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.15-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.37` (`sha256:5f0fb384e3e2b8b53071dd73b701b6c180f972938e729ef2f0fd15d138a8cdcd`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Web UI library:** `marked` `18.4.4` ➡️ **`18.4.5`**
+- **Web UI library:** `js-yaml` `5.6.1` ➡️ **`5.6.2`**
+
+---
+
 ## 1.1.36
 _Released: 2026-12-25_
 
