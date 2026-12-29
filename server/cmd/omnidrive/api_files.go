@@ -27,6 +27,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // ---- Share links (shares.json) --------------------------------------------------------------------------
@@ -580,21 +581,22 @@ func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 		prefix = strings.TrimRight(relTop, "/") + "/"
 	}
 	statuses := newOmap()
-	for _, line := range splitLines(porcelain) {
-		if len([]rune(line)) < 4 {
+	// -z: "XY name", names as they are; for a rename or copy the old name follows as an entry of its own
+	entries := strings.Split(porcelain, "\x00")
+	for i := 0; i < len(entries); i++ {
+		if len(entries[i]) < 4 {
 			continue
 		}
-		st := line[:2]
-		fp := strings.Trim(strings.TrimSpace(line[3:]), `"`)
-		if i := strings.LastIndex(fp, " -> "); i >= 0 {
-			fp = strings.Trim(fp[i+4:], `"`)
+		st, fp := entries[i][:2], entries[i][3:]
+		if strings.ContainsAny(st, "RC") {
+			i++
 		}
 		if prefix != "" && !strings.HasPrefix(fp, prefix) {
 			continue
 		}
 		sub := strings.TrimPrefix(fp, prefix)
 		first := strings.SplitN(sub, "/", 2)[0]
-		if first == "" {
+		if first == "" || !utf8.ValidString(first) { // (JSON cannot name it)
 			continue
 		}
 		kind := "modified"
@@ -606,17 +608,6 @@ func (a *apiServer) gitStatus(user, rel string) (map[string]any, error) {
 		}
 	}
 	return map[string]any{"is_git": true, "branch": branch, "statuses": statuses}, nil
-}
-
-// splitLines is str.splitlines() for git's output.
-func splitLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
 }
 
 // ---- Storage --------------------------------------------------------------------------------------------

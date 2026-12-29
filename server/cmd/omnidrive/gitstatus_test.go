@@ -349,3 +349,152 @@ func TestGitOrdinary(t *testing.T) {
 		}
 	})
 }
+
+// Names git would quote: Vietnamese, spaces, quotes, line breaks, " -> "; one that is not UTF-8 hides no other.
+func TestGitNames(t *testing.T) {
+	e := newGitEnv(t)
+	names := []string{"Tài liệu.txt", "a \"b\".txt", "two\nlines", "x -> y", " lead", "ảnh/Đà Nẵng.jpg"}
+	for i, n := range names {
+		e.write(n + "=" + fmt.Sprint(i))
+	}
+	e.write("đổi tên=some longer content of this file\n")
+	e.commit()
+	for _, n := range names {
+		e.write(n + "=changed")
+	}
+	e.write("mới.txt=1", "bad\xff.txt=1")
+	e.git("mv", "đổi tên", "đã đổi")
+	res, err := e.a.gitStatus("bob", "/media/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res["statuses"].(*omap).m
+	want := map[string]string{"Tài liệu.txt": "modified", "a \"b\".txt": "modified", "two\nlines": "modified", "x -> y": "modified",
+		" lead": "modified", "ảnh": "modified", "mới.txt": "added", "đã đổi": "modified"}
+	for n, k := range want {
+		if got[n] != k {
+			t.Errorf("%q: %v, want %s", n, got[n], k)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("%d names, want %d: %v", len(got), len(want), got)
+	}
+	if got, err := e.status("/media/repo/ảnh"); err != nil || got != "main Đà Nẵng.jpg=modified" {
+		t.Errorf("%q, %v", got, err)
+	}
+}
+
+// Objects of a repository outside the share are not used, even when the attacker knows a commit of it.
+func TestGitObjectsOutsideShare(t *testing.T) {
+	for _, kind := range []string{"alternates", "relative alternates", "alternates of alternates", "alternates link", "pack link", "folder links"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newGitEnv(t)
+			secret := filepath.Join(filepath.Dir(e.share), "private")
+			put(t, secret, "topsecret.txt=1")
+			e.gitIn(secret, "init", "-q", "-b", "main")
+			e.gitIn(secret, "add", "-A")
+			e.gitIn(secret, "commit", "-q", "-m", "x")
+			commit := e.gitIn(secret, "rev-parse", "HEAD")
+			e.write("f.txt=one")
+			obj, sobj := filepath.Join(e.dir, ".git/objects"), secret+"/.git/objects"
+			alt := filepath.Join(obj, "info/alternates")
+			switch kind {
+			case "alternates":
+				os.WriteFile(alt, []byte("# x\n"+sobj+"\n"), 0o644)
+			case "relative alternates":
+				os.WriteFile(alt, []byte("../../../../private/.git/objects\n"), 0o644)
+			case "alternates of alternates":
+				put(t, e.share, "mid/info/alternates="+sobj+"\n")
+				os.WriteFile(alt, []byte(e.share+"/mid\n"), 0o644)
+			case "alternates link":
+				os.WriteFile(filepath.Join(filepath.Dir(e.share), "list"), []byte(sobj+"\n"), 0o644)
+				os.Symlink(filepath.Join(filepath.Dir(e.share), "list"), alt)
+			case "pack link":
+				e.gitIn(secret, "gc", "-q")
+				os.Remove(obj + "/pack")
+				os.Symlink(sobj+"/pack", obj+"/pack")
+			case "folder links":
+				l, _ := os.ReadDir(sobj)
+				for _, d := range l {
+					os.Symlink(sobj+"/"+d.Name(), obj+"/"+d.Name())
+				}
+			}
+			os.WriteFile(filepath.Join(e.dir, ".git/HEAD"), []byte(commit+"\n"), 0o644)
+			if out, _ := exec.Command("git", "-c", "safe.directory=*", "-C", e.dir, "--no-optional-locks", "status", "--porcelain").Output(); !strings.Contains(string(out), "topsecret") {
+				t.Fatalf("the trick does not work with plain git: %q", out)
+			}
+			if got, err := e.status("/media/repo"); err == nil {
+				t.Errorf("shows %q", got)
+			}
+		})
+	}
+	t.Run("inside the share", func(t *testing.T) { // git clone --shared
+		e := newGitEnv(t)
+		e.write("f.txt=one")
+		e.commit()
+		e.gitIn(e.share, "clone", "-q", "--shared", e.dir, "copy")
+		put(t, e.share, "copy/f.txt=other")
+		if got, err := e.status("/media/copy"); err != nil || got != "main f.txt=modified" {
+			t.Errorf("%q, %v", got, err)
+		}
+	})
+}
+
+// config and info/exclude: only plain files of reasonable size inside the share, and nothing waits for them.
+func TestGitOddFiles(t *testing.T) {
+	for _, kind := range []string{"exclude outside", "exclude pipe", "exclude huge", "config outside", "config huge"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newGitEnv(t)
+			e.write("f.txt=one")
+			e.commit()
+			file := filepath.Join(e.dir, ".git/info/exclude")
+			if strings.HasPrefix(kind, "config") {
+				file = filepath.Join(e.dir, ".git/config")
+			}
+			old, _ := os.ReadFile(file)
+			outside := filepath.Join(filepath.Dir(e.share), "outside")
+			os.WriteFile(outside, old, 0o644)
+			os.Remove(file)
+			switch strings.Fields(kind)[1] {
+			case "outside":
+				os.Symlink(outside, file)
+			case "pipe":
+				syscall.Mkfifo(file, 0o644)
+			case "huge":
+				os.WriteFile(file, append(old, []byte(strings.Repeat("# filling\n", 200000))...), 0o644)
+			}
+			start := time.Now()
+			if got, err := e.status("/media/repo"); err == nil {
+				t.Errorf("used: %q", got)
+			}
+			if d := time.Since(start); d > 2*time.Second {
+				t.Errorf("took %v", d)
+			}
+		})
+	}
+	t.Run("link inside", func(t *testing.T) {
+		e := newGitEnv(t)
+		e.write("f.txt=one", "rules=*.tmp\n")
+		e.commit()
+		file := filepath.Join(e.dir, ".git/info/exclude")
+		os.Remove(file)
+		os.Symlink("../../rules", file)
+		e.write("x.tmp=1", "y=1")
+		if got, err := e.status("/media/repo"); err != nil || got != "main y=added" {
+			t.Errorf("%q, %v", got, err)
+		}
+	})
+}
+
+// No attributes or settings of the machine or of a home folder anybody can write to (/tmp).
+func TestGitNoOutsideSettings(t *testing.T) {
+	newGitEnv(t)
+	if got, err := gitOut(nil, []string{"var", "GIT_ATTR_GLOBAL"}, time.Second); strings.TrimSpace(got) != "/dev/null" {
+		t.Errorf("attributes of the user: %q, %v", got, err)
+	}
+	for _, v := range []string{"GIT_ATTR_SYSTEM", "GIT_CONFIG_SYSTEM"} {
+		if got, _ := gitOut(nil, []string{"var", v}, time.Second); strings.TrimSpace(got) != "" {
+			t.Errorf("%s: %q", v, got)
+		}
+	}
+}
