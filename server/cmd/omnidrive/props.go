@@ -226,6 +226,44 @@ func (ps *propStore) moved(oldName, newName string) {
 	}
 }
 
+// copied: the copy has the properties of its source (with a folder: of everything inside), as far as there is room.
+func (ps *propStore) copied(oldName, newName string, shallow bool) {
+	o, n := propKey(oldName), propKey(newName)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	changed := false
+	add := map[string]map[xml.Name]webdav.Property{}
+	for k, v := range ps.m {
+		if k == o || !shallow && under(k, o) {
+			c := make(map[xml.Name]webdav.Property, len(v))
+			for name, p := range v {
+				c[name] = p
+			}
+			add[n+strings.TrimPrefix(k, o)] = c
+		}
+	}
+	for k := range ps.m { // the destination was replaced
+		if under(k, n) {
+			delete(ps.m, k)
+			changed = true
+		}
+	}
+	left := maxStoreBytes - ps.total()
+	for k, v := range add {
+		if _, err := os.Lstat(filepath.Join(ps.root, filepath.FromSlash(k))); err != nil {
+			continue // not copied (hidden)
+		}
+		if left -= propBytes(k, v); left < 0 {
+			break
+		}
+		ps.m[k] = v
+		changed = true
+	}
+	if changed {
+		ps.save()
+	}
+}
+
 func (ps *propStore) removed(name string) {
 	key := propKey(name)
 	ps.mu.Lock()

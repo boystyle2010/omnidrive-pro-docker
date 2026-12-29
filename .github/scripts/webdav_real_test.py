@@ -8,7 +8,8 @@ does (root lock on, no upload size limit), with users and shares in options.json
   media  read / write, everyone        docs  read only        private  only admin
 
 Part 1 (API): sign-in by Basic auth and by web session, wrong passwords, lockout after 10 failures, read-only share,
-private share, root lock, COPY / MOVE into a share without write access, path tricks (../, %2e%2e).
+private share, root lock, COPY / MOVE into a share without write access, COPY / MOVE onto the
+source itself, path tricks (../, %2e%2e).
 Part 2 (rclone): copy a folder tree (Vietnamese names, spaces, 200 small files, an empty file, a 120 MB file) and
 compare every byte, then sync after changes (edit, add, delete, rename), server-side move, purge; alice may not
 write to docs.
@@ -136,6 +137,18 @@ def part_api():
     check("alice COPY private -> media -> 403", st == 403, st)
     st, _, _ = req("COPY", "/media/a.txt", "alice", headers={"Destination": dest + "/media/b.txt"})
     check("alice COPY inside media", st in (201, 204), st)
+
+    print("COPY / MOVE onto, over or into the source: refused, nothing lost")
+    for p in ("/media/cm/", "/media/cm/sub/"):
+        req("MKCOL", p, "alice")
+    req("PUT", "/media/cm/keep.txt", "alice", body=b"keep")
+    req("PUT", "/media/cm/sub/in.txt", "alice", body=b"inside")
+    for m, src, dst in (("COPY", "/media/cm/sub/", "/media/cm/"), ("MOVE", "/media/cm/sub/", "/media/cm/"),
+                        ("MOVE", "/media/cm/", "/media/cm"), ("COPY", "/media/cm", "/media/cm/"),
+                        ("COPY", "/media/cm/", "/media/cm/sub/new/"), ("MOVE", "/media/cm/", "/media/cm/sub/new/")):
+        st, _, _ = req(m, src, "alice", headers={"Destination": dest + dst, "Overwrite": "T"})
+        got = [req("GET", p, "alice")[2] for p in ("/media/cm/keep.txt", "/media/cm/sub/in.txt")]
+        check("%s %s -> %s: 403, files still there" % (m, src, dst), st == 403 and got == [b"keep", b"inside"], (st, got))
 
     print("API: root lock and path tricks")
     for m, p in (("MKCOL", "/newshare/"), ("PUT", "/root.txt"), ("DELETE", "/media/"), ("DELETE", "/media")):
