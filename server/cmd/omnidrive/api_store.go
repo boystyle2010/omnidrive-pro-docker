@@ -1,6 +1,6 @@
 package main
 
-// The API's data: options.json (users, shares), share permissions, paths, wrong-password lockout, audit log and
+// The API's data: options.json (users, shares), share permissions, paths, audit log and
 // commands run as the file owner (PUID / PGID). Same files and rules as the Python API had.
 
 import (
@@ -527,96 +527,6 @@ func writeFileAtomic(name string, data []byte, mode os.FileMode) error {
 func pyJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
-}
-
-// ---- Wrong password lockout (10 failures in 300 s per key) ----------------------------------------------
-
-type lockout struct {
-	mu    sync.Mutex
-	fails map[string][]time.Time
-	held  map[string]*heldKey // keys being checked right now
-}
-
-type heldKey struct {
-	mu    sync.Mutex
-	users int // holding or waiting; 0 = dropped from the map
-}
-
-const (
-	maxLoginFails = 10
-	loginWindow   = 300 * time.Second
-)
-
-// attempt is one try at a secret. The key is held from the lockout check until the result is counted, so tries sent at
-// the same time go one after the other: without that every request of a burst passes the check before the first
-// failure is counted, and all of them are tried. verify says whether the secret is right, and when it is not, whether
-// that counts as a wrong guess. verify must not start another attempt.
-func (l *lockout) attempt(key string, verify func() (ok, wrong bool)) (ok, locked bool) {
-	defer l.hold(key)()
-	if l.locked(key) {
-		return false, true
-	}
-	ok, wrong := verify()
-	if ok {
-		l.ok(key)
-	} else if wrong {
-		l.failed(key)
-	}
-	return ok, false
-}
-
-// hold waits until nobody else holds key; the returned function lets it go.
-func (l *lockout) hold(key string) func() {
-	l.mu.Lock()
-	if l.held == nil {
-		l.held = map[string]*heldKey{}
-	}
-	h := l.held[key]
-	if h == nil {
-		h = &heldKey{}
-		l.held[key] = h
-	}
-	h.users++
-	l.mu.Unlock()
-	h.mu.Lock()
-	return func() {
-		h.mu.Unlock()
-		l.mu.Lock()
-		if h.users--; h.users == 0 {
-			delete(l.held, key)
-		}
-		l.mu.Unlock()
-	}
-}
-
-func (l *lockout) locked(key string) bool {
-	now := time.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	recent := l.fails[key][:0:0]
-	for _, t := range l.fails[key] {
-		if now.Sub(t) < loginWindow {
-			recent = append(recent, t)
-		}
-	}
-	if len(recent) == 0 {
-		delete(l.fails, key)
-	} else {
-		l.fails[key] = recent
-	}
-	return len(recent) >= maxLoginFails
-}
-
-func (l *lockout) failed(key string) {
-	l.mu.Lock()
-	l.fails[key] = append(l.fails[key], time.Now())
-	l.mu.Unlock()
-}
-
-func (l *lockout) ok(key string) {
-	l.mu.Lock()
-	delete(l.fails, key)
-	l.mu.Unlock()
 }
 
 // ---- Audit log ------------------------------------------------------------------------------------------

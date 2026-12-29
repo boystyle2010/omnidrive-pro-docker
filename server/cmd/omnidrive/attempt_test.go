@@ -9,7 +9,7 @@ import (
 
 // A burst of wrong guesses for one key: exactly maxLoginFails are tried, the rest are refused; other keys do not wait.
 func TestAttemptBurst(t *testing.T) {
-	l := &lockout{fails: map[string][]time.Time{}}
+	l := &lockout{}
 	var tried, refused atomic.Int32
 	var wg sync.WaitGroup
 	for range 60 {
@@ -45,7 +45,7 @@ func TestAttemptBurst(t *testing.T) {
 // A failure that is not a wrong guess (expired Home OS ticket) does not count; a good try clears the count; a panic
 // in verify lets the key go.
 func TestAttemptCounting(t *testing.T) {
-	l := &lockout{fails: map[string][]time.Time{}}
+	l := &lockout{}
 	try := func(ok, wrong bool) bool {
 		_, locked := l.attempt("k", func() (bool, bool) { return ok, wrong })
 		return locked
