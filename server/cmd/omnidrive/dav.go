@@ -124,7 +124,16 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		defer s.mkcolMu.Unlock()
 	}
 	// If headers: ETag / "Not" conditions, tagged lists, locks inside removed trees (etag.go)
-	h := &webdav.Handler{FileSystem: fs, LockSystem: &reqLocks{LockSystem: s.locks, s: s, self: p, src: src, dst: dest,
+	var files webdav.FileSystem = fs
+	if (r.Method == "COPY" || r.Method == "MOVE") && dest != "" { // copymove.go
+		c := &copyMoveFS{davFS: fs, src: p, dst: dest, shallow: r.Method == "COPY" && r.Header.Get("Depth") == "0"}
+		if code := c.refuse(r.Method == "MOVE"); code != 0 {
+			errorPage(w, code)
+			return
+		}
+		files = c
+	}
+	h := &webdav.Handler{FileSystem: files, LockSystem: &reqLocks{LockSystem: s.locks, s: s, self: p, src: src, dst: dest,
 		deepSrc: deepSrc, deepDst: dest != "", submitted: ifTokens}}
 	r.URL.Path = p
 	// X-OC-Mtime (ownCloud / Nextcloud clients, rclone vendor=owncloud): keep the client's modification time, so a
@@ -315,29 +324,8 @@ func (d *davFS) RemoveAll(_ context.Context, name string) error {
 	return err
 }
 
-func (d *davFS) Rename(_ context.Context, oldName, newName string) error {
-	clear(d.real) // the folder tree changes: look paths up again
-	o, err := d.resolve(oldName)
-	if err != nil {
-		return err
-	}
-	n, err := d.resolve(newName)
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(o, n); err != nil {
-		return err
-	}
-	d.s.props.moved(oldName, newName)
-	od, ob := filepath.Split(o)
-	nd, nb := filepath.Split(n)
-	if !macFile(ob) && !macFile(nb) { // Finder's AppleDouble file follows its file (web UI renames)
-		if _, err := os.Lstat(filepath.Join(od, "._"+ob)); err == nil {
-			os.Rename(filepath.Join(od, "._"+ob), filepath.Join(nd, "._"+nb))
-		}
-	}
-	return nil
-}
+// Rename: only MOVE renames, see copyMoveFS.
+func (d *davFS) Rename(context.Context, string, string) error { return os.ErrInvalid }
 
 func (d *davFS) Stat(_ context.Context, name string) (os.FileInfo, error) {
 	p, err := d.resolve(name)
