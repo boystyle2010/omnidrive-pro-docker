@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.39
+_Released: 2026-12-30_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.38` ➡️ **`v1.1.39`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.15-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.39` (`sha256:1ba07da86478bc9c69c8ee1d28de3f1f2fee97182c0d6e603c845bc958e9989d`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** fix: the token of a share link no longer shows in error lines or old revoke entries
+- **Update:** fix: API tokens cannot read host_system, logs no longer hold share link tokens
+- **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.15-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+
+---
+
 ## 1.1.38
 _Released: 2026-12-29_
 
