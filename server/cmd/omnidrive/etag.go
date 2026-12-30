@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/net/webdav"
@@ -28,14 +27,15 @@ func fileETag(fi os.FileInfo) string {
 	return string(append(b, '"'))
 }
 
-// reqLocks: the lock system as one request sees it (made per request, around the server's memLS). The ETag and
+// reqLocks: the lock system as one request sees it (made per request, around the server's trackLS). The ETag and
 // "Not" conditions of one If list are checked here, against the list's resource. x/net/webdav gives Confirm the
 // list's resource tag in place of the request's own path when the list has one ("<url> (...)"), so the paths the
 // request writes (src, dst) are confirmed here too: each must be covered by a token of the list or not be locked
 // at all (else a lock token for some other resource would let a write through a lock someone else holds).
 type reqLocks struct {
-	webdav.LockSystem
+	*trackLS
 	s        *server
+	lock     bool   // a LOCK request: what it creates is a client's lock, everything else a lock for this request only
 	self     string // the request's path
 	src, dst string // the paths the request writes: the request's path ("" for COPY), the Destination
 	// the request removes / replaces everything below src / dst (DELETE, MOVE; COPY / MOVE destination)
@@ -52,10 +52,13 @@ func (l *reqLocks) deep(n string) bool {
 // Create: x/net/webdav's temporary lock for a write without an If header (zero-depth, no timeout) covers the
 // whole tree when the request removes it, so a lock inside held by anyone makes it fail (423).
 func (l *reqLocks) Create(now time.Time, d webdav.LockDetails) (string, error) {
+	if l.lock {
+		return l.trackLS.createClient(now, d)
+	}
 	if l.deep(d.Root) {
 		d.ZeroDepth = false
 	}
-	return l.LockSystem.Create(now, d)
+	return l.trackLS.Create(now, d)
 }
 
 // currentETag: the ETag of the resource at a WebDAV path now ("" if there is none).
@@ -73,7 +76,7 @@ func (l *reqLocks) currentETag(name string) string {
 
 // holds: one of the tokens is a lock the lock system has on name.
 func (l *reqLocks) holds(now time.Time, name string, tokens ...webdav.Condition) bool {
-	release, err := l.LockSystem.Confirm(now, name, "", tokens...)
+	release, err := l.trackLS.Confirm(now, name, "", tokens...)
 	if err != nil {
 		return false
 	}
@@ -131,7 +134,7 @@ func (l *reqLocks) Confirm(now time.Time, name0, name1 string, conditions ...web
 		if n == "" || !l.deep(n) {
 			continue
 		}
-		for _, t := range l.s.locks.under(now, n) {
+		for _, t := range l.under(now, n) {
 			if !slices.Contains(l.submitted, t) {
 				return nil, webdav.ErrConfirmationFailed
 			}
@@ -142,17 +145,17 @@ func (l *reqLocks) Confirm(now time.Time, name0, name1 string, conditions ...web
 			continue
 		}
 		if len(tokens) > 0 {
-			if f, err := l.LockSystem.Confirm(now, n, "", tokens...); err == nil {
+			if f, err := l.trackLS.Confirm(now, n, "", tokens...); err == nil {
 				releases = append(releases, f)
 				continue
 			}
 		}
-		t, err := l.LockSystem.Create(now, webdav.LockDetails{Root: n, Duration: -1, ZeroDepth: true})
+		t, err := l.trackLS.Create(now, webdav.LockDetails{Root: n, Duration: -1, ZeroDepth: true})
 		if err != nil {
 			release()
 			return nil, webdav.ErrConfirmationFailed
 		}
-		releases = append(releases, func() { l.LockSystem.Unlock(now, t) })
+		releases = append(releases, func() { l.trackLS.Unlock(now, t) })
 	}
 	return release, nil
 }
@@ -232,77 +235,4 @@ func slashClean(n string) string { return path.Clean("/" + n) }
 // cleanPath, the request, memLS.
 func inTree(p, d string) bool {
 	return strings.HasPrefix(p+"/", strings.TrimSuffix(d, "/")+"/")
-}
-
-// trackLS: the server's lock system (memLS), keeping a list of its locks: memLS cannot say which locks are below a
-// path, which a DELETE / MOVE of a folder must know (RFC 4918 9.6.1: a locked member makes it fail).
-type trackLS struct {
-	webdav.LockSystem
-	mu sync.Mutex
-	m  map[string]trackedLock // token -> lock
-}
-
-type trackedLock struct {
-	root string
-	exp  time.Time // zero: no timeout
-}
-
-func newTrackLS() *trackLS {
-	return &trackLS{LockSystem: webdav.NewMemLS(), m: map[string]trackedLock{}}
-}
-
-func lockExpiry(now time.Time, d time.Duration) time.Time {
-	if d < 0 {
-		return time.Time{}
-	}
-	return now.Add(d) // as memLS
-}
-
-func (t *trackLS) Create(now time.Time, d webdav.LockDetails) (string, error) {
-	tok, err := t.LockSystem.Create(now, d)
-	if err == nil {
-		t.mu.Lock()
-		t.m[tok] = trackedLock{d.Root, lockExpiry(now, d.Duration)}
-		t.mu.Unlock()
-	}
-	return tok, err
-}
-
-func (t *trackLS) Refresh(now time.Time, token string, d time.Duration) (webdav.LockDetails, error) {
-	ld, err := t.LockSystem.Refresh(now, token, d)
-	t.mu.Lock()
-	if err == nil {
-		t.m[token] = trackedLock{ld.Root, lockExpiry(now, d)}
-	} else if err == webdav.ErrNoSuchLock {
-		delete(t.m, token)
-	}
-	t.mu.Unlock()
-	return ld, err
-}
-
-func (t *trackLS) Unlock(now time.Time, token string) error {
-	err := t.LockSystem.Unlock(now, token)
-	if err == nil || err == webdav.ErrNoSuchLock {
-		t.mu.Lock()
-		delete(t.m, token)
-		t.mu.Unlock()
-	}
-	return err
-}
-
-// under: the tokens of the locks at path n or below it, now.
-func (t *trackLS) under(now time.Time, n string) []string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	var out []string
-	for tok, l := range t.m {
-		if !l.exp.IsZero() && !now.Before(l.exp) {
-			delete(t.m, tok) // expired (memLS drops it too)
-			continue
-		}
-		if inTree(l.root, n) {
-			out = append(out, tok)
-		}
-	}
-	return out
 }
