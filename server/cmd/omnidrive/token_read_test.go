@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -156,19 +157,45 @@ func TestAuditHidesShareToken(t *testing.T) {
 	}
 	f, _ := os.OpenFile(a.auditFile(), os.O_APPEND|os.O_WRONLY, 0) // a line an older version wrote
 	fmt.Fprintf(f, `{"time":"2026-12-01T00:00:00Z","user":"","ip":"","method":"GET","path":"/s/%s","status":200}`+"\n", tok)
+	fmt.Fprintf(f, `{"time":"2026-12-01T00:00:00Z","user":"bob","ip":"","method":"SHARE_REVOKE","path":"%s","status":200}`+"\n", tok)
 	f.Close()
 	if w := call("/s/" + tok); w.Code != http.StatusOK {
 		t.Errorf("link: %d", w.Code)
 	}
 	call(`/__wpro_api/share {"action":"revoke","token":"`+tok+`"}`, "Cookie", cookie)
 	l := call("/__wpro_api/audit", "Cookie", cookie).Body.String()
-	if strings.Contains(l, tok) || strings.Count(l, "/s/"+tok[:6]+"***") != 2 {
+	if strings.Contains(l, tok) || strings.Count(l, "/s/"+tok[:6]+"***") != 3 {
 		t.Errorf("%s\n%s", tok, l)
 	}
-	if b, _ := os.ReadFile(a.auditFile()); strings.Count(string(b), tok) != 1 { // only the old line
+	if b, _ := os.ReadFile(a.auditFile()); strings.Count(string(b), tok) != 2 { // only the old lines
 		t.Errorf("%s", b)
 	}
 	if w := call("/s/" + tok); w.Code != 404 {
 		t.Errorf("revoked link: %d", w.Code)
+	}
+}
+
+// The API is down, or fails: the error lines have the path of the link too.
+func TestErrorLogHidesShareToken(t *testing.T) {
+	const tok = "AbCdEf0123456789_-xYz9"
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	s, err := newServer(config{Root: t.TempDir(), UIDir: t.TempDir(), API: "127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/s/" + tok, "/x/../s/" + tok, "//s/" + tok, "/./s//" + tok, "/%73/" + tok} {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("GET", "http://h"+p, nil))
+		if w.Code != http.StatusBadGateway {
+			t.Errorf("%s: %d", p, w.Code)
+		}
+	}
+	if l := out.String(); strings.Contains(l, tok[6:]) || strings.Count(l, "api: GET /s/AbCdEf***") != 5 {
+		t.Errorf("%s", l)
+	}
+	if p := logPath("/media/x/../a"); p != "/media/x/../a" {
+		t.Error(p)
 	}
 }

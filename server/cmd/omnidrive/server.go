@@ -101,7 +101,7 @@ func newServer(c config) (*server, error) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() == nil {
-				log.Printf("api: %s %s: %v", r.Method, maskLink(r.URL.Path), err)
+				log.Printf("api: %s %s: %v", r.Method, logPath(r.URL.Path), err)
 			}
 			errorPage(w, http.StatusBadGateway)
 		},
@@ -607,14 +607,22 @@ func maskToken(rest string) string {
 	return truncRunes(token, 6) + "***"
 }
 
-// loggedURI: the request as it came, or the masked path for a share link however it was written (/%73/..., //s/...).
-func loggedURI(r *http.Request) string {
-	p, ok := cleanPath(r.URL.Path)
-	if !ok && strings.Contains(r.URL.Path, "/s/") {
+// logPath is maskLink for a path as a client wrote it (/x/../s/..., //s/...).
+func logPath(raw string) string {
+	p, ok := cleanPath(raw)
+	if !ok && strings.Contains(raw, "/s/") {
 		return "(refused path)"
 	}
 	if m := maskLink(p); m != p {
 		return m
+	}
+	return raw
+}
+
+// loggedURI: the request as it came, or the masked path for a share link however it was written.
+func loggedURI(r *http.Request) string {
+	if p := logPath(r.URL.Path); p != r.URL.Path {
+		return p
 	}
 	return r.RequestURI
 }

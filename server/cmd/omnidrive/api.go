@@ -215,7 +215,7 @@ func (a *apiServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if e == http.ErrAbortHandler {
 				panic(e)
 			}
-			log.Printf("api: %s %s: %v", r.Method, maskLink(r.URL.Path), e)
+			log.Printf("api: %s %s: %v", r.Method, logPath(r.URL.Path), e)
 			rq.json(map[string]any{"ok": false, "error": "Internal error"}, 500, nil)
 		}
 	}()
@@ -626,7 +626,11 @@ func (q *apiReq) auditList(user string) {
 				continue
 			}
 			m, _ := obj.m["method"].(string)
-			if m := maskLink(p); m != p { // written before links were masked
+			old := p // lines written before links were masked: the address, or the token alone
+			if m == "SHARE_REVOKE" && !strings.HasPrefix(p, "/") {
+				old = "/s/" + p
+			}
+			if m := maskLink(old); m != p {
 				p = m
 				obj.set("path", m)
 			}
