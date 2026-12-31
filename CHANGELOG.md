@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.40
+_Released: 2026-12-31_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.39` ➡️ **`v1.1.40`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.15-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.40` (`sha256:fc82e2da81ee5fdee1a3244da217728a185d4a30548f73521a5f2d1adc685e77`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Security:** Rebuilt on the latest Alpine `3.25` security updates (Samba `4.23.15-r0`, OpenSSH `10.6_p2-r0`, vsftpd `3.0.5-r3`, OpenSSL).
+- **Web UI library:** `dompurify` `3.5.2` ➡️ **`3.5.3`**
+
+---
+
 ## 1.1.39
 _Released: 2026-12-30_
 
