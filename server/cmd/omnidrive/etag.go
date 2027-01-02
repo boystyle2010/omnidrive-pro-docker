@@ -41,6 +41,7 @@ type reqLocks struct {
 	// the request removes / replaces everything below src / dst (DELETE, MOVE; COPY / MOVE destination)
 	deepSrc, deepDst bool
 	submitted        []string // the lock tokens anywhere in the If header
+	cond             *precond
 }
 
 // deep: the request removes or replaces what is below path n.
@@ -52,13 +53,20 @@ func (l *reqLocks) deep(n string) bool {
 // Create: x/net/webdav's temporary lock for a write without an If header (zero-depth, no timeout) covers the
 // whole tree when the request removes it, so a lock inside held by anyone makes it fail (423).
 func (l *reqLocks) Create(now time.Time, d webdav.LockDetails) (string, error) {
+	create := l.trackLS.Create
 	if l.lock {
-		return l.trackLS.createClient(now, d)
-	}
-	if l.deep(d.Root) {
+		create = l.trackLS.createClient
+	} else if l.deep(d.Root) {
 		d.ZeroDepth = false
 	}
-	return l.trackLS.Create(now, d)
+	t, err := create(now, d)
+	if err == nil {
+		if err = l.cond.check(); err != nil {
+			l.trackLS.Unlock(now, t)
+			return "", err
+		}
+	}
+	return t, err
 }
 
 // currentETag: the ETag of the resource at a WebDAV path now ("" if there is none).
@@ -156,6 +164,10 @@ func (l *reqLocks) Confirm(now time.Time, name0, name1 string, conditions ...web
 			return nil, webdav.ErrConfirmationFailed
 		}
 		releases = append(releases, func() { l.trackLS.Unlock(now, t) })
+	}
+	if l.cond.check() != nil {
+		release()
+		return nil, webdav.ErrConfirmationFailed
 	}
 	return release, nil
 }

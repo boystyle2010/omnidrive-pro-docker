@@ -35,7 +35,7 @@ This repository automatically tracks official **Alpine Linux** upstream releases
 ## ✨ Key Features
 
 - **4-in-1 Multi-Protocol Storage Gateway:**
-  - **WebDAV & Web UI (Port `8090`):** Full WebDAV Class 1 & 2 (locks, properties, ETags and conditional `If` headers, checked with the `litmus` test suite) for Cloudflare Tunnel, macOS Finder, Windows Explorer, iOS apps and Rclone. Large folders list fast (3000 files in about 20 ms), and a file locked by one client cannot be overwritten, moved or deleted (also as part of a folder) by another.
+  - **WebDAV & Web UI (Port `8090`):** Full WebDAV Class 1 & 2 (locks, properties, ETags, conditional `If` headers and `If-Match` / `If-None-Match` writes, checked with the `litmus` test suite) for Cloudflare Tunnel, macOS Finder, Windows Explorer, iOS apps and Rclone. Large folders list fast (3000 files in about 20 ms), and a file locked by one client cannot be overwritten, moved or deleted (also as part of a folder) by another.
   - **SMB / Samba v3 (Port `445`):** Native network drive mounting for **iOS/iPadOS Files**, **macOS Finder (`smb://`)**, **Windows Explorer (`\\ip\`)**, and 4K media streaming to **Infuse / VLC**.
   - **SFTP Server (Port `2222`):** Encrypted SSH File Transfer Protocol for **Termius, Cyberduck, Transmit, FileZilla, WinSCP, and FE File Explorer**.
   - **FTP Server (Port `2121`, Passive `21000–21009`):** High-speed LAN file transfers for network scanners, cameras, and standard FTP clients.
