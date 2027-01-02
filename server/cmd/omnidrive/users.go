@@ -301,8 +301,7 @@ func (u *usersRun) run() int {
 	var fpNew []byte
 	if envUser != "" && envPass != "" {
 		var st *omap
-		_, err := os.Lstat(u.fpFile)
-		lost := err == nil // there is one, but it cannot be used
+		lost := true // missing or not usable
 		damaged, err := readState(u.fpFile, func(b []byte) error {
 			v, err := decodeOrdered(b)
 			if err != nil {
@@ -333,7 +332,7 @@ func (u *usersRun) run() int {
 				"(for example one changed in the Web UI). Set a NEW value in OMNI_PASS only when you want to reset it.", envUser))
 		} else if exists && lost {
 			// Nobody can tell whether this value is new or the old one still in compose: the current password wins
-			uWarn(fmt.Sprintf("The note of the last applied OMNI_PASS was damaged, so it is unknown whether OMNI_PASS is new: it is NOT applied, %s keeps "+
+			uWarn(fmt.Sprintf("The note of the last applied OMNI_PASS is missing or damaged, so it is unknown whether OMNI_PASS is new: it is NOT applied, %s keeps "+
 				"the current password. To reset the password, set OMNI_PASS to a value you have not used before and restart.", envUser))
 			fpNew = envFP(envUser, envPass)
 		} else {
@@ -412,7 +411,7 @@ func (u *usersRun) run() int {
 			}
 		}
 		pw, _ := x.get("password")
-		if pyTruthy(pw) {
+		if pyTruthy(pw) && !haKeepMarkers[strings.ToLower(strings.TrimSpace(pyStr(pw)))] { // "__KEEP__" is no password
 			p := pyStr(pw)
 			plain[name] = p
 			old, hasOld := x.get("password_hash")

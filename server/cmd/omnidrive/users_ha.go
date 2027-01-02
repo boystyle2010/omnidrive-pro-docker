@@ -31,19 +31,22 @@ func haMakeFP(pw string) *omap {
 	return o
 }
 
-// haLost checks users.json (parse keeps what is in it). When it is damaged nobody can tell whether a password in the
+// haLost checks users.json (parse keeps what is in it). When it is damaged, or gone though the add-on was started before, nobody can tell whether a password in the
 // configuration is new or an old one that was changed in the Web UI since: fingerprints of the ones there now are kept in
 // lostFile, and only a password entered after that is applied (also when the add-on was started again by itself meanwhile).
-func haLost(usersFile, lostFile string, users []*omap, parse func([]byte) error) (map[string]any, error) {
+func haLost(usersFile, lostFile string, startedBefore bool, users []*omap, parse func([]byte) error) (map[string]any, error) {
 	b, err := os.ReadFile(usersFile)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	damaged := err == nil && parse(b) != nil
+	missing := err != nil
+	damaged := !missing && parse(b) != nil
 	if !damaged {
 		b, err = os.ReadFile(lostFile)
 		if os.IsNotExist(err) {
-			return nil, nil
+			if !missing || !startedBefore { // as always, or the very first start
+				return nil, nil
+			}
 		} else if err != nil {
 			return nil, err
 		}
@@ -66,8 +69,8 @@ func haLost(usersFile, lostFile string, users []*omap, parse func([]byte) error)
 		if err := setAside(usersFile, errShape); err != nil {
 			return nil, err
 		}
-		uWarn("The accounts file of the add-on was damaged and is set aside. Passwords changed in the Web UI are lost: enter a NEW password for every user in the add-on configuration.")
 	}
+	uWarn("The accounts file of the add-on is missing or was damaged (then it is set aside). Passwords changed in the Web UI are lost: enter a NEW password for every user in the add-on configuration.")
 	return marks.m, nil
 }
 
@@ -127,7 +130,7 @@ func (u *usersRun) runHA(usersFile, clearFile string) int {
 		return nil
 	}
 	lostFile := filepath.Join(filepath.Dir(usersFile), "lost_users.json")
-	lost, err := haLost(usersFile, lostFile, users, parse)
+	lost, err := haLost(usersFile, lostFile, exists(u.allFile), users, parse)
 	if err != nil {
 		fmt.Printf("[ERROR] the accounts file %s cannot be read: %v\n", usersFile, err)
 		return 1

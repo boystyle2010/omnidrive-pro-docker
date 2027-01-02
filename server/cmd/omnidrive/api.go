@@ -977,7 +977,7 @@ func (q *apiReq) post() {
 				sid = sid[:i]
 			}
 			if _, err := a.revokeSession(sid, ""); err != nil {
-				q.json(notSaved(err, signedOutOnly("The device is")), 500, clearCookie)
+				q.json(notSaved(err, stillSignedIn), 500, nil)
 				return
 			}
 		}
@@ -1156,10 +1156,8 @@ func (q *apiReq) post() {
 			}
 			n, err := a.rotateSecret()
 			if err != nil {
-				a.audit(user, "SESSION_ROTATE", "not saved, "+strconv.Itoa(n)+" session(s) ended until a restart", 500, ip)
-				res := notSaved(err, signedOutOnly("Every device is"))
-				res["self"] = true
-				q.json(res, 500, clearCookie)
+				a.audit(user, "SESSION_ROTATE", "not saved, nothing changed", 500, ip)
+				q.json(notSaved(err, stillSignedIn), 500, nil)
 				return
 			}
 			a.audit(user, "SESSION_ROTATE", "signing key rotated, "+strconv.Itoa(n)+" session(s) ended", 200, ip)
@@ -1173,8 +1171,8 @@ func (q *apiReq) post() {
 		if body.truthy("all_others", false) {
 			n, err := a.revokeOthers(q.sid, only)
 			if err != nil {
-				a.audit(user, "SESSION_REVOKE", "all other devices ("+strconv.Itoa(n)+"), not saved", 500, ip)
-				q.json(notSaved(err, signedOutOnly("The other devices are")), 500, nil)
+				a.audit(user, "SESSION_REVOKE", "all other devices: not saved, nothing changed", 500, ip)
+				q.json(notSaved(err, stillSignedIn), 500, nil)
 				return
 			}
 			a.audit(user, "SESSION_REVOKE", "all other devices ("+strconv.Itoa(n)+")", 200, ip)
@@ -1184,12 +1182,8 @@ func (q *apiReq) post() {
 		sid := bstr(body, "sid", "")
 		found, err := a.revokeSession(sid, only)
 		if err != nil {
-			a.audit(user, "SESSION_REVOKE", "device "+truncRunes(sid, 6)+", not saved", 500, ip)
-			var extra map[string]string
-			if sid == q.sid {
-				extra = clearCookie
-			}
-			q.json(notSaved(err, signedOutOnly("The device is")), 500, extra)
+			a.audit(user, "SESSION_REVOKE", "device "+truncRunes(sid, 6)+": not saved, nothing changed", 500, ip)
+			q.json(notSaved(err, stillSignedIn), 500, nil)
 			return
 		}
 		if found {
@@ -1344,7 +1338,8 @@ func (q *apiReq) changePassword(user string, body *omap) {
 	}
 	revoked, err := a.revokeOthers(q.sid, user)
 	if err != nil {
-		warnings = append(warnings, "The other devices are signed out now, but this could not be saved ("+diskErr(err)+"): they could be signed in again after a restart")
+		revoked = 0
+		warnings = append(warnings, "The other devices could not be signed out ("+diskErr(err)+") and are still signed in. Check the disk, then use Sign out others")
 	}
 	a.audit(user, "PASSWORD_CHANGE", "other devices signed out: "+strconv.Itoa(revoked), 200, ip)
 	// OMNI_PASS only applies when its value changes, so it no longer overrides this password; scrub it from compose

@@ -15,12 +15,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"hash"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,9 +66,6 @@ type sessionStore struct {
 	secret []byte
 	order  []string
 	m      map[string]*session
-
-	newKey  bool // secret is not in its file yet
-	unsaved bool // the files are older than the memory
 }
 
 func (a *apiServer) secretFile() string   { return filepath.Join(a.c.DataDir, "session.secret") }
@@ -126,8 +124,7 @@ func (a *apiServer) loadSessions() error {
 	return err
 }
 
-// saveSessions: call with sess.mu held. What is in memory counts while the API runs; when it cannot be saved, a session
-// that was ended would come back with the next start, so it is tried again (saveAgain) and the caller may have to say so.
+// saveSessions: call with sess.mu held.
 func (a *apiServer) saveSessions() error {
 	o := newOmap()
 	for _, k := range a.sess.order {
@@ -137,23 +134,24 @@ func (a *apiServer) saveSessions() error {
 	}
 	b, _ := o.MarshalJSON()
 	err := writeFileAtomic(a.sessionsFile(), b, 0o600)
-	if a.sess.newKey { // also when the list failed: a new key alone ends every session too
-		kerr := writeFileAtomic(a.secretFile(), a.sess.secret, 0o600)
-		a.sess.newKey = kerr != nil
-		err = errors.Join(err, kerr)
-	}
-	if a.sess.unsaved = err != nil; err != nil {
+	if err != nil {
 		log.Printf("sessions: not saved: %v", err)
 	}
 	return err
 }
 
-func (a *apiServer) saveAgain() {
-	a.sess.mu.Lock()
-	defer a.sess.mu.Unlock()
-	if a.sess.unsaved {
-		_ = a.saveSessions()
+// endSessions (sess.mu held) ends these sessions for good. When that cannot be saved they all go on: one that is ended in
+// memory only would come back with the next start, after somebody was told that it is gone.
+func (a *apiServer) endSessions(sids []string) error {
+	m, order := maps.Clone(a.sess.m), slices.Clone(a.sess.order)
+	for _, k := range sids {
+		a.dropSession(k)
 	}
+	err := a.saveSessions()
+	if err != nil {
+		a.sess.m, a.sess.order = m, order
+	}
+	return err
 }
 
 func (a *apiServer) dropSession(sid string) {
@@ -253,10 +251,15 @@ func (a *apiServer) dropOldest(user string, keep int) {
 func (a *apiServer) rotateSecret() (int, error) {
 	a.sess.mu.Lock()
 	defer a.sess.mu.Unlock()
-	a.sess.secret, a.sess.newKey = []byte(tokenHex(32)), true
+	nw := tokenHex(32)
+	if err := writeFileAtomic(a.secretFile(), []byte(nw), 0o600); err != nil {
+		return 0, err
+	}
+	a.sess.secret = []byte(nw)
 	n := len(a.sess.m)
 	a.sess.m, a.sess.order = map[string]*session{}, nil
-	return n, a.saveSessions()
+	_ = a.saveSessions() // the new key alone ends every session, also the ones still in the file
+	return n, nil
 }
 
 // verifySession returns the user and session id of a good cookie value.
@@ -286,7 +289,7 @@ func (a *apiServer) verifySession(token, ip string) (string, string) {
 	return s.User, sid
 }
 
-// revokeSession: err = ended now, but not saved.
+// revokeSession: err = not saved, the session goes on.
 func (a *apiServer) revokeSession(sid, onlyUser string) (bool, error) {
 	a.sess.mu.Lock()
 	defer a.sess.mu.Unlock()
@@ -294,24 +297,22 @@ func (a *apiServer) revokeSession(sid, onlyUser string) (bool, error) {
 	if s == nil || (onlyUser != "" && s.User != onlyUser) {
 		return false, nil
 	}
-	a.dropSession(sid)
-	return true, a.saveSessions()
+	return true, a.endSessions([]string{sid})
 }
 
 func (a *apiServer) revokeOthers(keep, onlyUser string) (int, error) {
 	a.sess.mu.Lock()
 	defer a.sess.mu.Unlock()
-	n := 0
-	for _, k := range append([]string(nil), a.sess.order...) {
+	var end []string
+	for _, k := range a.sess.order {
 		if k != keep && (onlyUser == "" || a.sess.m[k].User == onlyUser) {
-			a.dropSession(k)
-			n++
+			end = append(end, k)
 		}
 	}
-	if n == 0 && !a.sess.unsaved {
+	if len(end) == 0 {
 		return 0, nil
 	}
-	return n, a.saveSessions()
+	return len(end), a.endSessions(end)
 }
 
 type sessionOut struct {
@@ -432,7 +433,7 @@ func (a *apiServer) verifyCredentials(username, password string) bool {
 		if v, _ := found.get("password_hash"); pyTruthy(v) {
 			stored = pyStr(v)
 		}
-		if v, _ := found.get("password"); pyTruthy(v) {
+		if v, _ := found.get("password"); pyTruthy(v) && !haKeepMarkers[strings.ToLower(strings.TrimSpace(pyStr(v)))] {
 			legacy = pyStr(v)
 		}
 	}

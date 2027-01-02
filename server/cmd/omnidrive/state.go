@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -85,6 +86,9 @@ func readState(name string, parse func([]byte) error) (damaged bool, err error) 
 
 func setAside(name string, why error) error {
 	bad := name + ".damaged-" + time.Now().Format("20060102-150405")
+	for i, base := 2, bad; lexists(bad); i++ { // never over an earlier copy
+		bad = base + "-" + strconv.Itoa(i)
+	}
 	if err := os.Rename(name, bad); err != nil {
 		log.Printf("state: %s is damaged (%v) and cannot be moved aside: %v", name, why, err)
 		return fmt.Errorf("damaged file: %w", err)
@@ -119,9 +123,5 @@ func notSaved(err error, then string) map[string]any {
 
 const (
 	nothingChanged = "Nothing was changed. Check the disk, then try again."
+	stillSignedIn  = "Nothing was changed: who was signed in still is. Check the disk, then try again."
 )
-
-// signedOutOnly: who ("The device is", "Every device is") was signed out, but only in memory.
-func signedOutOnly(who string) string {
-	return who + " signed out now, but that could be undone by a restart of OmniDrive. Check the disk: saving is tried again every minute."
-}

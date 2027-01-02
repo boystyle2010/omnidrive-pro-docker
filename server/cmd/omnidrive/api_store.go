@@ -593,14 +593,12 @@ func (a *apiServer) auditRotate() {
 	_ = os.Truncate(a.auditFile(), 0)
 }
 
-// auditLoop: file requests are logged by the web server, so the size is also checked without any API entry. Sessions that
-// could not be saved are tried again too.
+// auditLoop: file requests are logged by the web server, so the size is also checked without any API entry.
 func (a *apiServer) auditLoop() {
 	for range time.Tick(time.Minute) {
 		a.auditMu.Lock()
 		a.auditRotate()
 		a.auditMu.Unlock()
-		a.saveAgain()
 	}
 }
 

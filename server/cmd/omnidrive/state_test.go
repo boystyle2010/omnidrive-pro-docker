@@ -22,18 +22,6 @@ func blockWrites(t *testing.T, name string) (free func()) {
 	return func() { os.Remove(name + ".tmp") }
 }
 
-func damagedCopies(t *testing.T, name string) []string {
-	t.Helper()
-	m, _ := filepath.Glob(name + ".damaged-*")
-	return m
-}
-
-func fewRounds(t *testing.T) {
-	old := pwRounds
-	pwRounds = 1000
-	t.Cleanup(func() { pwRounds = old })
-}
-
 // restart: the API again, from what is on the disk.
 func restart(t *testing.T, a *apiServer) *apiServer {
 	t.Helper()
@@ -42,20 +30,6 @@ func restart(t *testing.T, a *apiServer) *apiServer {
 		t.Fatal(err)
 	}
 	return b
-}
-
-func stateAPI(t *testing.T) *apiServer {
-	t.Helper()
-	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "www/docs"), 0o755)
-	os.WriteFile(filepath.Join(dir, "www/docs/f.txt"), []byte("hello"), 0o644)
-	cfg := filepath.Join(dir, "options.json")
-	os.WriteFile(cfg, []byte(`{"users":[{"username":"boss","role":"admin","password":"boss-pass-1"},{"username":"bob","role":"user","password":"bob-pass-11"}],"shares":[{"name":"docs","path":"`+filepath.Join(dir, "www/docs")+`","allowed_users":[]}]}`), 0o600)
-	a, err := newAPIServer(apiConfig{Root: filepath.Join(dir, "www"), DataDir: filepath.Join(dir, "data"), ConfigPath: cfg, RunAsRoot: true, ShareZipMax: 1 << 30})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return a
 }
 
 func (a *apiServer) ask(t *testing.T, cookie, method, route, body string) (int, map[string]any) {
@@ -94,15 +68,13 @@ func TestRevokeNotSaved(t *testing.T) {
 		what, file, route string
 		body              func(e env) string
 		alive             func(a *apiServer, e env) bool
-		memory            bool // ended at once in memory, though not saved
 	}{
-		{"session", "sessions.json", "session_revoke", func(e env) string { return `{"sid":"` + sid(e.bob) + `"}` }, func(a *apiServer, e env) bool { return a.who(e.bob) != "" }, true},
-		{"other sessions", "sessions.json", "session_revoke", func(e env) string { return `{"all_others":true}` }, func(a *apiServer, e env) bool { return a.who(e.bob) != "" }, true},
-		{"sign-out", "sessions.json", "logout", func(e env) string { return `{}` }, func(a *apiServer, e env) bool { return a.who(e.me) != "" }, true},
-		{"new key", "sessions.json", "session_revoke", func(e env) string { return `{"rotate":true}` }, func(a *apiServer, e env) bool { return a.who(e.bob) != "" }, true},
-		{"new key, key not saved", "session.secret", "session_revoke", func(e env) string { return `{"rotate":true}` }, func(a *apiServer, e env) bool { return a.who(e.bob) != "" }, true},
-		{"token", "api_tokens.json", "token_delete", func(e env) string { return `{"id":"` + e.id + `"}` }, func(a *apiServer, e env) bool { return a.tokenLookup(e.tok, "192.0.2.2") != "" }, false},
-		{"link", "shares.json", "share", func(e env) string { return `{"action":"revoke","token":"` + e.link + `"}` }, func(a *apiServer, e env) bool { s, _ := a.loadShares(); return s.m[e.link] != nil }, false},
+		{"session", "sessions.json", "session_revoke", func(e env) string { return `{"sid":"` + sid(e.bob) + `"}` }, func(a *apiServer, e env) bool { return a.who(e.bob) != "" }},
+		{"other sessions", "sessions.json", "session_revoke", func(e env) string { return `{"all_others":true}` }, func(a *apiServer, e env) bool { return a.who(e.bob) != "" }},
+		{"sign-out", "sessions.json", "logout", func(e env) string { return `{}` }, func(a *apiServer, e env) bool { return a.who(e.me) != "" }},
+		{"new key, key", "session.secret", "session_revoke", func(e env) string { return `{"rotate":true}` }, func(a *apiServer, e env) bool { return a.who(e.bob) != "" }},
+		{"token", "api_tokens.json", "token_delete", func(e env) string { return `{"id":"` + e.id + `"}` }, func(a *apiServer, e env) bool { return a.tokenLookup(e.tok, "192.0.2.2") != "" }},
+		{"link", "shares.json", "share", func(e env) string { return `{"action":"revoke","token":"` + e.link + `"}` }, func(a *apiServer, e env) bool { s, _ := a.loadShares(); return s.m[e.link] != nil }},
 	} {
 		for _, blocked := range []bool{true, false} {
 			a := stateAPI(t)
@@ -139,15 +111,21 @@ func TestRevokeNotSaved(t *testing.T) {
 			if code != 500 || m["ok"] != false || !strings.Contains(msg, "could not be saved") || strings.Contains(msg, a.c.DataDir) {
 				t.Errorf("%s not saved: %d %v", c.what, code, m)
 			}
-			if c.alive(a, e) == c.memory {
-				t.Errorf("%s not saved: alive %v", c.what, c.alive(a, e))
+			if !c.alive(a, e) || !c.alive(restart(t, a), e) {
+				t.Errorf("%s not saved, but it stopped working", c.what)
 			}
-			if c.memory { // saved as soon as the disk works again
-				free()
-				a.saveAgain()
-				if c.alive(restart(t, a), e) {
-					t.Errorf("%s: back after a restart", c.what)
-				}
+			// the disk works again: what is saved in the background does not carry out the failed request
+			free()
+			for _, s := range a.sess.m {
+				s.LastSeen -= 3600
+			}
+			a.who(e.me)
+			a.tokenLookup(e.tok, "192.0.2.9")
+			if !c.alive(a, e) || !c.alive(restart(t, a), e) {
+				t.Errorf("%s: ended by a save in the background", c.what)
+			}
+			if code, m = a.ask(t, e.me, "POST", c.route, c.body(e)); code != 200 || m["ok"] != true || c.alive(a, e) || c.alive(restart(t, a), e) {
+				t.Errorf("%s again: %d %v", c.what, code, m)
 			}
 		}
 	}
@@ -190,6 +168,49 @@ func TestLimitedLinkNotCounted(t *testing.T) {
 	free()
 	if !a.consumeShareUse(m1["token"].(string)) || a.consumeShareUse(m1["token"].(string)) {
 		t.Error("one use")
+	}
+}
+
+// Two damaged files in the same second are both kept.
+func TestSetAsideKeepsAll(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "x.json")
+	for i := range 5 {
+		os.WriteFile(f, []byte(fmt.Sprint("bad", i)), 0o600)
+		if damaged, err := readState(f, func([]byte) error { return errShape }); !damaged || err != nil {
+			t.Fatal(damaged, err)
+		}
+	}
+	all := ""
+	for _, d := range damagedCopies(t, f) {
+		all += readFile(t, d)
+	}
+	for i := range 5 {
+		if !strings.Contains(all, fmt.Sprint("bad", i)) {
+			t.Errorf("copy %d is gone", i)
+		}
+	}
+}
+
+// Files that were deleted: nothing of what they allowed works, and everything can be set up again.
+func TestDeletedState(t *testing.T) {
+	a := stateAPI(t)
+	me := a.login(t, "boss")
+	tok, _, _ := a.tokenCreate("boss", "x")
+	_, m := a.ask(t, me, "POST", "share", `{"path":"/docs/f.txt"}`)
+	os.Remove(a.tokensFile())
+	os.Remove(a.sharesFile())
+	if s, err := a.loadShares(); err != nil || a.tokenLookup(tok, "192.0.2.2") != "" || s.m[m["token"].(string)] != nil {
+		t.Error("token or link works")
+	}
+	os.Remove(a.secretFile())
+	b := restart(t, a)
+	if b.who(me) != "" || b.who(b.login(t, "boss")) != "boss" {
+		t.Error("session key deleted")
+	}
+	me = b.login(t, "boss")
+	os.Remove(b.sessionsFile())
+	if c := restart(t, b); c.who(me) != "" {
+		t.Error("sessions deleted")
 	}
 }
 
@@ -302,152 +323,6 @@ func TestDamagedConfigNotWrittenOver(t *testing.T) {
 		}
 		if a.verifyCredentials("boss", "boss-pass-1") {
 			t.Error("signs in")
-		}
-	}
-}
-
-// Home Assistant: without a good users.json nobody signs in, above all not with the plain passwords of options.json.
-func TestHADamagedUsers(t *testing.T) {
-	fewRounds(t)
-	e := haSetup(t)
-	opts := strings.Replace(strings.Replace(readFile(t, e.optsPath), `"password": ""`, `"password": "old-plain-1"`, 1), `"password": ""`, `"password": "__KEEP__"`, 1)
-	os.WriteFile(e.optsPath, []byte(opts), 0o600)
-	good := readFile(t, e.usersPth)
-	if !e.a.verifyCredentials("admin", "adminpass1") || e.a.verifyCredentials("admin", "old-plain-1") {
-		t.Fatal("before")
-	}
-	for what, content := range map[string]string{"missing": "-", "empty": "", "cut": good[:len(good)-20], "object": `{"users": []}`, "folder": "/"} {
-		os.RemoveAll(e.usersPth)
-		switch content {
-		case "-":
-		case "/":
-			os.Mkdir(e.usersPth, 0o700)
-		default:
-			os.WriteFile(e.usersPth, []byte(content), 0o600)
-		}
-		for _, c := range [][2]string{{"admin", "old-plain-1"}, {"bob", "__KEEP__"}, {"admin", "adminpass1"}, {"bob", ""}} {
-			if e.a.verifyCredentials(c[0], c[1]) {
-				t.Errorf("%s: %s signs in with %q", what, c[0], c[1])
-			}
-		}
-		if u := e.a.ingressUser(); u != "" {
-			t.Errorf("%s: Ingress is %q", what, u)
-		}
-		if ok, _ := e.a.changeUserPassword("admin", "new-pass-123"); ok {
-			t.Errorf("%s: password changed", what)
-		}
-		if got, _ := os.ReadFile(e.usersPth); content != "-" && content != "/" && string(got) != content {
-			t.Errorf("%s: written over", what)
-		}
-	}
-	os.RemoveAll(e.usersPth)
-	os.WriteFile(e.usersPth, []byte(good), 0o600)
-	if !e.a.verifyCredentials("admin", "adminpass1") {
-		t.Error("good again")
-	}
-}
-
-// The add-on starts with a damaged users.json: a password that was in the configuration before is not applied, however
-// often it starts; a new one is.
-func TestHAStartDamagedUsers(t *testing.T) {
-	fewRounds(t)
-	for what, content := range map[string]string{"empty": "", "zeros": "\x00\x00", "object": "{}", "no account": "[]", "odd entry": `[{"username": 5}]`, "cut": `[{"username": "admin", "pass`} {
-		dir := t.TempDir()
-		stubCommands(t, dir)
-		os.WriteFile(filepath.Join(dir, "passwd"), nil, 0o644)
-		u := newUsersRun(dir)
-		usersFile := filepath.Join(dir, "users.json")
-		start := func(admin, bob string) int {
-			os.WriteFile(u.cfg, []byte(fmt.Sprintf(`{"users": [{"username": "admin", "password": %q}, {"username": "bob", "password": %q}]}`, admin, bob)), 0o600)
-			return u.runHA(usersFile, filepath.Join(dir, "clear.json"))
-		}
-		has := func(name, pw string) bool {
-			b, _ := os.ReadFile(usersFile)
-			v, _ := decodeOrdered(b)
-			l, _ := v.([]any)
-			for _, x := range l {
-				if o := x.(*omap); o.str("username", "") == name {
-					return checkHash(o.m["password_hash"], pw)
-				}
-			}
-			return false
-		}
-		if rc := start("old-admin-1", "old-bob-11"); rc != 0 || !has("admin", "old-admin-1") {
-			t.Fatalf("%s: first start %d", what, rc)
-		}
-		os.WriteFile(usersFile, []byte(content), 0o600)
-		for i := range 3 {
-			if rc := start("old-admin-1", "old-bob-11"); rc == 0 || exists(usersFile) {
-				t.Errorf("%s: start %d with the old passwords: %d", what, i+1, rc)
-			}
-		}
-		if len(damagedCopies(t, usersFile)) != 1 {
-			t.Errorf("%s: not kept aside", what)
-		}
-		if rc := start("new-admin-1", "old-bob-11"); rc != 0 || !has("admin", "new-admin-1") || has("bob", "old-bob-11") {
-			t.Errorf("%s: a new admin password: %d", what, rc)
-		}
-		if rc := start("", "old-bob-11"); rc != 0 || has("bob", "old-bob-11") || !has("admin", "new-admin-1") {
-			t.Errorf("%s: bob's old password: %d", what, rc)
-		}
-		if rc := start("", "new-bob-11"); rc != 0 || !has("bob", "new-bob-11") || exists(filepath.Join(dir, "lost_users.json")) {
-			t.Errorf("%s: bob's new password: %d", what, rc)
-		}
-	}
-	// the file is there but cannot be read: not started, nothing touched
-	dir := t.TempDir()
-	stubCommands(t, dir)
-	u := newUsersRun(dir)
-	os.Mkdir(filepath.Join(dir, "users.json"), 0o700)
-	os.WriteFile(u.cfg, []byte(`{"users": [{"username": "admin", "password": "some-pass-1"}]}`), 0o600)
-	if rc := u.runHA(filepath.Join(dir, "users.json"), filepath.Join(dir, "clear.json")); rc == 0 {
-		t.Error("started without reading users.json")
-	}
-}
-
-// Docker: the note of the last applied OMNI_PASS is damaged -> the old OMNI_PASS still in compose does not come back.
-func TestDamagedEnvPassNote(t *testing.T) {
-	fewRounds(t)
-	for what, content := range map[string]string{"empty": "", "zeros": "\x00\x00\x00", "no fingerprint": `{"user": "boss"}`, "cut hash": `{"user": "boss", "fp": {"salt": "00ff", "hash": "12"}}`, "list": "[]", "folder": "/"} {
-		dir := t.TempDir()
-		stubCommands(t, dir)
-		os.WriteFile(filepath.Join(dir, "passwd"), nil, 0o644)
-		t.Setenv("OMNI_PASS_FILE", "")
-		t.Setenv("OMNI_USER", "boss")
-		t.Setenv("OMNI_PASS", "compose-old-1")
-		u := newUsersRun(dir)
-		os.WriteFile(u.cfg, []byte(`{"users": []}`), 0o600)
-		if rc := newUsersRun(dir).run(); rc != 0 {
-			t.Fatal(rc)
-		}
-		setWeb := func(pw string) { // as the Web UI does
-			v, _ := decodeOrdered([]byte(readFile(t, u.cfg)))
-			objList(v.(*omap), "users")[0].set("password_hash", makePwHash(pw))
-			os.WriteFile(u.cfg, pyDumpIndent2(v.(*omap)), 0o600)
-		}
-		has := func(pw string) bool {
-			v, _ := decodeOrdered([]byte(readFile(t, u.cfg)))
-			return checkHash(objList(v.(*omap), "users")[0].m["password_hash"], pw)
-		}
-		setWeb("from-web-ui-1")
-		os.Remove(u.fpFile)
-		if content == "/" {
-			os.Mkdir(u.fpFile, 0o700)
-		} else {
-			os.WriteFile(u.fpFile, []byte(content), 0o600)
-		}
-		for i := range 2 {
-			rc := newUsersRun(dir).run()
-			if !has("from-web-ui-1") || (rc == 0) == (content == "/") {
-				t.Errorf("%s: start %d: %d, password kept %v", what, i+1, rc, has("from-web-ui-1"))
-			}
-		}
-		if content == "/" {
-			continue
-		}
-		t.Setenv("OMNI_PASS", "compose-new-2")
-		if rc := newUsersRun(dir).run(); rc != 0 || !has("compose-new-2") {
-			t.Errorf("%s: a new OMNI_PASS: %d", what, rc)
 		}
 	}
 }

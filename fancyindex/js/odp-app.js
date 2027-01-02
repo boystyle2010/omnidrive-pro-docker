@@ -387,9 +387,9 @@
         message: 'Are you sure you want to sign out of OmniDrive Pro on this device?',
         buttons: [
           { label: 'Sign Out', role: 'danger', onClick: function () {
-            fetch('/__wpro_api/logout', { method: 'POST' }).then(function () {
+            fetch('/__wpro_api/logout', { method: 'POST' }).then(savedJson).then(function () {
               location.replace('/.fancyindex/login.html');
-            });
+            }).catch(notDone);
           }},
           { label: 'Cancel', role: 'cancel' }
         ]

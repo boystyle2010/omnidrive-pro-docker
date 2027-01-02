@@ -685,7 +685,6 @@
       if (cpBtn) cpBtn.addEventListener('click', openChangePasswordModal);
       var rotBtn = document.getElementById('btnRotateKey');
       if (rotBtn) rotBtn.addEventListener('click', function () {
-        var toLogin = function () { location.href = '/.fancyindex/login.html?rd=' + encodeURIComponent(location.pathname); };
         showIosDialog({
           type: 'danger',
           title: 'Sign out ALL Devices & Rotate Key?',
@@ -693,9 +692,7 @@
           buttons: [
             { label: 'Sign Out All & Rotate', role: 'danger', onClick: function () {
               fetch(apiUrl('session_revoke'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rotate: true }) })
-                .then(savedJson).then(toLogin).catch(function (e) { // signed out here in any case
-                  showIosDialog({ type: 'warn', title: 'Not completed', message: esc(e.message), buttons: [{ label: 'Sign in', role: 'primary', onClick: toLogin }] });
-                });
+                .then(savedJson).then(function () { location.href = '/.fancyindex/login.html?rd=' + encodeURIComponent(location.pathname); }).catch(notDone);
             }},
             { label: 'Cancel', role: 'cancel' }
           ]
