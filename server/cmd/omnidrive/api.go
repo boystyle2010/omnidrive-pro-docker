@@ -664,10 +664,10 @@ func (q *apiReq) authCheck() {
 	if method == "" {
 		method = "GET"
 	}
-	isWrite := false
+	isWrite := true // PROPPATCH too, and any method added later
 	switch method {
-	case "PUT", "DELETE", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "PATCH":
-		isWrite = true
+	case "GET", "HEAD", "OPTIONS", "PROPFIND":
+		isWrite = false
 	}
 	ok := func() {
 		q.w.Header().Set("X-WPro-User", user)
@@ -683,7 +683,8 @@ func (q *apiReq) authCheck() {
 	if stripped != "" {
 		share := strings.SplitN(stripped, "/", 2)[0]
 		smap, _ := a.shareMap()
-		if !a.canAccessIn(smap, user, share, isWrite) {
+		// a COPY only reads its source; its Destination is checked below
+		if !a.canAccessIn(smap, user, share, isWrite && method != "COPY") {
 			q.w.WriteHeader(403)
 			return
 		}
