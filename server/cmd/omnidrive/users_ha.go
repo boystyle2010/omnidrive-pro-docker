@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -30,6 +31,49 @@ func haMakeFP(pw string) *omap {
 	return o
 }
 
+// haLost checks users.json (parse keeps what is in it). When it is damaged, or gone though the add-on was started before, nobody can tell whether a password in the
+// configuration is new or an old one that was changed in the Web UI since: fingerprints of the ones there now are kept in
+// lostFile, and only a password entered after that is applied (also when the add-on was started again by itself meanwhile).
+func haLost(usersFile, lostFile string, startedBefore bool, users []*omap, parse func([]byte) error) (map[string]any, error) {
+	b, err := os.ReadFile(usersFile)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	missing := err != nil
+	damaged := !missing && parse(b) != nil
+	if !damaged {
+		b, err = os.ReadFile(lostFile)
+		if os.IsNotExist(err) {
+			if !missing || !startedBefore { // as always, or the very first start
+				return nil, nil
+			}
+		} else if err != nil {
+			return nil, err
+		}
+		if v, err := decodeOrdered(b); err == nil {
+			if o, ok := v.(*omap); ok {
+				return o.m, nil
+			}
+		}
+	}
+	marks := newOmap()
+	for _, x := range users {
+		if pw, _ := x.get("password"); pyTruthy(pw) {
+			marks.set(strings.TrimSpace(x.str("username", "")), haMakeFP(pyStr(pw)))
+		}
+	}
+	if err := writeFile600(lostFile, pyDumpIndent2(marks)); err != nil {
+		return nil, err
+	}
+	if damaged {
+		if err := setAside(usersFile, errShape); err != nil {
+			return nil, err
+		}
+	}
+	uWarn("The accounts file of the add-on is missing or was damaged (then it is set aside). Passwords changed in the Web UI are lost: enter a NEW password for every user in the add-on configuration.")
+	return marks.m, nil
+}
+
 func (u *usersRun) runHA(usersFile, clearFile string) int {
 	data, err := os.ReadFile(u.cfg)
 	var root any
@@ -43,20 +87,6 @@ func (u *usersRun) runHA(usersFile, clearFile string) int {
 	if err != nil {
 		fmt.Printf("[ERROR] cannot read options.json: %v\n", err)
 		return 1
-	}
-	// users.json from the last start (anything but a list counts as empty)
-	stored := map[string]*omap{}
-	if b, err := os.ReadFile(usersFile); err == nil {
-		if v, err := decodeOrdered(b); err == nil {
-			if list, ok := v.([]any); ok {
-				for _, x := range list {
-					if o, ok := x.(*omap); ok {
-						n, _ := o.get("username")
-						stored[pyStr(n)] = o
-					}
-				}
-			}
-		}
 	}
 	var users []*omap
 	if v, _ := cfg.get("users"); pyTruthy(v) {
@@ -74,6 +104,38 @@ func (u *usersRun) runHA(usersFile, clearFile string) int {
 			users = append(users, o)
 		}
 	}
+
+	// users.json from the last start
+	stored := map[string]*omap{}
+	parse := func(b []byte) error {
+		v, err := decodeOrdered(b)
+		if err != nil {
+			return err
+		}
+		list, _ := v.([]any)
+		if len(list) == 0 {
+			return errShape
+		}
+		m := map[string]*omap{}
+		for _, x := range list {
+			o, _ := x.(*omap)
+			n, _ := o.get("username")
+			s, ok := n.(string)
+			if !ok {
+				return errShape
+			}
+			m[s] = o
+		}
+		stored = m
+		return nil
+	}
+	lostFile := filepath.Join(filepath.Dir(usersFile), "lost_users.json")
+	lost, err := haLost(usersFile, lostFile, exists(u.allFile), users, parse)
+	if err != nil {
+		fmt.Printf("[ERROR] the accounts file %s cannot be read: %v\n", usersFile, err)
+		return 1
+	}
+	stillLost := false
 
 	plain := map[string]string{}
 	status := map[string]string{}
@@ -157,6 +219,10 @@ func (u *usersRun) runHA(usersFile, clearFile string) int {
 			entry.set("cfg_fp", st.m["cfg_fp"])
 			status[name] = "unchanged"
 			uInfo(fmt.Sprintf("User %s [%s]: config password unchanged -> current password kept.", name, role))
+		case !hasSt && matchFP(lost[name], pw):
+			uWarn(fmt.Sprintf("User %s: the accounts file was damaged and the password in the configuration was there before, so it may be an old one -> NOT applied, account SKIPPED. Enter a NEW password for this user in the add-on configuration.", name))
+			stillLost = true
+			continue
 		default:
 			entry.set("password_hash", makePwHash(pw))
 			entry.set("crypt_hash", cryptHash(pw))
@@ -209,6 +275,9 @@ func (u *usersRun) runHA(usersFile, clearFile string) int {
 		fmt.Printf("[ERROR] cannot write %s: %v\n", usersFile, err)
 		return 1
 	}
+	if !stillLost {
+		_ = os.Remove(lostFile)
+	}
 	var adminNames, allNames []string
 	for _, e := range out {
 		n := e.str("username", "")
@@ -221,11 +290,10 @@ func (u *usersRun) runHA(usersFile, clearFile string) int {
 		path  string
 		names []string
 	}{{u.adminFile, adminNames}, {u.allFile, allNames}} {
-		if err := os.WriteFile(f.path, []byte(strings.Join(f.names, " ")+"\n"), 0o600); err != nil {
+		if err := writeFile600(f.path, []byte(strings.Join(f.names, " ")+"\n")); err != nil {
 			fmt.Printf("[ERROR] cannot write %s: %v\n", f.path, err)
 			return 1
 		}
-		_ = os.Chmod(f.path, 0o600)
 	}
 	// Errors here are ignored (like the Python script): run.sh then just does not empty the field
 	if len(toClear) > 0 {

@@ -178,6 +178,29 @@ func writeFile600(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
+// envFP: what is kept of the applied OMNI_PASS (env_pass_fp.json).
+func envFP(user, pass string) []byte {
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt)
+	var b bytes.Buffer
+	b.WriteString(`{"user": `)
+	pyString(&b, user)
+	b.WriteString(`, "fp": {"salt": "` + hex.EncodeToString(salt) + `", "hash": "` + fpHash(pass, salt) + `"}}`)
+	return b.Bytes()
+}
+
+// isFP: fp looks like a fingerprint matchFP can use.
+func isFP(fp any) bool {
+	o, _ := fp.(*omap)
+	s, _ := o.get("salt")
+	h, _ := o.get("hash")
+	ss, _ := s.(string)
+	hs, _ := h.(string)
+	sb, err1 := hex.DecodeString(ss)
+	hb, err2 := hex.DecodeString(hs)
+	return err1 == nil && err2 == nil && len(sb) > 0 && len(hb) == sha256.Size
+}
+
 func runUsers(args []string) {
 	fs := flag.NewFlagSet("users", flag.ExitOnError)
 	u := &usersRun{}
@@ -288,10 +311,23 @@ func (u *usersRun) run() int {
 	var fpNew []byte
 	if envUser != "" && envPass != "" {
 		var st *omap
-		if b, err := os.ReadFile(u.fpFile); err == nil {
-			if v, err := decodeOrdered(b); err == nil {
-				st, _ = v.(*omap)
+		lost := true // missing or not usable
+		damaged, err := readState(u.fpFile, func(b []byte) error {
+			v, err := decodeOrdered(b)
+			if err != nil {
+				return err
 			}
+			o, _ := v.(*omap)
+			n, _ := o.get("user")
+			fp, _ := o.get("fp")
+			if _, ok := n.(string); !ok || !isFP(fp) {
+				return errShape
+			}
+			st, lost = o, false
+			return nil
+		})
+		if err != nil && !damaged {
+			uWarn(fmt.Sprintf("cannot read %s: %v", u.fpFile, err))
 		}
 		exists := false
 		for _, x := range users {
@@ -304,6 +340,11 @@ func (u *usersRun) run() int {
 		if exists && stUser == any(envUser) && matchFP(stFP, envPass) {
 			uInfo(fmt.Sprintf("OMNI_PASS has not changed since it was last applied -> keeping the current password of %s "+
 				"(for example one changed in the Web UI). Set a NEW value in OMNI_PASS only when you want to reset it.", envUser))
+		} else if exists && lost {
+			// Nobody can tell whether this value is new or the old one still in compose: the current password wins
+			uWarn(fmt.Sprintf("The note of the last applied OMNI_PASS is missing or damaged, so it is unknown whether OMNI_PASS is new: it is NOT applied, %s keeps "+
+				"the current password. To reset the password, set OMNI_PASS to a value you have not used before and restart.", envUser))
+			fpNew = envFP(envUser, envPass)
 		} else {
 			first := (*omap)(nil)
 			if len(users) > 0 {
@@ -325,13 +366,7 @@ func (u *usersRun) run() int {
 					users = []*omap{o}
 				}
 			}
-			salt := make([]byte, 16)
-			_, _ = rand.Read(salt)
-			var b bytes.Buffer
-			b.WriteString(`{"user": `)
-			pyString(&b, envUser)
-			b.WriteString(`, "fp": {"salt": "` + hex.EncodeToString(salt) + `", "hash": "` + fpHash(envPass, salt) + `"}}`)
-			fpNew = b.Bytes()
+			fpNew = envFP(envUser, envPass)
 			src := "OMNI_PASS"
 			if passFile != "" {
 				src = "OMNI_PASS_FILE"
@@ -386,7 +421,7 @@ func (u *usersRun) run() int {
 			}
 		}
 		pw, _ := x.get("password")
-		if pyTruthy(pw) {
+		if pyTruthy(pw) && !haKeepMarkers[strings.ToLower(strings.TrimSpace(pyStr(pw)))] { // "__KEEP__" is no password
 			p := pyStr(pw)
 			plain[name] = p
 			old, hasOld := x.get("password_hash")
@@ -461,7 +496,9 @@ func (u *usersRun) run() int {
 	}
 	if fpNew != nil {
 		if err := writeFile600(u.fpFile, fpNew); err != nil {
-			uWarn(fmt.Sprintf("cannot write %s: %v", u.fpFile, err))
+			// Without it OMNI_PASS is applied again at the next start, over a password changed in the Web UI
+			fmt.Printf("[ERROR] cannot write %s: %v\n", u.fpFile, err)
+			return 1
 		}
 	}
 	var adminNames, allNames []string
@@ -473,11 +510,10 @@ func (u *usersRun) run() int {
 		}
 	}
 	for path, names := range map[string][]string{u.adminFile: adminNames, u.allFile: allNames} {
-		if err := os.WriteFile(path, []byte(strings.Join(names, " ")+"\n"), 0o600); err != nil {
+		if err := writeFile600(path, []byte(strings.Join(names, " ")+"\n")); err != nil {
 			fmt.Printf("[ERROR] cannot write %s: %v\n", path, err)
 			return 1
 		}
-		_ = os.Chmod(path, 0o600)
 	}
 
 	for _, e := range out {

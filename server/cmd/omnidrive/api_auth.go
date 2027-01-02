@@ -371,11 +371,13 @@ func pbkdf2CheckRaw(stored, password string) bool {
 	return hmac.Equal([]byte(hex.EncodeToString(key)), []byte(parts[3]))
 }
 
+var pwRounds = 600000 // tests use fewer
+
 func makePwHash(pw string) string {
 	salt := make([]byte, 16)
 	_, _ = rand.Read(salt)
-	key, _ := pbkdf2.Key(sha512.New, pw, salt, 600000, 64)
-	return "pbkdf2_sha512$600000$" + hex.EncodeToString(salt) + "$" + hex.EncodeToString(key)
+	key, _ := pbkdf2.Key(sha512.New, pw, salt, pwRounds, 64)
+	return "pbkdf2_sha512$" + strconv.Itoa(pwRounds) + "$" + hex.EncodeToString(salt) + "$" + hex.EncodeToString(key)
 }
 
 func (a *apiServer) verifyCredentials(username, password string) bool {
@@ -394,7 +396,7 @@ func (a *apiServer) verifyCredentials(username, password string) bool {
 		if v, _ := found.get("password_hash"); pyTruthy(v) {
 			stored = pyStr(v)
 		}
-		if v, _ := found.get("password"); pyTruthy(v) {
+		if v, _ := found.get("password"); pyTruthy(v) && !haKeepMarkers[strings.ToLower(strings.TrimSpace(pyStr(v)))] {
 			legacy = pyStr(v)
 		}
 	}

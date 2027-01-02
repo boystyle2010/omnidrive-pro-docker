@@ -106,7 +106,13 @@ func (a *apiServer) config() *omap {
 		return newOmap()
 	}
 	if a.c.UsersFile != "" {
-		o = a.overlayUsers(o)
+		var err error
+		if o, err = a.overlayUsers(o); err != nil {
+			log.Printf("users.json: %v: nobody can sign in", err)
+			if !errors.Is(err, errShape) && !os.IsNotExist(err) {
+				return o // a disk error: read again next time
+			}
+		}
 	}
 	a.cfg.key, a.cfg.value = key, o
 	return o

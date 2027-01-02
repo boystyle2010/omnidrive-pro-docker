@@ -93,23 +93,26 @@ func (a *apiServer) readUsersFile() []any {
 	return list
 }
 
-// overlayUsers is get_config() of the add-on: options.json with "users" replaced by users.json when it is a list.
-func (a *apiServer) overlayUsers(cfg *omap) *omap {
+// overlayUsers: options.json with "users" replaced by users.json. Without a good users.json there are NO accounts: the
+// ones in options.json have plain passwords (also "__KEEP__" and old ones), which would all open the door.
+func (a *apiServer) overlayUsers(cfg *omap) (*omap, error) {
 	data, err := os.ReadFile(a.c.UsersFile)
-	if err != nil {
-		return cfg
-	}
-	v, err := decodeOrdered(data)
-	list, ok := v.([]any)
-	if err != nil || !ok {
-		return cfg
+	list := []any{}
+	if err == nil {
+		var v any
+		v, err = decodeOrdered(data)
+		if l, ok := v.([]any); ok && err == nil {
+			list = l
+		} else {
+			err = errShape
+		}
 	}
 	out := newOmap()
 	for _, k := range cfg.keys {
 		out.set(k, cfg.m[k])
 	}
 	out.set("users", list)
-	return out
+	return out, err
 }
 
 // haChangePassword writes the new hashes to users.json (options.json belongs to the Supervisor).
