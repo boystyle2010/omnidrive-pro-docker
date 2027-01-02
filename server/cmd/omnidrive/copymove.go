@@ -216,8 +216,10 @@ func (c *copyMoveFS) placeTree(src, dst string, move bool) error {
 	if nerr != nil && !os.IsNotExist(nerr) {
 		return nerr
 	}
-	props := func() {
+	props := func() { // and the locks: see drop
+		c.s.locks.drop(dst, false)
 		if move {
+			c.s.locks.drop(src, true)
 			c.s.props.moved(src, dst)
 		} else {
 			c.s.props.copied(src, dst, c.shallow)

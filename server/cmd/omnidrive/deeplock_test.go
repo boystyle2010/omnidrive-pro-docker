@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,13 +113,9 @@ func TestDeepLocks(t *testing.T) {
 		t.Fatalf("DELETE after unlock / expiry: %d", code)
 	}
 	// the temporary locks of the checks are gone
-	// (the clients' own locks stay, also on paths removed since: as x/net/webdav's memLS)
-	left := s.locks.under(time.Now(), "/")
-	slices.Sort(left)
-	want := []string{tok, tokU, tokDir, tokV}
-	slices.Sort(want)
-	if !slices.Equal(left, want) {
-		t.Fatalf("locks left: %v, want %v", left, want)
+	// (the clients' locks went with what they were on)
+	if left := s.locks.under(time.Now(), "/"); len(left) != 0 {
+		t.Fatalf("locks left: %v", left)
 	}
 	// ETag conditions on a file inside a removed tree are about that file; a link out of the share has none
 	outside := filepath.Join(filepath.Dir(root), filepath.Base(root)+"-out2")

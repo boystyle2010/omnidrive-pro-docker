@@ -150,6 +150,34 @@ def part_api():
         got = [req("GET", p, "alice")[2] for p in ("/media/cm/keep.txt", "/media/cm/sub/in.txt")]
         check("%s %s -> %s: 403, files still there" % (m, src, dst), st == 403 and got == [b"keep", b"inside"], (st, got))
 
+    print("API: locks of two users")
+    info = b'<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner>o</D:owner></D:lockinfo>'
+
+    def lock(path, user, depth="0", body=info, **h):
+        st, r, data = req("LOCK", path, user, body=body, headers={"Depth": depth, **h})
+        return st, (r.getheader("Lock-Token") or "").strip("<>"), data
+
+    req("MKCOL", "/media/lk/", "alice")
+    req("PUT", "/media/lk/f.txt", "alice", body=b"mine")
+    st, tok, data = lock("/media/lk/f.txt", "alice", Timeout="Infinite")
+    check("LOCK, Timeout Infinite: 10 minutes, a random token", st == 200 and b"Second-600<" in data and len(tok) > 40, (st, tok))
+    _, other, _ = lock("/media/lk2.txt", "admin")
+    codes = [req("PUT", "/media/lk/f.txt", "admin", body=b"stolen", headers=h)[0] for h in ({}, {"If": "(<%s>)" % other}, {"If": "(<%d>)" % time.time()})]
+    check("another user cannot write under it", codes == [423, 412, 412], codes)
+    st, _, _ = req("DELETE", "/media/lk/", "admin")
+    check("nor delete the folder", st == 423, st)
+    st, _, data = lock("/media/lk/f.txt", "alice", body=None, If="(<%s>)" % tok, Timeout="Second-99999")
+    check("refresh: 1 hour at most", st == 200 and b"Second-3600<" in data, (st, data))
+    st, _, _ = req("PUT", "/media/lk/f.txt", "alice", body=b"new", headers={"If": "(<%s>)" % tok})
+    check("the owner writes with the token", st in (201, 204) and req("GET", "/media/lk/f.txt", "alice")[2] == b"new", st)
+    st, _, _ = lock("/media/lk/big.txt", "alice", body=info.replace(b">o<", b">" + b"o" * 200000 + b"<"))
+    check("LOCK with a huge owner -> 413", st == 413, st)
+    st, _, _ = req("DELETE", "/media/lk/", "alice", headers={"If": "<http://127.0.0.1:%d/media/lk/f.txt> (<%s>)" % (N.SITE_PORT, tok)})
+    again = req("MKCOL", "/media/lk/", "admin")[0], req("PUT", "/media/lk/f.txt", "admin", body=b"x")[0]
+    check("deleted with the token: the names are free again", st == 204 and again == (201, 201), (st, again))
+    req("DELETE", "/media/lk/", "admin")
+    req("DELETE", "/media/lk2.txt", "admin", headers={"If": "(<%s>)" % other})
+
     print("API: root lock and path tricks")
     for m, p in (("MKCOL", "/newshare/"), ("PUT", "/root.txt"), ("DELETE", "/media/"), ("DELETE", "/media")):
         st, _, _ = req(m, p, "admin", body=b"x" if m == "PUT" else None)

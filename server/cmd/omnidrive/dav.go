@@ -102,7 +102,12 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 	if r.Method == "MOVE" && r.Header.Get("Overwrite") == "" {
 		r.Header.Set("Overwrite", "T")
 	}
-	if r.Method != "PUT" && r.Body != nil { // PROPPATCH / PROPFIND / LOCK: XML, read into memory
+	if r.Method == "LOCK" {
+		if code := s.locks.prepare(w, r); code != 0 {
+			errorPage(w, code)
+			return
+		}
+	} else if r.Method != "PUT" && r.Body != nil { // PROPPATCH / PROPFIND: XML, read into memory
 		r.Body = http.MaxBytesReader(w, r.Body, maxDavXML)
 	}
 	st := &bodyState{put: r.Method == "PUT"}
@@ -133,7 +138,7 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		}
 		files = c
 	}
-	h := &webdav.Handler{FileSystem: files, LockSystem: &reqLocks{LockSystem: s.locks, s: s, self: p, src: src, dst: dest,
+	h := &webdav.Handler{FileSystem: files, LockSystem: &reqLocks{trackLS: s.locks, s: s, lock: r.Method == "LOCK", self: p, src: src, dst: dest,
 		deepSrc: deepSrc, deepDst: dest != "", submitted: ifTokens}}
 	r.URL.Path = p
 	// X-OC-Mtime (ownCloud / Nextcloud clients, rclone vendor=owncloud): keep the client's modification time, so a
@@ -317,6 +322,7 @@ func (d *davFS) RemoveAll(_ context.Context, name string) error {
 	err = os.RemoveAll(p)
 	if err == nil {
 		d.s.props.removed(name)
+		d.s.locks.drop(name, true)
 		if dir, base := filepath.Split(p); !macFile(base) {
 			os.Remove(filepath.Join(dir, "._"+base)) // Finder's AppleDouble file goes with its file
 		}
