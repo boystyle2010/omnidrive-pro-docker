@@ -18,6 +18,8 @@
     openSuiteModal = X.openSuiteModal,
     showIosDialog = X.showIosDialog,
     showToast = X.showToast,
+    savedJson = X.savedJson,
+    notDone = X.notDone,
     suiteBody = X.suiteBody;
 
   // 7A. Web Terminal
@@ -343,7 +345,7 @@
       if (!x) return;
       newDevAsked[x.sid] = true;
       var post = function (route, body) {
-        return fetch(apiUrl(route), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+        return fetch(apiUrl(route), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(savedJson);
       };
       showIosDialog({
         type: 'danger',
@@ -351,10 +353,10 @@
         message: '<b>' + esc(deviceLabel(x.ua)) + '</b> signed in as <b>' + esc(x.user) + '</b> from IP <b>' + esc(x.ip || '?') + '</b> ' + esc(agoText(x.created)) + '.<br>This kind of device has never signed in before. Was it you?',
         buttons: [
           { label: 'Not me \u2013 sign it out', role: 'danger', onClick: function () {
-            post('session_revoke', { sid: x.sid }).then(function () { showToast('Device signed out'); });
+            post('session_revoke', { sid: x.sid }).then(function () { showToast('Device signed out'); }).catch(notDone);
           }},
           { label: "It's me", role: 'primary', onClick: function () {
-            post('session_ack', { sid: x.sid }).then(function () { showToast('Marked as trusted'); });
+            post('session_ack', { sid: x.sid }).then(function () { showToast('Marked as trusted'); }).catch(notDone);
           }}
         ]
       });
@@ -439,12 +441,16 @@
       fetch(apiUrl('audit?limit=120')).then(function (r) { return r.json(); }),
       fetch(apiUrl('sessions')).then(function (r) { return r.json(); }).catch(function () { return { sessions: [] }; }),
       // Home OS sections (API tokens, sign-in code) are not used in the Home Assistant add-on: not asked, so hidden.
-      haMode() ? null : fetch(apiUrl('tokens')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+      haMode() ? null : fetch(apiUrl('tokens')).then(function (r) {
+        if (r.status === 500) showToast('The API tokens cannot be read on the server');
+        return r.ok ? r.json() : null;
+      }).catch(function () { return null; }),
       haMode() ? null : fetch(apiUrl('homeos_link')).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
     ]).then(function (results) {
       var apiTokens = results[3] && results[3].tokens; // null = not an admin (section hidden)
       var hosLink = results[4]; // null = not an admin or an older server (section hidden)
       var shares = (results[0] && results[0].shares) || [];
+      if (results[0] && results[0].error) showToast(results[0].error);
       var sessions = (results[2] && results[2].sessions) || [];
       var logs = (results[1] && results[1].logs) || [];
 
@@ -563,12 +569,11 @@
             buttons: [
               { label: 'Sign out', role: 'danger', onClick: function () {
                 fetch(apiUrl('session_revoke'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid: sid }) })
-                  .then(function (r) { return r.json(); })
-                  .then(function (res) {
-                    if (!res.ok) throw new Error(res.error || 'Failed');
+                  .then(savedJson)
+                  .then(function () {
                     if (cur) { location.reload(); return; }
                     showToast('Device signed out'); openAuditAndSharesModal();
-                  }).catch(function (e) { showToast('Failed: ' + e.message); });
+                  }).catch(notDone);
               }},
               { label: 'Cancel', role: 'cancel' }
             ]
@@ -584,8 +589,8 @@
           buttons: [
             { label: 'Sign out others', role: 'danger', onClick: function () {
               fetch(apiUrl('session_revoke'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ all_others: true }) })
-                .then(function (r) { return r.json(); })
-                .then(function (res) { showToast('Signed out ' + (res.revoked || 0) + ' device(s)'); openAuditAndSharesModal(); });
+                .then(savedJson)
+                .then(function (res) { showToast('Signed out ' + (res.revoked || 0) + ' device(s)'); openAuditAndSharesModal(); }).catch(notDone);
             }},
             { label: 'Cancel', role: 'cancel' }
           ]
@@ -625,8 +630,8 @@
           buttons: [
             { label: 'Turn off', role: 'danger', onClick: function () {
               fetch(apiUrl('homeos_link_off'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-                .then(function (r) { return r.json(); })
-                .then(function (res) { showToast(res.ok ? 'Sign-in from Home OS is off' : 'Failed'); openAuditAndSharesModal(); });
+                .then(savedJson)
+                .then(function () { showToast('Sign-in from Home OS is off'); openAuditAndSharesModal(); }).catch(notDone);
             }},
             { label: 'Cancel', role: 'cancel' }
           ]
@@ -667,8 +672,8 @@
             buttons: [
               { label: 'Delete', role: 'danger', onClick: function () {
                 fetch(apiUrl('token_delete'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) })
-                  .then(function (r) { return r.json(); })
-                  .then(function (res) { showToast(res.ok ? 'Token deleted' : 'Failed'); openAuditAndSharesModal(); });
+                  .then(savedJson)
+                  .then(function () { showToast('Token deleted'); openAuditAndSharesModal(); }).catch(notDone);
               }},
               { label: 'Cancel', role: 'cancel' }
             ]
@@ -680,6 +685,7 @@
       if (cpBtn) cpBtn.addEventListener('click', openChangePasswordModal);
       var rotBtn = document.getElementById('btnRotateKey');
       if (rotBtn) rotBtn.addEventListener('click', function () {
+        var toLogin = function () { location.href = '/.fancyindex/login.html?rd=' + encodeURIComponent(location.pathname); };
         showIosDialog({
           type: 'danger',
           title: 'Sign out ALL Devices & Rotate Key?',
@@ -687,8 +693,9 @@
           buttons: [
             { label: 'Sign Out All & Rotate', role: 'danger', onClick: function () {
               fetch(apiUrl('session_revoke'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rotate: true }) })
-                .then(function (r) { return r.json(); })
-                .then(function () { location.href = '/.fancyindex/login.html?rd=' + encodeURIComponent(location.pathname); });
+                .then(savedJson).then(toLogin).catch(function (e) { // signed out here in any case
+                  showIosDialog({ type: 'warn', title: 'Not completed', message: esc(e.message), buttons: [{ label: 'Sign in', role: 'primary', onClick: toLogin }] });
+                });
             }},
             { label: 'Cancel', role: 'cancel' }
           ]
@@ -704,7 +711,7 @@
           buttons: [
             { label: 'Clear All Logs', role: 'danger', onClick: function () {
               fetch(apiUrl('audit_clear'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-                .then(function () { openAuditAndSharesModal(); showToast('Audit log cleared'); });
+                .then(savedJson).then(function () { openAuditAndSharesModal(); showToast('Audit log cleared'); }).catch(notDone);
             }},
             { label: 'Cancel', role: 'cancel' }
           ]

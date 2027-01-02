@@ -174,7 +174,9 @@ func newAPIServer(c apiConfig) (*apiServer, error) {
 	if err := a.loadSecret(); err != nil {
 		return nil, fmt.Errorf("session secret: %v", err)
 	}
-	a.loadSessions()
+	if err := a.loadSessions(); err != nil {
+		return nil, fmt.Errorf("sessions: %v", err)
+	}
 	return a, nil
 }
 
@@ -368,7 +370,14 @@ func (q *apiReq) get() {
 			q.json(map[string]any{"error": "Admins only"}, 403, nil)
 		} else {
 			out := []tokenPublic{}
-			for _, t := range a.tokensLoad() {
+			a.tokMu.Lock()
+			items, err := a.tokensLoad()
+			a.tokMu.Unlock()
+			if err != nil {
+				q.json(map[string]any{"error": "The tokens cannot be read: " + diskErr(err)}, 500, nil)
+				return
+			}
+			for _, t := range items {
 				out = append(out, t.public())
 			}
 			q.json(map[string]any{"tokens": out}, 200, nil)
@@ -384,7 +393,12 @@ func (q *apiReq) get() {
 		} else if !a.isAdmin(user) {
 			q.json(map[string]any{"error": "Admins only"}, 403, nil)
 		} else {
-			q.json(a.homeosPublic(), 200, nil)
+			link, err := a.homeosPublic()
+			if err != nil {
+				q.json(map[string]any{"error": diskErr(err)}, 500, nil)
+				return
+			}
+			q.json(link, 200, nil)
 		}
 		return
 	case "/__wpro_api/auth_check":
@@ -516,7 +530,11 @@ func (q *apiReq) get() {
 			return
 		}
 		adm := a.isAdmin(user)
-		shares := a.loadShares()
+		shares, err := a.loadShares()
+		if err != nil {
+			q.json(map[string]any{"error": "The share links cannot be read: " + diskErr(err)}, 500, nil)
+			return
+		}
 		type it struct {
 			o       *omap
 			created float64
@@ -568,7 +586,8 @@ func shareTokenOf(route string) string {
 }
 
 func (q *apiReq) shareGet(token string) {
-	info, _ := q.a.loadShares().m[token].(*omap)
+	shares, _ := q.a.loadShares()
+	info, _ := shares.m[token].(*omap)
 	if info == nil || pyFloat(info.m["exp"]) < float64(time.Now().UnixNano())/1e9 {
 		q.shareGone(404, linkGone)
 		return
@@ -957,7 +976,10 @@ func (q *apiReq) post() {
 			if i := strings.LastIndexByte(sid, '.'); i >= 0 {
 				sid = sid[:i]
 			}
-			a.revokeSession(sid, "")
+			if _, err := a.revokeSession(sid, ""); err != nil {
+				q.json(notSaved(err, signedOutOnly("The device is")), 500, clearCookie)
+				return
+			}
 		}
 		q.json(map[string]any{"ok": true}, 200, clearCookie)
 		return
@@ -1014,7 +1036,8 @@ func (q *apiReq) post() {
 			tok, item, err := a.tokenCreate(user, bstr(body, "name", ""))
 			if err != nil {
 				if kindOf(err) != errValue {
-					panic(err)
+					q.json(notSaved(err, nothingChanged), 500, nil)
+					return
 				}
 				q.json(map[string]any{"ok": false, "error": err.Error()}, 400, nil)
 				return
@@ -1028,7 +1051,12 @@ func (q *apiReq) post() {
 			return
 		}
 		id := bstr(body, "id", "")
-		ok := a.tokenDelete(id)
+		ok, err := a.tokenDelete(id)
+		if err != nil {
+			a.audit(user, "TOKEN_DELETE", "/"+id, 500, ip)
+			q.json(notSaved(err, "The token may still work. Check the disk, then delete it again."), 500, nil)
+			return
+		}
 		if ok {
 			a.audit(user, "TOKEN_DELETE", "/"+id, 200, ip)
 		}
@@ -1045,14 +1073,23 @@ func (q *apiReq) post() {
 		o := newOmap()
 		o.set("ok", true)
 		if route == "/__wpro_api/homeos_link_create" {
-			code := a.homeosCreate(user)
+			code, err := a.homeosCreate(user)
+			if err != nil {
+				q.json(notSaved(err, nothingChanged), 500, nil)
+				return
+			}
 			a.audit(user, "HOMEOS_LINK_CREATE", "/", 200, ip)
 			o.set("code", code)
 		} else {
-			a.homeosOff()
+			if err := a.homeosOff(); err != nil {
+				a.audit(user, "HOMEOS_LINK_OFF", "/", 500, ip)
+				q.json(notSaved(err, "The code may still work. Check the disk, then turn it off again."), 500, nil)
+				return
+			}
 			a.audit(user, "HOMEOS_LINK_OFF", "/", 200, ip)
 		}
-		o.set("link", a.homeosPublic())
+		link, _ := a.homeosPublic()
+		o.set("link", link)
 		q.json(o, 200, nil)
 	case "/__wpro_api/change_password":
 		target := user
@@ -1108,7 +1145,7 @@ func (q *apiReq) post() {
 			}
 		}
 		if n > 0 {
-			a.saveSessions()
+			_ = a.saveSessions() // only a mark
 		}
 		a.sess.mu.Unlock()
 		q.json(map[string]any{"ok": true, "acked": n}, 200, nil)
@@ -1117,7 +1154,14 @@ func (q *apiReq) post() {
 			if !adminOnly() {
 				return
 			}
-			n := a.rotateSecret()
+			n, err := a.rotateSecret()
+			if err != nil {
+				a.audit(user, "SESSION_ROTATE", "not saved, "+strconv.Itoa(n)+" session(s) ended until a restart", 500, ip)
+				res := notSaved(err, signedOutOnly("Every device is"))
+				res["self"] = true
+				q.json(res, 500, clearCookie)
+				return
+			}
 			a.audit(user, "SESSION_ROTATE", "signing key rotated, "+strconv.Itoa(n)+" session(s) ended", 200, ip)
 			o := newOmap()
 			o.set("ok", true)
@@ -1127,13 +1171,28 @@ func (q *apiReq) post() {
 			return
 		}
 		if body.truthy("all_others", false) {
-			n := a.revokeOthers(q.sid, only)
+			n, err := a.revokeOthers(q.sid, only)
+			if err != nil {
+				a.audit(user, "SESSION_REVOKE", "all other devices ("+strconv.Itoa(n)+"), not saved", 500, ip)
+				q.json(notSaved(err, signedOutOnly("The other devices are")), 500, nil)
+				return
+			}
 			a.audit(user, "SESSION_REVOKE", "all other devices ("+strconv.Itoa(n)+")", 200, ip)
 			q.json(map[string]any{"ok": true, "revoked": n}, 200, nil)
 			return
 		}
 		sid := bstr(body, "sid", "")
-		if a.revokeSession(sid, only) {
+		found, err := a.revokeSession(sid, only)
+		if err != nil {
+			a.audit(user, "SESSION_REVOKE", "device "+truncRunes(sid, 6)+", not saved", 500, ip)
+			var extra map[string]string
+			if sid == q.sid {
+				extra = clearCookie
+			}
+			q.json(notSaved(err, signedOutOnly("The device is")), 500, extra)
+			return
+		}
+		if found {
 			a.audit(user, "SESSION_REVOKE", "device "+truncRunes(sid, 6), 200, ip)
 			self := sid == q.sid
 			var extra map[string]string
@@ -1283,7 +1342,10 @@ func (q *apiReq) changePassword(user string, body *omap) {
 		q.json(map[string]any{"ok": false, "error": "Could not change the password"}, 500, nil)
 		return
 	}
-	revoked := a.revokeOthers(q.sid, user)
+	revoked, err := a.revokeOthers(q.sid, user)
+	if err != nil {
+		warnings = append(warnings, "The other devices are signed out now, but this could not be saved ("+diskErr(err)+"): they could be signed in again after a restart")
+	}
 	a.audit(user, "PASSWORD_CHANGE", "other devices signed out: "+strconv.Itoa(revoked), 200, ip)
 	// OMNI_PASS only applies when its value changes, so it no longer overrides this password; scrub it from compose
 	// (quietly, as before: the container log already said so at start)
@@ -1419,7 +1481,7 @@ func (q *apiReq) shareCreate(user string, adm bool, body *omap) {
 	if bstr(body, "action", "create") == "revoke" {
 		tok := bstr(body, "token", "")
 		a.shareMu.Lock()
-		shares := a.loadSharesLocked()
+		shares, err := a.loadSharesLocked()
 		if ex, _ := shares.m[tok].(*omap); ex != nil && !adm {
 			if ow, isStr := ex.m["owner"].(string); !isStr || ow != user {
 				a.shareMu.Unlock()
@@ -1427,9 +1489,16 @@ func (q *apiReq) shareCreate(user string, adm bool, body *omap) {
 				return
 			}
 		}
-		shares.del(tok)
-		a.saveSharesLocked(shares)
+		if err == nil {
+			shares.del(tok)
+			err = a.saveSharesLocked(shares)
+		}
 		a.shareMu.Unlock()
+		if err != nil {
+			a.audit(user, "SHARE_REVOKE", maskLink("/s/"+tok), 500, ip)
+			q.json(notSaved(err, "The link may still work. Check the disk, then revoke it again."), 500, nil)
+			return
+		}
 		a.audit(user, "SHARE_REVOKE", maskLink("/s/"+tok), 200, ip)
 		q.json(map[string]any{"ok": true}, 200, nil)
 		return
@@ -1487,7 +1556,12 @@ func (q *apiReq) shareCreate(user string, adm bool, body *omap) {
 		entry.set("pw_hash", h)
 	}
 	a.shareMu.Lock()
-	shares := a.loadSharesLocked()
+	shares, err := a.loadSharesLocked()
+	if err != nil {
+		a.shareMu.Unlock()
+		q.json(notSaved(err, nothingChanged), 500, nil)
+		return
+	}
 	live := 0
 	for _, v := range shares.m {
 		if e, _ := v.(*omap); e != nil && e.m["owner"] == any(user) {
@@ -1500,8 +1574,12 @@ func (q *apiReq) shareCreate(user string, adm bool, body *omap) {
 		return
 	}
 	shares.set(token, entry)
-	a.saveSharesLocked(shares)
+	err = a.saveSharesLocked(shares)
 	a.shareMu.Unlock()
+	if err != nil {
+		q.json(notSaved(err, nothingChanged), 500, nil)
+		return
+	}
 	a.audit(user, "SHARE_CREATE", relPath, 200, ip)
 	o := newOmap()
 	o.set("ok", true)

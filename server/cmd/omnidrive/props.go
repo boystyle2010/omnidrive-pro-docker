@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"golang.org/x/net/webdav"
 )
@@ -22,6 +24,8 @@ type propStore struct {
 	file string
 	root string
 	m    map[string]map[xml.Name]webdav.Property
+
+	broken error // the file is there but cannot be read: it is not written over
 }
 
 type savedProp struct {
@@ -70,13 +74,13 @@ func newPropStore(file, root string) *propStore {
 	if file == "" {
 		return ps
 	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return ps
-	}
 	var saved map[string][]savedProp
-	if err := json.Unmarshal(data, &saved); err != nil {
-		log.Printf("props: %s unreadable, starting empty: %v", file, err)
+	damaged, err := readState(file, func(b []byte) error { return json.Unmarshal(b, &saved) })
+	if err != nil {
+		log.Printf("props: %v: no property can be changed until the next start", err)
+		ps.broken = err
+	}
+	if damaged || err != nil {
 		return ps
 	}
 	for p, list := range saved {
@@ -94,9 +98,13 @@ func newPropStore(file, root string) *propStore {
 }
 
 // save writes the whole store (called with mu held): temporary file + rename, never half written.
-func (ps *propStore) save() {
+// No fsync: Explorer sets properties for every file it uploads. A power cut can cost them, never an account or a right.
+func (ps *propStore) save() error {
 	if ps.file == "" {
-		return
+		return nil
+	}
+	if ps.broken != nil {
+		return ps.broken
 	}
 	out := make(map[string][]savedProp, len(ps.m))
 	for p, props := range ps.m {
@@ -108,11 +116,13 @@ func (ps *propStore) save() {
 	tmp := ps.file + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		log.Printf("props: %v", err)
-		return
+		return err
 	}
 	if err := os.Rename(tmp, ps.file); err != nil {
 		log.Printf("props: %v", err)
+		return err
 	}
+	return nil
 }
 
 func propKey(name string) string { return path.Clean("/" + name) }
@@ -170,12 +180,23 @@ func (ps *propStore) patch(name string, patches []webdav.Proppatch) ([]webdav.Pr
 			return failAll(patches, http.StatusInsufficientStorage), nil
 		}
 	}
+	old, had := ps.m[key]
 	if len(props) == 0 {
 		delete(ps.m, key)
 	} else {
 		ps.m[key] = props
 	}
-	ps.save()
+	if err := ps.save(); err != nil {
+		delete(ps.m, key)
+		if had {
+			ps.m[key] = old
+		}
+		code := http.StatusInternalServerError
+		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+			code = http.StatusInsufficientStorage
+		}
+		return failAll(patches, code), nil
+	}
 	return []webdav.Propstat{st}, nil
 }
 
@@ -230,7 +251,7 @@ func (ps *propStore) moved(oldName, newName string) {
 		changed = true
 	}
 	if changed {
-		ps.save()
+		_ = ps.save()
 	}
 }
 
@@ -268,7 +289,7 @@ func (ps *propStore) copied(oldName, newName string, shallow bool) {
 		changed = true
 	}
 	if changed {
-		ps.save()
+		_ = ps.save()
 	}
 }
 
@@ -284,6 +305,6 @@ func (ps *propStore) removed(name string) {
 		}
 	}
 	if changed {
-		ps.save()
+		_ = ps.save()
 	}
 }

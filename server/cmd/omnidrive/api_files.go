@@ -68,39 +68,48 @@ func pyFloat(v any) float64 {
 }
 
 // loadShares: the live links (expired / used up ones are dropped from the file).
-func (a *apiServer) loadShares() *omap {
+func (a *apiServer) loadShares() (*omap, error) {
 	a.shareMu.Lock()
 	defer a.shareMu.Unlock()
 	return a.loadSharesLocked()
 }
 
-func (a *apiServer) loadSharesLocked() *omap {
-	b, err := os.ReadFile(a.sharesFile())
-	if err != nil {
-		return newOmap()
-	}
-	v, err := decodeOrdered(b)
-	data, ok := v.(*omap)
-	if err != nil || !ok {
-		return newOmap()
-	}
+// loadSharesLocked never returns nil; with an error nothing may be saved.
+func (a *apiServer) loadSharesLocked() (*omap, error) {
+	clean, total := newOmap(), 0
 	t := float64(time.Now().UnixNano()) / 1e9
-	clean := newOmap()
-	for _, k := range data.keys {
-		if e, ok := data.m[k].(*omap); ok && shareAlive(e, t) {
-			clean.set(k, e)
-		} else if !ok {
-			return newOmap() // Python: v.get on a non-object fails and the whole load gives {}
+	damaged, err := a.readState(a.sharesFile(), func(b []byte) error {
+		v, err := decodeOrdered(b)
+		if err != nil {
+			return err
 		}
+		data, ok := v.(*omap)
+		if !ok {
+			return errShape
+		}
+		for _, k := range data.keys {
+			e, ok := data.m[k].(*omap)
+			if !ok {
+				return errShape
+			}
+			if shareAlive(e, t) {
+				clean.set(k, e)
+			}
+		}
+		total = len(data.keys)
+		return nil
+	})
+	if damaged || err != nil {
+		return newOmap(), err
 	}
-	if len(clean.keys) != len(data.keys) {
-		a.saveSharesLocked(clean)
+	if len(clean.keys) != total {
+		_ = a.saveSharesLocked(clean) // they are checked again at every use
 	}
-	return clean
+	return clean, nil
 }
 
-func (a *apiServer) saveSharesLocked(d *omap) {
-	_ = writeFileAtomic(a.sharesFile(), pyDumpIndent2(d), 0o600)
+func (a *apiServer) saveSharesLocked(d *omap) error {
+	return writeFileAtomic(a.sharesFile(), pyDumpIndent2(d), 0o600)
 }
 
 func hashSharePw(password, salt string) (string, string) {
@@ -126,7 +135,7 @@ func checkSharePw(info *omap, password string) bool {
 func (a *apiServer) consumeShareUse(token string) bool {
 	a.shareMu.Lock()
 	defer a.shareMu.Unlock()
-	data := a.loadSharesLocked()
+	data, _ := a.loadSharesLocked()
 	info, _ := data.m[token].(*omap)
 	if info == nil {
 		return false
@@ -137,7 +146,10 @@ func (a *apiServer) consumeShareUse(token string) bool {
 		return false
 	}
 	info.set("uses", json.Number(strconv.FormatInt(uses+1, 10)))
-	a.saveSharesLocked(data)
+	if err := a.saveSharesLocked(data); err != nil {
+		log.Printf("share links: use not counted: %v", err)
+		return mu <= 0 // a link for 3 downloads must not work for ever because the disk is full
+	}
 	return true
 }
 
@@ -948,7 +960,11 @@ func (a *apiServer) changeUserPassword(username, newPw string) (bool, []string) 
 		}
 		return true, a.setSystemPasswords(username, newPw, crypt, userIsAdmin, a.config())
 	}
-	cfg := a.freshConfig()
+	cfg, err := a.freshConfig()
+	if err != nil {
+		a.cfgMu.Unlock()
+		return false, []string{err.Error()}
+	}
 	var target *omap
 	for _, u := range objList(cfg, "users") {
 		if n, ok := u.m["username"].(string); ok && n == username {
@@ -963,7 +979,7 @@ func (a *apiServer) changeUserPassword(username, newPw string) (bool, []string) 
 	target.set("password_hash", makePwHash(newPw))
 	target.set("crypt_hash", crypt)
 	target.del("password")
-	err := a.saveConfig(cfg)
+	err = a.saveConfig(cfg)
 	a.cfgMu.Unlock()
 	if err != nil {
 		return false, []string{err.Error()}
@@ -1105,7 +1121,11 @@ func (a *apiServer) applyShareChange(name string, enabled, readOnly bool) (bool,
 		return false, "Unknown folder"
 	}
 	a.cfgMu.Lock()
-	cfg := a.freshConfig()
+	cfg, err := a.freshConfig()
+	if err != nil {
+		a.cfgMu.Unlock()
+		return false, err.Error()
+	}
 	sv, ok := cfg.get("shares")
 	arr, isArr := sv.([]any)
 	if !ok || !isArr {
@@ -1146,7 +1166,7 @@ func (a *apiServer) applyShareChange(name string, enabled, readOnly bool) (bool,
 		}
 		return false, "This folder cannot be shared: " + why
 	}
-	err := a.saveConfig(cfg)
+	err = a.saveConfig(cfg)
 	a.cfgMu.Unlock()
 	if err != nil {
 		return false, err.Error()

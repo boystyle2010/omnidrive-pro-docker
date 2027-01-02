@@ -5,6 +5,7 @@ package main
 // tokens and the signed "Sign-in from Home OS" tickets.
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -14,7 +15,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"hash"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -62,52 +65,70 @@ type sessionStore struct {
 	secret []byte
 	order  []string
 	m      map[string]*session
+
+	newKey  bool // secret is not in its file yet
+	unsaved bool // the files are older than the memory
 }
 
 func (a *apiServer) secretFile() string   { return filepath.Join(a.c.DataDir, "session.secret") }
 func (a *apiServer) sessionsFile() string { return filepath.Join(a.c.DataDir, "sessions.json") }
 
+// loadSecret: a damaged key (empty, cut, zeros) is replaced, which signs everyone out. Signing with it would let anyone
+// make a good signature.
 func (a *apiServer) loadSecret() error {
 	f := a.secretFile()
-	if _, err := os.Stat(f); err != nil {
-		if err := os.WriteFile(f, []byte(tokenHex(32)), 0o600); err != nil {
-			return err
+	_, err := a.readState(f, func(b []byte) error {
+		a.sess.secret = []byte(strings.TrimSpace(string(b)))
+		if len(a.sess.secret) < 32 || bytes.ContainsFunc(a.sess.secret, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			a.sess.secret = nil
+			return errShape
 		}
-	}
-	_ = os.Chmod(f, 0o600)
-	b, err := os.ReadFile(f)
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	a.sess.secret = []byte(strings.TrimSpace(string(b)))
+	if a.sess.secret != nil {
+		_ = os.Chmod(f, 0o600)
+		return nil
+	}
+	nw := tokenHex(32)
+	if err := writeFileAtomic(f, []byte(nw), 0o600); err != nil {
+		return err
+	}
+	a.sess.secret = []byte(nw)
 	return nil
 }
 
-func (a *apiServer) loadSessions() {
+func (a *apiServer) loadSessions() error {
 	a.sess.m, a.sess.order = map[string]*session{}, nil
-	data, err := os.ReadFile(a.sessionsFile())
-	if err != nil {
-		return
-	}
-	v, err := decodeOrdered(data)
-	o, ok := v.(*omap)
-	if err != nil || !ok {
-		return
-	}
-	t := now()
-	for _, k := range o.keys {
-		raw, _ := json.Marshal(o.m[k])
-		var s session
-		if json.Unmarshal(raw, &s) != nil || s.Exp <= t {
-			continue
+	_, err := a.readState(a.sessionsFile(), func(data []byte) error {
+		v, err := decodeOrdered(data)
+		if err != nil {
+			return err
 		}
-		a.sess.m[k] = &s
-		a.sess.order = append(a.sess.order, k)
-	}
+		o, ok := v.(*omap)
+		if !ok {
+			return errShape
+		}
+		t := now()
+		for _, k := range o.keys {
+			raw, _ := json.Marshal(o.m[k])
+			var s session
+			if json.Unmarshal(raw, &s) != nil || s.Exp <= t {
+				continue
+			}
+			a.sess.m[k] = &s
+			a.sess.order = append(a.sess.order, k)
+		}
+		return nil
+	})
+	return err
 }
 
-// saveSessions: call with sess.mu held.
-func (a *apiServer) saveSessions() {
+// saveSessions: call with sess.mu held. What is in memory counts while the API runs; when it cannot be saved, a session
+// that was ended would come back with the next start, so it is tried again (saveAgain) and the caller may have to say so.
+func (a *apiServer) saveSessions() error {
 	o := newOmap()
 	for _, k := range a.sess.order {
 		if s, ok := a.sess.m[k]; ok {
@@ -115,7 +136,24 @@ func (a *apiServer) saveSessions() {
 		}
 	}
 	b, _ := o.MarshalJSON()
-	_ = writeFileAtomic(a.sessionsFile(), b, 0o600)
+	err := writeFileAtomic(a.sessionsFile(), b, 0o600)
+	if a.sess.newKey { // also when the list failed: a new key alone ends every session too
+		kerr := writeFileAtomic(a.secretFile(), a.sess.secret, 0o600)
+		a.sess.newKey = kerr != nil
+		err = errors.Join(err, kerr)
+	}
+	if a.sess.unsaved = err != nil; err != nil {
+		log.Printf("sessions: not saved: %v", err)
+	}
+	return err
+}
+
+func (a *apiServer) saveAgain() {
+	a.sess.mu.Lock()
+	defer a.sess.mu.Unlock()
+	if a.sess.unsaved {
+		_ = a.saveSessions()
+	}
 }
 
 func (a *apiServer) dropSession(sid string) {
@@ -141,8 +179,9 @@ func (a *apiServer) isNewDevice(user, ua string) bool {
 	fp := hex.EncodeToString(sum[:])[:20]
 	file := filepath.Join(a.c.DataDir, "known_devices.json")
 	var known []string
-	if b, err := os.ReadFile(file); err == nil {
-		_ = json.Unmarshal(b, &known)
+	damaged, err := a.readState(file, func(b []byte) error { return json.Unmarshal(b, &known) })
+	if damaged || err != nil { // unknown: better one warning too many
+		known = nil
 	}
 	has := false
 	for _, k := range known {
@@ -151,8 +190,8 @@ func (a *apiServer) isNewDevice(user, ua string) bool {
 			break
 		}
 	}
-	isNew := len(known) > 0 && !has
-	if !has {
+	isNew := (len(known) > 0 || damaged || err != nil) && !has
+	if !has && err == nil {
 		known = append(known, fp)
 		if len(known) > 300 {
 			known = known[len(known)-300:]
@@ -187,7 +226,7 @@ func (a *apiServer) createSession(user string, ttl int64, ip, ua, via string) st
 	}
 	a.sess.m[sid] = s
 	a.sess.order = append(a.sess.order, sid)
-	a.saveSessions()
+	_ = a.saveSessions() // not saved: this device signs in again after a restart
 	return sid + "." + a.sessSign(sid)
 }
 
@@ -211,16 +250,13 @@ func (a *apiServer) dropOldest(user string, keep int) {
 	}
 }
 
-func (a *apiServer) rotateSecret() int {
+func (a *apiServer) rotateSecret() (int, error) {
 	a.sess.mu.Lock()
 	defer a.sess.mu.Unlock()
-	nw := tokenHex(32)
-	_ = writeFileAtomic(a.secretFile(), []byte(nw), 0o600)
-	a.sess.secret = []byte(nw)
+	a.sess.secret, a.sess.newKey = []byte(tokenHex(32)), true
 	n := len(a.sess.m)
 	a.sess.m, a.sess.order = map[string]*session{}, nil
-	a.saveSessions()
-	return n
+	return n, a.saveSessions()
 }
 
 // verifySession returns the user and session id of a good cookie value.
@@ -245,24 +281,24 @@ func (a *apiServer) verifySession(token, ip string) (string, string) {
 		if ip != "" {
 			s.LastIP = ip
 		}
-		a.saveSessions()
+		_ = a.saveSessions()
 	}
 	return s.User, sid
 }
 
-func (a *apiServer) revokeSession(sid, onlyUser string) bool {
+// revokeSession: err = ended now, but not saved.
+func (a *apiServer) revokeSession(sid, onlyUser string) (bool, error) {
 	a.sess.mu.Lock()
 	defer a.sess.mu.Unlock()
 	s := a.sess.m[sid]
 	if s == nil || (onlyUser != "" && s.User != onlyUser) {
-		return false
+		return false, nil
 	}
 	a.dropSession(sid)
-	a.saveSessions()
-	return true
+	return true, a.saveSessions()
 }
 
-func (a *apiServer) revokeOthers(keep, onlyUser string) int {
+func (a *apiServer) revokeOthers(keep, onlyUser string) (int, error) {
 	a.sess.mu.Lock()
 	defer a.sess.mu.Unlock()
 	n := 0
@@ -272,10 +308,10 @@ func (a *apiServer) revokeOthers(keep, onlyUser string) int {
 			n++
 		}
 	}
-	if n > 0 {
-		a.saveSessions()
+	if n == 0 && !a.sess.unsaved {
+		return 0, nil
 	}
-	return n
+	return n, a.saveSessions()
 }
 
 type sessionOut struct {
@@ -371,11 +407,13 @@ func pbkdf2CheckRaw(stored, password string) bool {
 	return hmac.Equal([]byte(hex.EncodeToString(key)), []byte(parts[3]))
 }
 
+var pwRounds = 600000 // tests use fewer
+
 func makePwHash(pw string) string {
 	salt := make([]byte, 16)
 	_, _ = rand.Read(salt)
-	key, _ := pbkdf2.Key(sha512.New, pw, salt, 600000, 64)
-	return "pbkdf2_sha512$600000$" + hex.EncodeToString(salt) + "$" + hex.EncodeToString(key)
+	key, _ := pbkdf2.Key(sha512.New, pw, salt, pwRounds, 64)
+	return "pbkdf2_sha512$" + strconv.Itoa(pwRounds) + "$" + hex.EncodeToString(salt) + "$" + hex.EncodeToString(key)
 }
 
 func (a *apiServer) verifyCredentials(username, password string) bool {
@@ -461,16 +499,14 @@ func (t apiToken) public() tokenPublic {
 
 func (a *apiServer) tokensFile() string { return filepath.Join(a.c.DataDir, "api_tokens.json") }
 
-func (a *apiServer) tokensLoad() []apiToken {
-	b, err := os.ReadFile(a.tokensFile())
-	if err != nil {
-		return []apiToken{}
+// tokensLoad: tokMu held.
+func (a *apiServer) tokensLoad() ([]apiToken, error) {
+	items := []apiToken{}
+	damaged, err := a.readState(a.tokensFile(), func(b []byte) error { return json.Unmarshal(b, &items) })
+	if damaged || err != nil || items == nil {
+		items = []apiToken{}
 	}
-	var items []apiToken
-	if json.Unmarshal(b, &items) != nil || items == nil {
-		return []apiToken{}
-	}
-	return items
+	return items, err
 }
 
 func (a *apiServer) tokensSave(items []apiToken) error {
@@ -487,7 +523,10 @@ func (a *apiServer) tokenCreate(owner, name string) (string, apiToken, error) {
 	tok := "odp_" + tokenHex(24)
 	a.tokMu.Lock()
 	defer a.tokMu.Unlock()
-	items := a.tokensLoad()
+	items, err := a.tokensLoad()
+	if err != nil {
+		return "", apiToken{}, err
+	}
 	if len(items) >= 20 {
 		return "", apiToken{}, valueErr("Too many tokens (max 20)")
 	}
@@ -499,10 +538,13 @@ func (a *apiServer) tokenCreate(owner, name string) (string, apiToken, error) {
 	return tok, item, nil
 }
 
-func (a *apiServer) tokenDelete(id string) bool {
+func (a *apiServer) tokenDelete(id string) (bool, error) {
 	a.tokMu.Lock()
 	defer a.tokMu.Unlock()
-	items := a.tokensLoad()
+	items, err := a.tokensLoad()
+	if err != nil {
+		return false, err
+	}
 	left := items[:0:0]
 	for _, t := range items {
 		if t.ID != id {
@@ -510,10 +552,9 @@ func (a *apiServer) tokenDelete(id string) bool {
 		}
 	}
 	if len(left) == len(items) {
-		return false
+		return false, nil
 	}
-	_ = a.tokensSave(left)
-	return true
+	return true, a.tokensSave(left)
 }
 
 func (a *apiServer) tokenLookup(tok, ip string) string {
@@ -523,7 +564,7 @@ func (a *apiServer) tokenLookup(tok, ip string) string {
 	h := tokenHash(tok)
 	a.tokMu.Lock()
 	defer a.tokMu.Unlock()
-	items := a.tokensLoad()
+	items, _ := a.tokensLoad()
 	for i, t := range items {
 		if eqStr(t.Hash, h) {
 			owner := t.User
@@ -554,12 +595,14 @@ type homeosLink struct {
 
 func (a *apiServer) homeosFile() string { return filepath.Join(a.c.DataDir, "homeos_link.json") }
 
-func (a *apiServer) homeosLoad() homeosLink {
+// homeosLoad: hosMu held.
+func (a *apiServer) homeosLoad() (homeosLink, error) {
 	var d homeosLink
-	if b, err := os.ReadFile(a.homeosFile()); err == nil {
-		_ = json.Unmarshal(b, &d)
+	damaged, err := a.readState(a.homeosFile(), func(b []byte) error { return json.Unmarshal(b, &d) })
+	if damaged || err != nil {
+		return homeosLink{}, err
 	}
-	return d
+	return d, nil
 }
 
 type homeosPublic struct {
@@ -568,23 +611,27 @@ type homeosPublic struct {
 	Created int64  `json:"created"`
 }
 
-func (a *apiServer) homeosPublic() homeosPublic {
-	d := a.homeosLoad()
-	return homeosPublic{d.Secret != "", d.Account, d.Created}
+func (a *apiServer) homeosPublic() (homeosPublic, error) {
+	a.hosMu.Lock()
+	defer a.hosMu.Unlock()
+	d, err := a.homeosLoad()
+	return homeosPublic{d.Secret != "", d.Account, d.Created}, err
 }
 
-func (a *apiServer) homeosCreate(account string) string {
+func (a *apiServer) homeosCreate(account string) (string, error) {
 	code := "hos_" + tokenURLSafe(32)
 	a.hosMu.Lock()
-	_ = writeFileAtomic(a.homeosFile(), pyJSON(homeosLink{code, account, now()}), 0o600)
-	a.hosMu.Unlock()
-	return code
+	defer a.hosMu.Unlock()
+	return code, writeFileAtomic(a.homeosFile(), pyJSON(homeosLink{code, account, now()}), 0o600)
 }
 
-func (a *apiServer) homeosOff() {
+func (a *apiServer) homeosOff() error {
 	a.hosMu.Lock()
-	_ = os.Remove(a.homeosFile())
-	a.hosMu.Unlock()
+	defer a.hosMu.Unlock()
+	if err := os.Remove(a.homeosFile()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return syncDir(a.c.DataDir)
 }
 
 func b64urlDec(s string) ([]byte, error) {
@@ -593,7 +640,9 @@ func b64urlDec(s string) ([]byte, error) {
 
 // homeosTicketCheck returns the account for a good ticket, else the reason ("sig" = wrong signature).
 func (a *apiServer) homeosTicketCheck(ticket string) (string, string) {
-	d := a.homeosLoad()
+	a.hosMu.Lock()
+	d, _ := a.homeosLoad()
+	a.hosMu.Unlock()
 	if d.Secret == "" || d.Account == "" {
 		return "", "off"
 	}

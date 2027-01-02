@@ -186,7 +186,8 @@ func zipStatus(err error) int {
 func (q *apiReq) sharePost(route string) {
 	a := q.a
 	token := shareTokenOf(route)
-	info, _ := a.loadShares().m[token].(*omap)
+	shares, _ := a.loadShares()
+	info, _ := shares.m[token].(*omap)
 	if info == nil {
 		q.shareGone(404, linkGone)
 		return

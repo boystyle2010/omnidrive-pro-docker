@@ -238,6 +238,17 @@
     danger: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>'
   };
 
+  // A change is only reported as done when the server says so (it may not have been able to save it).
+  function savedJson(r) {
+    return r.json().catch(function () { return {}; }).then(function (res) {
+      if (!r.ok || !res.ok) throw new Error(res.error || 'The server answered ' + r.status);
+      return res;
+    });
+  }
+  function notDone(e) {
+    showIosDialog({ type: 'warn', title: 'Not completed', message: esc((e && e.message) || 'Network error'), buttons: [{ label: 'OK', role: 'cancel' }] });
+  }
+
   function showIosDialog(opts) {
     var type = opts.type || 'info';
     iosDlgIcon.className = 'ios-dlg-ic' + (type === 'danger' ? ' danger' : (type === 'warn' ? ' warn' : ''));
@@ -1058,7 +1069,7 @@
         buttons: [
           { label: 'Revoke Link', role: 'danger', onClick: function () {
             fetch(apiUrl('share'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revoke', token: tok }) })
-              .then(function () { showToast('Share link revoked'); openAuditAndSharesModal(); });
+              .then(savedJson).then(function () { showToast('Share link revoked'); openAuditAndSharesModal(); }).catch(notDone);
           }},
           { label: 'Cancel', role: 'cancel' }
         ]
@@ -1827,6 +1838,8 @@
   X.renderMarkdownSafe = renderMarkdownSafe;
   X.showIosDialog = showIosDialog;
   X.showToast = showToast;
+  X.savedJson = savedJson;
+  X.notDone = notDone;
   X.copyText = copyText;
   X.startBackgroundAudio = startBackgroundAudio;
   X.suiteBody = suiteBody;

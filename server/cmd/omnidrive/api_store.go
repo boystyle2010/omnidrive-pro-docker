@@ -106,7 +106,13 @@ func (a *apiServer) config() *omap {
 		return newOmap()
 	}
 	if a.c.UsersFile != "" {
-		o = a.overlayUsers(o)
+		var err error
+		if o, err = a.overlayUsers(o); err != nil {
+			log.Printf("users.json: %v: nobody can sign in", err)
+			if !errors.Is(err, errShape) && !os.IsNotExist(err) {
+				return o // a disk error: read again next time
+			}
+		}
 	}
 	a.cfg.key, a.cfg.value = key, o
 	return o
@@ -120,17 +126,18 @@ func statKey(st os.FileInfo) string {
 	return key
 }
 
-// freshConfig reads options.json again for an edit (without users.json in the add-on) (the cached copy is shared and never changed in place).
-func (a *apiServer) freshConfig() *omap {
+// freshConfig reads options.json again for an edit (without users.json in the add-on) (the cached copy is shared and never
+// changed in place). An unreadable file is an error: saving an edit of "nothing" would write over every account and share.
+func (a *apiServer) freshConfig() (*omap, error) {
 	data, err := os.ReadFile(a.c.ConfigPath)
 	if err != nil {
-		return newOmap()
+		return nil, errors.New("the configuration cannot be read: " + diskErr(err))
 	}
 	v, err := decodeOrdered(data)
 	if o, ok := v.(*omap); ok && err == nil {
-		return o
+		return o, nil
 	}
-	return newOmap()
+	return nil, errors.New("the configuration file is damaged")
 }
 
 func (a *apiServer) saveConfig(cfg *omap) error {
@@ -513,16 +520,6 @@ func listNames(dir string) []string {
 	return out
 }
 
-// writeFileAtomic: temp file + rename, mode set before the rename (json.dump + os.replace in the Python API).
-func writeFileAtomic(name string, data []byte, mode os.FileMode) error {
-	tmp := name + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	_ = os.Chmod(tmp, mode)
-	return os.Rename(tmp, name)
-}
-
 // pyJSON is json.dumps(v) with Python's default separators (", " and ": "); used for small state files.
 func pyJSON(v any) []byte {
 	b, _ := json.Marshal(v)
@@ -596,12 +593,14 @@ func (a *apiServer) auditRotate() {
 	_ = os.Truncate(a.auditFile(), 0)
 }
 
-// auditLoop: file requests are logged by the web server, so the size is also checked without any API entry.
+// auditLoop: file requests are logged by the web server, so the size is also checked without any API entry. Sessions that
+// could not be saved are tried again too.
 func (a *apiServer) auditLoop() {
 	for range time.Tick(time.Minute) {
 		a.auditMu.Lock()
 		a.auditRotate()
 		a.auditMu.Unlock()
+		a.saveAgain()
 	}
 }
 
