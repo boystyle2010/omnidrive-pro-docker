@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/webdav"
 )
@@ -38,7 +39,7 @@ import (
 const (
 	maxPropfindBody  = 64 << 10
 	maxPropfindNames = 200
-	maxPropfindText  = 8 << 10 // all names with their namespaces
+	maxPropfindText  = 8 << 10 // all names with their namespaces, as the answer has them (escaped)
 )
 
 // limitPropfind reads the body of a PROPFIND and refuses (status, else 0) one that asks for too much. A name asked for
@@ -56,8 +57,11 @@ func limitPropfind(w http.ResponseWriter, r *http.Request) int {
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	seen := map[xml.Name]bool{}
-	elements, names, text, depth, twice := 0, 0, 0, 0, false
+	var kept []byte // the body without the repeated names, once there is one: cut out, so nothing has to be written anew
+	from, cut := 0, -1
+	elements, names, text, depth := 0, 0, 0, 0
 	for d := xml.NewDecoder(bytes.NewReader(body)); ; {
+		at := int(d.InputOffset())
 		tok, err := d.Token()
 		if err == io.EOF && elements == 0 {
 			return 0 // nothing in it: x/net's answer
@@ -68,7 +72,7 @@ func limitPropfind(w http.ResponseWriter, r *http.Request) int {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			elements++
-			text += len(t.Name.Space) + len(t.Name.Local)
+			text += escapedLen(t.Name.Space) + escapedLen(t.Name.Local)
 			if depth++; depth >= 3 {
 				names++
 			}
@@ -76,30 +80,24 @@ func limitPropfind(w http.ResponseWriter, r *http.Request) int {
 				return http.StatusRequestEntityTooLarge
 			}
 			if depth == 3 {
-				twice = twice || seen[t.Name]
+				if seen[t.Name] {
+					cut = at
+				}
 				seen[t.Name] = true
 			}
 		case xml.EndElement:
+			if depth == 3 && cut >= 0 {
+				kept = append(kept, body[from:cut]...)
+				from, cut = int(d.InputOffset()), -1
+			}
 			depth--
 		}
 		if elements > 0 && depth == 0 {
 			break // x/net does not read on either
 		}
 	}
-	if twice {
-		names, ok := parsePropfind(body)
-		if !ok {
-			return http.StatusBadRequest // an unusual request, and names twice
-		}
-		b := []byte(`<propfind xmlns="DAV:"><prop>`)
-		for _, n := range names {
-			b = append(b, '<')
-			b = append(b, n.local...)
-			b = append(b, ` xmlns="`...)
-			b = append(b, n.space...)
-			b = append(b, `"/>`...)
-		}
-		r.Body = io.NopCloser(bytes.NewReader(append(b, `</prop></propfind>`...)))
+	if from > 0 {
+		r.Body = io.NopCloser(bytes.NewReader(append(kept, body[from:]...)))
 	}
 	return 0
 }
@@ -173,6 +171,25 @@ func parsePropfind(body []byte) (names []pfName, ok bool) {
 		return nil, true
 	}
 	return names, true
+}
+
+// escapedLen: the length of s as XML text (xml.EscapeText).
+func escapedLen(s string) int {
+	n := 0
+	for _, r := range s {
+		switch r {
+		case '"', '\'', '&', '\t', '\n', '\r':
+			n += 5
+		case '<', '>':
+			n += 4
+		default:
+			if r < 0x20 || r == 0xFFFE || r == 0xFFFF {
+				r = utf8.RuneError // what XML cannot hold is written as U+FFFD
+			}
+			n += utf8.RuneLen(r)
+		}
+	}
+	return n
 }
 
 // safeNS: a namespace written back as xmlns="..." without escaping (all real ones are URIs like this).

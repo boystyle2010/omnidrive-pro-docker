@@ -39,10 +39,11 @@ const (
 
 var maxStoreBytes = 16 << 20 // everything: the store is kept in memory and written whole at every change
 
+// propBytes: how much an answer to allprop has of these properties (and about what they take in the store).
 func propBytes(path string, props map[xml.Name]webdav.Property) int {
 	n := 0
 	for k, p := range props {
-		n += len(path) + len(k.Space) + len(k.Local) + len(p.Lang) + len(p.InnerXML)
+		n += len(path) + escapedLen(k.Space) + 2*escapedLen(k.Local) + escapedLen(p.Lang) + len(p.InnerXML) + 32 // the tags
 	}
 	return n
 }
@@ -143,7 +144,7 @@ func (ps *propStore) patch(name string, patches []webdav.Proppatch) ([]webdav.Pr
 	for k, v := range ps.m[key] {
 		props[k] = v
 	}
-	before := propBytes(key, props)
+	before, count := propBytes(key, props), len(props)
 	st := webdav.Propstat{Status: http.StatusOK}
 	for _, pp := range patches {
 		for _, p := range pp.Props {
@@ -155,8 +156,12 @@ func (ps *propStore) patch(name string, patches []webdav.Proppatch) ([]webdav.Pr
 			st.Props = append(st.Props, webdav.Property{XMLName: p.XMLName})
 		}
 	}
-	if after := propBytes(key, props); after > before { // removing always works
-		full := after > maxPathBytes || len(props) > maxPathProps
+	// Removing always works. The number has its own check: removing one large property does not make room for 5000 small ones.
+	if len(props) > count && len(props) > maxPathProps {
+		return failAll(patches, http.StatusInsufficientStorage), nil
+	}
+	if after := propBytes(key, props); after > before {
+		full := after > maxPathBytes
 		if grow := after - before; !full && ps.total()+grow > maxStoreBytes {
 			ps.prune()
 			full = ps.total()+grow > maxStoreBytes

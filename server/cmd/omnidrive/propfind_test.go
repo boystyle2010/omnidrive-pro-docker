@@ -402,8 +402,8 @@ func TestPropfindLimits(t *testing.T) {
 		{"a long namespace", `<D:propfind xmlns:D="DAV:" xmlns:x="` + long + `"><D:prop><x:a/></D:prop></D:propfind>`, 413},
 		{"a namespace of 100 bytes, 150 names", `<D:propfind xmlns:D="DAV:" xmlns:x="` + long[:100] + `"><D:prop>` + strings.ReplaceAll(ok.String(), "D:", "x:") + `</D:prop></D:propfind>`, 413},
 		{"over 64 KiB", "<!--" + strings.Repeat(" ", 64<<10) + "-->" + wrap("<D:getetag/>"), 413},
-		{"include, twice", `<D:propfind xmlns:D="DAV:"><D:allprop/><D:include><c xmlns="u"/><c xmlns="u"/></D:include></D:propfind>`, 400},
-		{"prop twice, same name", `<D:propfind xmlns:D="DAV:"><D:prop><D:getetag/></D:prop><D:prop><D:getetag/></D:prop></D:propfind>`, 400},
+		{"include, twice", `<D:propfind xmlns:D="DAV:"><D:allprop/><D:include><c xmlns="u"/><c xmlns="u"/></D:include></D:propfind>`, 207},
+		{"prop twice, same name", `<D:propfind xmlns:D="DAV:"><D:prop><D:getetag/></D:prop><D:prop><D:getetag/></D:prop></D:propfind>`, 207},
 		{"deep", strings.Repeat("<a>", 5000), 413},
 	} {
 		for _, depth := range []string{"0", "1"} {
@@ -423,5 +423,110 @@ func TestPropfindLimits(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Asked for once or twice, a property gets the same answer, whatever it is called.
+func TestPropfindTwice(t *testing.T) {
+	s, root, _ := pfServer(t)
+	os.WriteFile(filepath.Join(root, "ws/f.txt"), []byte("x"), 0o644)
+	n := xml.Name{Space: "u", Local: "xmlns"}
+	s.props.m["/ws/f.txt"] = map[xml.Name]webdav.Property{n: {XMLName: n, InnerXML: []byte("v")}}
+	for _, name := range []string{`<p:xmlns xmlns:p="u"/>`, `<xmlns xmlns=""/>`, `<p:p xmlns:p="p"/>`, `<a xmlns=""/>`, `<a/>`, `<D:getetag/>`, `<D:xmlns/>`,
+		`<xml:lang/>`, `<undeclared:a/>`, `<a xmlns="u"/>`, `<a xmlns="&amp;&quot;&#9;&lt;é"/>`, `<D:getetag>x</D:getetag>`, `<D:getetag ></D:getetag >`, `<a><b/></a>`, `<a:b:c xmlns="u"/>`, `<é xmlns="u"/>`} {
+		for _, depth := range []string{"0", "1"} {
+			for _, s.c.FastPropfind = range []bool{false, true} {
+				ask := func(x string) *httptest.ResponseRecorder {
+					return do(s, "PROPFIND", "/ws/f.txt", map[string]string{"Depth": depth}, `<D:propfind xmlns:D="DAV:"><D:prop>`+x+`</D:prop></D:propfind>`)
+				}
+				once, twice := ask(name), ask(name+name)
+				if once.Code != twice.Code || once.Body.String() != twice.Body.String() {
+					t.Errorf("%s Depth %s fast %v:\nonce  %d %s\ntwice %d %s", name, depth, s.c.FastPropfind, once.Code, once.Body, twice.Code, twice.Body)
+				}
+				if strings.Contains(name, "p:xmlns") && !strings.Contains(twice.Body.String(), ">v<") {
+					t.Errorf("Depth %s fast %v: the property is not found: %s", depth, s.c.FastPropfind, twice.Body)
+				}
+			}
+		}
+	}
+}
+
+// The limits count what is written: a tab, a quote, a & take 5 bytes in the answer.
+func TestPropfindEscapedSize(t *testing.T) {
+	for _, x := range []string{"", "plain", "\t\n\r", `"'&<>`, "é漢😀", "a\xffb", "\x01", "\ufffd"} {
+		var b bytes.Buffer
+		xml.EscapeText(&b, []byte(x))
+		if escapedLen(x) != b.Len() {
+			t.Errorf("%q: %d, want %d", x, escapedLen(x), b.Len())
+		}
+	}
+	s, root, _ := pfServer(t)
+	for i := range 300 {
+		os.WriteFile(filepath.Join(root, "ws", fmt.Sprintf("f%d.txt", i)), nil, 0o644)
+	}
+	for _, c := range []struct {
+		ch   string
+		n    int
+		code int
+	}{{"n", 8150, 207}, {"&#9;", 8150, 413}, {"&quot;", 8150, 413}, {"&amp;", 1700, 413}, {"&amp;", 1600, 207}, {"&lt;", 2040, 207}, {"&lt;", 2060, 413}} {
+		body := `<D:propfind xmlns:D="DAV:"><D:prop><a xmlns="` + strings.Repeat(c.ch, c.n) + `"/></D:prop></D:propfind>`
+		w := do(s, "PROPFIND", "/ws/", map[string]string{"Depth": "1"}, body)
+		if w.Code != c.code || w.Body.Len() > 302*(maxPropfindText+400) {
+			t.Errorf("%d x %s: %d, %d bytes", c.n, c.ch, w.Code, w.Body.Len())
+		}
+	}
+}
+
+func TestPropStoreLimits(t *testing.T) {
+	s, _, _ := pfServer(t)
+	set := func(p, x string) bool {
+		t.Helper()
+		w := do(s, "PROPPATCH", p, nil, `<D:propertyupdate xmlns:D="DAV:">`+x+`</D:propertyupdate>`)
+		if w.Code != 207 {
+			t.Fatalf("PROPPATCH: %d %.200s", w.Code, w.Body)
+		}
+		return strings.Contains(w.Body.String(), "200 OK")
+	}
+	many := func(n int, name string) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `<%s%d xmlns="u"/>`, name, i)
+		}
+		return "<D:set><D:prop>" + b.String() + "</D:prop></D:set>"
+	}
+	const rm = `<D:remove><D:prop><big xmlns="u"/></D:prop></D:remove>`
+	// removing a large one does not make room for more than 200
+	if !set("/ws/", `<D:set><D:prop><big xmlns="u">`+strings.Repeat("v", 60000)+`</big></D:prop></D:set>`) {
+		t.Fatal("one large property refused")
+	}
+	if set("/ws/", rm+many(1000, "a")) || len(s.props.m["/ws"]) != 1 {
+		t.Errorf("%d properties on one folder", len(s.props.m["/ws"]))
+	}
+	if !set("/ws/", rm+many(200, "a")) || len(s.props.m["/ws"]) != 200 {
+		t.Errorf("200 refused: %d", len(s.props.m["/ws"]))
+	}
+	// over the limit since an older version: it can shrink and change, not grow
+	for i := range 300 {
+		n := xml.Name{Space: "u", Local: fmt.Sprintf("old%d", i)}
+		s.props.m["/ws"][n] = webdav.Property{XMLName: n}
+	}
+	if !set("/ws/", `<D:remove><D:prop><old1 xmlns="u"/></D:prop></D:remove>`) || set("/ws/", many(1, "new")) || len(s.props.m["/ws"]) != 499 {
+		t.Errorf("500 kept: %d", len(s.props.m["/ws"]))
+	}
+	// 256 KiB for one path, as the answer has them
+	tabs := `<D:set><D:prop><a xmlns="` + strings.Repeat("&#9;", 60000) + `"/></D:prop></D:set>`
+	if set("/ws/sub/", tabs) {
+		t.Error("a namespace of 300 KB when written")
+	}
+	// the whole store: an allprop answer is not several times the limit
+	defer func(n int) { maxStoreBytes = n }(maxStoreBytes)
+	maxStoreBytes = 200_000
+	s.props.m = map[string]map[xml.Name]webdav.Property{}
+	for i := range 30 {
+		set("/ws/sub/", fmt.Sprintf(`<D:set><D:prop><a%d xmlns="%s"/></D:prop></D:set>`, i, strings.Repeat("&#9;", 4000)))
+	}
+	w := do(s, "PROPFIND", "/ws/sub/", map[string]string{"Depth": "0"}, "")
+	if n := len(s.props.m["/ws/sub"]); n == 0 || w.Body.Len() > maxStoreBytes+5000 {
+		t.Errorf("%d properties, answer of %d bytes", n, w.Body.Len())
 	}
 }
