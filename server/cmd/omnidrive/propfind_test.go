@@ -268,7 +268,7 @@ func TestFastPropfindMatchesXNet(t *testing.T) {
 		t.Error("links inside the share must be listed")
 	}
 
-	// Other bodies, Depth 0 and dead properties go to x/net
+	// Other bodies and Depth 0 go to x/net
 	for i, bd := range pfOtherBodies {
 		fast, a, b := propfindBoth(t, s, "/ws/", "1", bd)
 		if fast {
@@ -278,15 +278,6 @@ func TestFastPropfindMatchesXNet(t *testing.T) {
 	}
 	if fast, _, _ := propfindBoth(t, s, "/ws/", "0", ""); fast {
 		t.Fatal("Depth 0 answered by the fast path")
-	}
-	s.props.m["/ws/a.txt"] = map[xml.Name]webdav.Property{{Space: "urn:t", Local: "c"}: {XMLName: xml.Name{Space: "urn:t", Local: "c"}, InnerXML: []byte("v")}}
-	if fast, a, b := propfindBoth(t, s, "/ws/", "1", ""); fast {
-		t.Fatal("folder with dead properties answered by the fast path")
-	} else {
-		checkSame(t, "dead props", a, b, false)
-	}
-	if fast, _, _ := propfindBoth(t, s, "/ws/sub/", "1", ""); !fast {
-		t.Fatal("dead properties elsewhere must not stop the fast path")
 	}
 }
 
@@ -335,6 +326,102 @@ func TestFastPropfindRandomNames(t *testing.T) {
 				t.Fatalf("%s: fast path not used", p)
 			}
 			checkSame(t, fmt.Sprintf("seed %d %s body %d", seed, p, i), a, b, bd.exact)
+		}
+	}
+}
+
+// Properties set by clients (PROPPATCH): one of them made the whole folder go to x/net, several times slower.
+func TestFastPropfindDeadProps(t *testing.T) {
+	s, root, _ := pfServer(t)
+	ws := filepath.Join(root, "ws")
+	for i := range 20 {
+		os.WriteFile(filepath.Join(ws, fmt.Sprintf("f%d.txt", i)), []byte("x"), 0o644)
+	}
+	os.WriteFile(filepath.Join(ws, "R&D <ü>.txt"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(ws, "sub", "in.txt"), []byte("x"), 0o644)
+	set := func(p, prop string) {
+		t.Helper()
+		if w := do(s, "PROPPATCH", p, nil, `<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>`+prop+`</D:prop></D:set></D:propertyupdate>`); w.Code != 207 || !strings.Contains(w.Body.String(), "200 OK") {
+			t.Fatalf("PROPPATCH %s: %d %s", p, w.Code, w.Body)
+		}
+	}
+	set("/ws/", `<c xmlns="urn:t">the folder</c>`)
+	set("/ws/f1.txt", `<c xmlns="urn:t">v &amp; &lt;w&gt;</c><Win32FileAttributes xmlns="urn:schemas-microsoft-com:">00000020</Win32FileAttributes>`)
+	set("/ws/f2.txt", `<c xmlns="urn:t" xml:lang="vi">chữ</c><empty xmlns="urn:t"/><plain xmlns="">p</plain>`)
+	set("/ws/f3.txt", `<D:mine>in DAV:</D:mine><x:t xmlns:x="urn:x"><x:a b="1">deep</x:a><y xmlns="urn:y"/></x:t>`)
+	set("/ws/f4.txt", `<n xmlns="urn:a&amp;b &quot;q&quot; &lt;é&gt;'">odd namespace</n>`)
+	set("/ws/R&D <ü>.txt", `<c xmlns="urn:t">name</c>`)
+	set("/ws/sub/in.txt", `<c xmlns="urn:t">not in this folder</c>`)
+	set("/", `<c xmlns="urn:t">root</c>`)
+	bodies := append([]struct {
+		body  string
+		exact bool
+	}{{`<propfind xmlns="DAV:"><prop><nothing/><c xmlns="urn:t"/><getetag/><x:t xmlns:x="urn:x"/><mine/><plain xmlns=""/><empty xmlns="urn:t"/><resourcetype/><Win32FileAttributes xmlns="urn:schemas-microsoft-com:"/></prop></propfind>`, true},
+		{`<propfind xmlns="DAV:"><prop><c xmlns="urn:t"/></prop></propfind>`, true}}, pfBodies...)
+	for _, p := range []string{"/ws/", "/ws", "/ws/f2.txt", "/ws/sub/", "/"} {
+		for i, bd := range bodies {
+			fast, a, b := propfindBoth(t, s, p, "1", bd.body)
+			if !fast {
+				t.Errorf("%s body %d: not the fast path", p, i)
+			}
+			checkSame(t, fmt.Sprintf("%s body %d", p, i), a, b, bd.exact)
+			if p == "/ws/" && i < 2 && (strings.Count(a.Body.String(), `<c xmlns="urn:t"`) < 4 || strings.Contains(a.Body.String(), "not in this folder")) {
+				t.Errorf("body %d: %s", i, a.Body)
+			}
+		}
+	}
+}
+
+// One small request must not make an answer of gigabytes.
+func TestPropfindLimits(t *testing.T) {
+	s, root, _ := pfServer(t)
+	for i := range 300 {
+		os.WriteFile(filepath.Join(root, "ws", fmt.Sprintf("f%d.txt", i)), nil, 0o644)
+	}
+	s.props.m["/ws/f1.txt"] = map[xml.Name]webdav.Property{{Space: "u", Local: "c"}: {XMLName: xml.Name{Space: "u", Local: "c"}, InnerXML: bytes.Repeat([]byte("v"), 60000)}}
+	wrap := func(x string) string { return `<D:propfind xmlns:D="DAV:"><D:prop>` + x + `</D:prop></D:propfind>` }
+	var many, ok strings.Builder
+	for i := range 201 {
+		fmt.Fprintf(&many, "<D:p%d/>", i)
+		if i < 200 {
+			fmt.Fprintf(&ok, "<D:p%d/>", i)
+		}
+	}
+	long := strings.Repeat("n", 9000)
+	for _, c := range []struct {
+		what, body string
+		code       int
+	}{
+		{"201 names", wrap(many.String()), 413},
+		{"200 names", wrap(ok.String()), 207},
+		{"the same 3000 times", wrap(strings.Repeat("<D:supportedlock/>", 3000)), 413},
+		{"the same 150 times", wrap(strings.Repeat("<D:supportedlock/>", 150)), 207},
+		{"a large property 150 times", wrap(strings.Repeat(`<c xmlns="u"/>`, 150)), 207},
+		{"two, mixed", wrap(strings.Repeat(`<c xmlns="u"/><D:getetag/>`, 60)), 207},
+		{"a long name", wrap("<" + long + "/>"), 413},
+		{"a long namespace", `<D:propfind xmlns:D="DAV:" xmlns:x="` + long + `"><D:prop><x:a/></D:prop></D:propfind>`, 413},
+		{"a namespace of 100 bytes, 150 names", `<D:propfind xmlns:D="DAV:" xmlns:x="` + long[:100] + `"><D:prop>` + strings.ReplaceAll(ok.String(), "D:", "x:") + `</D:prop></D:propfind>`, 413},
+		{"over 64 KiB", "<!--" + strings.Repeat(" ", 64<<10) + "-->" + wrap("<D:getetag/>"), 413},
+		{"include, twice", `<D:propfind xmlns:D="DAV:"><D:allprop/><D:include><c xmlns="u"/><c xmlns="u"/></D:include></D:propfind>`, 400},
+		{"prop twice, same name", `<D:propfind xmlns:D="DAV:"><D:prop><D:getetag/></D:prop><D:prop><D:getetag/></D:prop></D:propfind>`, 400},
+		{"deep", strings.Repeat("<a>", 5000), 413},
+	} {
+		for _, depth := range []string{"0", "1"} {
+			for _, p := range []string{"/ws/", "/ws/f1.txt"} {
+				var a, b *httptest.ResponseRecorder
+				for _, s.c.FastPropfind = range []bool{false, true} {
+					a, b = do(s, "PROPFIND", p, map[string]string{"Depth": depth}, c.body), a
+				}
+				for _, w := range []*httptest.ResponseRecorder{a, b} {
+					if w.Code != c.code || w.Body.Len() > 2_000_000 {
+						t.Errorf("%s, Depth %s, %s: %d, %d bytes", c.what, depth, p, w.Code, w.Body.Len())
+					}
+				}
+				checkSame(t, c.what, a, b, false)
+				if n := strings.Count(a.Body.String(), "<D:supportedlock>"); n > strings.Count(a.Body.String(), "<D:response>") {
+					t.Errorf("%s: answered several times", c.what)
+				}
+			}
 		}
 	}
 }

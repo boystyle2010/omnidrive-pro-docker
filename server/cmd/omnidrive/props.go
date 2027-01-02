@@ -184,16 +184,19 @@ func failAll(patches []webdav.Proppatch, code int) []webdav.Propstat {
 	return []webdav.Propstat{st}
 }
 
-// anyIn: some property is kept for the folder dir or one of its entries (PROPFIND Depth 1 then goes to x/net).
-func (ps *propStore) anyIn(dir string) bool {
+// in: the properties kept for the folder dir and its entries, by path. Only to read: what is kept for a path is replaced
+// whole, never changed.
+func (ps *propStore) in(dir string) map[string]map[xml.Name]webdav.Property {
+	pre := strings.TrimSuffix(dir, "/") + "/"
+	out := map[string]map[xml.Name]webdav.Property{}
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	for k := range ps.m {
-		if k == dir || path.Dir(k) == dir {
-			return true
+	for k, v := range ps.m {
+		if k == dir || strings.HasPrefix(k, pre) && strings.IndexByte(k[len(pre):], '/') < 0 {
+			out[k] = v
 		}
 	}
-	return false
+	return out
 }
 
 func under(key, dir string) bool { return key == dir || dir == "/" || strings.HasPrefix(key, dir+"/") }

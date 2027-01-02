@@ -83,17 +83,12 @@ func (q *apiReq) sharePage(info *omap, errMsg string, code int) {
 
 // sendFile streams one file as a download.
 func (q *apiReq) sendFile(p, ctype, name string) {
-	f, err := os.Open(p)
+	f, st, err := openFile(p)
 	if err != nil {
 		q.shareGone(404, linkGone)
 		return
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		q.shareGone(404, linkGone)
-		return
-	}
 	h := q.w.Header()
 	h.Set("Content-Type", ctype)
 	h.Set("Content-Disposition", contentDisposition(name))
