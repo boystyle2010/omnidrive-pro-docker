@@ -54,8 +54,14 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		errorPage(w, http.StatusForbidden)
 		return
 	}
-	if r.Method == "PROPFIND" && s.fastPropfind(w, r, p, full) {
-		return
+	if r.Method == "PROPFIND" {
+		if code := limitPropfind(w, r); code != 0 {
+			errorPage(w, code)
+			return
+		}
+		if s.fastPropfind(w, r, p, full) {
+			return
+		}
 	}
 	dest := ""
 	if d := r.Header.Get("Destination"); d != "" {
@@ -182,6 +188,31 @@ func (m *mtimeWriter) Write(b []byte) (int, error) {
 	return m.ResponseWriter.Write(b)
 }
 
+var errNotFile = errors.New("not a file")
+
+// openFile opens a file to send it. Opening a named pipe waits until someone writes to it (a request that never ends, and a
+// thread with it), so nothing but a regular file is opened, and O_NONBLOCK covers one that was exchanged meanwhile.
+func openFile(p string) (*os.File, os.FileInfo, error) {
+	if fi, err := os.Stat(p); err != nil {
+		return nil, nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, nil, errNotFile
+	}
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = errNotFile
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, fi, nil
+}
+
 func (s *server) serveGet(w http.ResponseWriter, r *http.Request, p, full string) {
 	st, err := os.Stat(full)
 	if err != nil {
@@ -205,7 +236,7 @@ func (s *server) serveGet(w http.ResponseWriter, r *http.Request, p, full string
 		errorPage(w, http.StatusNotFound)
 		return
 	}
-	f, err := os.Open(full)
+	f, st, err := openFile(full)
 	if err != nil {
 		errorPage(w, http.StatusForbidden)
 		return
@@ -305,7 +336,10 @@ func (d *davFS) OpenFile(_ context.Context, name string, flag int, _ os.FileMode
 		}
 		return &davFile{fs: d, dir: p, name: name, flag: flag, info: fi}, nil
 	}
-	f, err := os.OpenFile(p, flag, 0o664)
+	if fi, err := os.Stat(p); err == nil && !fi.IsDir() && !fi.Mode().IsRegular() {
+		return nil, os.ErrPermission // a pipe, a device: opening one can wait for ever, or do something
+	}
+	f, err := os.OpenFile(p, flag|syscall.O_NONBLOCK, 0o664)
 	if err != nil && flag == os.O_RDWR && errors.Is(err, syscall.EISDIR) {
 		// PROPPATCH: x/net/webdav opens what it patches read-write, which a folder cannot be (was a 500, e.g. for
 		// the properties Windows Explorer sets on a new folder). Nothing is written to it: its dead properties
@@ -375,7 +409,7 @@ type davFile struct {
 // file: the open file, opened now if it was opened lazily.
 func (f *davFile) file() (*os.File, error) {
 	if f.File == nil {
-		fh, err := os.OpenFile(f.dir, f.flag, 0o664)
+		fh, err := os.OpenFile(f.dir, f.flag|syscall.O_NONBLOCK, 0o664)
 		if err != nil {
 			return nil, err
 		}

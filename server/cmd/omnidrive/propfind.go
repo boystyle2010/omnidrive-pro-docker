@@ -10,25 +10,97 @@ package main
 //   - Depth 0 (one entry, nothing to gain) and every other method
 //   - a body other than empty / <allprop/> / <prop> with a list of names (propname, include, unknown shapes, a body
 //     over 64 KiB); x/net also gives the 400 answers for bad bodies
-//   - dead properties (PROPPATCH) on the folder or one of its entries
 //   - a folder or entry that cannot be read the usual way (the first stat fails)
 // Switch: -fast-propfind=false (entrypoint: ODP_FAST_PROPFIND=false) sends every PROPFIND to x/net/webdav.
 
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/xml"
+	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/net/webdav"
 )
 
-const maxPropfindBody = 64 << 10
+// The answer repeats every requested name for every entry: 54 KB of names made 1.4 GB out of 3000 files. Real clients ask
+// for about 40 names.
+const (
+	maxPropfindBody  = 64 << 10
+	maxPropfindNames = 200
+	maxPropfindText  = 8 << 10 // all names with their namespaces, as the answer has them (escaped)
+)
+
+// limitPropfind reads the body of a PROPFIND and refuses (status, else 0) one that asks for too much. A name asked for
+// several times is answered once, whoever answers.
+func limitPropfind(w http.ResponseWriter, r *http.Request) int {
+	if r.Body == nil {
+		return 0
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPropfindBody))
+	if err != nil {
+		if errors.As(err, new(*http.MaxBytesError)) {
+			return http.StatusRequestEntityTooLarge
+		}
+		return http.StatusBadRequest
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	seen := map[xml.Name]bool{}
+	var kept []byte // the body without the repeated names, once there is one: cut out, so nothing has to be written anew
+	from, cut := 0, -1
+	elements, names, text, depth := 0, 0, 0, 0
+	for d := xml.NewDecoder(bytes.NewReader(body)); ; {
+		at := int(d.InputOffset())
+		tok, err := d.Token()
+		if err == io.EOF && elements == 0 {
+			return 0 // nothing in it: x/net's answer
+		}
+		if err != nil {
+			return http.StatusBadRequest
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			elements++
+			text += escapedLen(t.Name.Space) + escapedLen(t.Name.Local)
+			if depth++; depth >= 3 {
+				names++
+			}
+			if names > maxPropfindNames || elements > maxPropfindNames+10 || text > maxPropfindText {
+				return http.StatusRequestEntityTooLarge
+			}
+			if depth == 3 {
+				if seen[t.Name] {
+					cut = at
+				}
+				seen[t.Name] = true
+			}
+		case xml.EndElement:
+			if depth == 3 && cut >= 0 {
+				kept = append(kept, body[from:cut]...)
+				from, cut = int(d.InputOffset()), -1
+			}
+			depth--
+		}
+		if elements > 0 && depth == 0 {
+			break // x/net does not read on either
+		}
+	}
+	if from > 0 {
+		r.Body = io.NopCloser(bytes.NewReader(append(kept, body[from:]...)))
+	}
+	return 0
+}
 
 // pfName: a requested property; dav = in the DAV: namespace.
 type pfName struct {
@@ -75,7 +147,9 @@ func parsePropfind(body []byte) (names []pfName, ok bool) {
 				if mode != "prop" || !safeNS(t.Name.Space) {
 					return nil, false
 				}
-				names = append(names, pfName{t.Name.Space, t.Name.Local})
+				if n := (pfName{t.Name.Space, t.Name.Local}); !slices.Contains(names, n) {
+					names = append(names, n)
+				}
 			default:
 				return nil, false // a property name with content
 			}
@@ -99,6 +173,25 @@ func parsePropfind(body []byte) (names []pfName, ok bool) {
 	return names, true
 }
 
+// escapedLen: the length of s as XML text (xml.EscapeText).
+func escapedLen(s string) int {
+	n := 0
+	for _, r := range s {
+		switch r {
+		case '"', '\'', '&', '\t', '\n', '\r':
+			n += 5
+		case '<', '>':
+			n += 4
+		default:
+			if r < 0x20 || r == 0xFFFE || r == 0xFFFF {
+				r = utf8.RuneError // what XML cannot hold is written as U+FFFD
+			}
+			n += utf8.RuneLen(r)
+		}
+	}
+	return n
+}
+
 // safeNS: a namespace written back as xmlns="..." without escaping (all real ones are URIs like this).
 func safeNS(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -113,6 +206,7 @@ func safeNS(s string) bool {
 type pfEntry struct {
 	href string // WebDAV path (no trailing slash for folders yet)
 	fi   os.FileInfo
+	dead map[xml.Name]webdav.Property // PROPPATCH
 }
 
 // fastPropfind answers the request and returns true, or returns false having written nothing (x/net takes over;
@@ -134,16 +228,18 @@ func (s *server) fastPropfind(w http.ResponseWriter, r *http.Request, p, full st
 		return false
 	}
 	reqPath := path.Clean("/" + p)
-	if s.props.anyIn(reqPath) {
-		return false
-	}
 	fi, err := os.Stat(full)
 	if err != nil {
 		return false
 	}
-	entries := []pfEntry{{reqPath, fi}}
+	entries := []pfEntry{{href: reqPath, fi: fi}}
 	if fi.IsDir() {
 		entries = append(entries, s.pfChildren(full, reqPath, rootOnly(r.Context()))...)
+	}
+	if dead := s.props.in(reqPath); len(dead) > 0 {
+		for i := range entries {
+			entries[i].dead = dead[entries[i].href]
+		}
 	}
 
 	w.Header().Add("Content-Type", "text/xml; charset=utf-8")
@@ -192,7 +288,7 @@ func (s *server) pfChildren(dir, reqPath string, only map[string]bool) []pfEntry
 		if err != nil {
 			continue
 		}
-		out = append(out, pfEntry{path.Join(reqPath, n), fi})
+		out = append(out, pfEntry{href: path.Join(reqPath, n), fi: fi})
 	}
 	return out
 }
@@ -279,6 +375,22 @@ func appendPropName(b []byte, n pfName, open bool) []byte {
 	return append(b, '>')
 }
 
+// appendDead: a property set by a client, as x/net writes it.
+func appendDead(b []byte, p webdav.Property) []byte {
+	n := pfName{p.XMLName.Space, p.XMLName.Local}
+	if !safeNS(n.space) {
+		n.space = string(appendEscaped(nil, n.space))
+	}
+	b = appendPropName(b, n, true)
+	if p.Lang != "" {
+		b = append(b[:len(b)-1], ` xml:lang="`...)
+		b = appendEscaped(b, p.Lang)
+		b = append(b, `">`...)
+	}
+	b = append(b, p.InnerXML...)
+	return appendPropName(b, n, false)
+}
+
 func appendPfResponse(b []byte, e pfEntry, names []pfName) []byte {
 	href := e.href
 	if href != "/" && e.fi.IsDir() {
@@ -300,12 +412,25 @@ func appendPfResponse(b []byte, e pfEntry, names []pfName) []byte {
 			}
 			b = appendPropName(b, n, false)
 		}
+		for _, n := range slices.SortedFunc(maps.Keys(e.dead), func(a, b xml.Name) int {
+			return cmp.Or(strings.Compare(a.Space, b.Space), strings.Compare(a.Local, b.Local))
+		}) {
+			b = appendDead(b, e.dead[n])
+		}
 		b = append(b, `</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>`...)
 		return append(b, `</D:response>`...)
 	}
 	var missing []pfName
 	found := false
 	for _, n := range names {
+		if p, ok := e.dead[xml.Name{Space: n.space, Local: n.local}]; ok {
+			if !found {
+				b = append(b, `<D:propstat><D:prop>`...)
+				found = true
+			}
+			b = appendDead(b, p)
+			continue
+		}
 		if n.space == "DAV:" {
 			start := len(b)
 			if !found {

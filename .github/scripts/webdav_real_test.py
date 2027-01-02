@@ -203,6 +203,16 @@ def part_api():
     req("DELETE", "/media/lk/", "admin")
     req("DELETE", "/media/lk2.txt", "admin", headers={"If": "(<%s>)" % other})
 
+    print("API: pipes and huge PROPFIND")
+    os.mkfifo(os.path.join(SHARES["media"], "pipe"), 0o666)
+    t0 = time.time()
+    codes = [req(m, "/media/pipe", "alice")[0] for m in ("GET", "HEAD")]
+    check("GET / HEAD of a named pipe -> 403 at once", codes == [403, 403] and time.time() - t0 < 5, codes)
+    os.remove(os.path.join(SHARES["media"], "pipe"))
+    ask = b'<D:propfind xmlns:D="DAV:"><D:prop>' + b"<D:supportedlock/>" * 3000 + b"</D:prop></D:propfind>"
+    st, _, data = req("PROPFIND", "/media/", "alice", body=ask, headers={"Depth": "1"})
+    check("PROPFIND for 3000 properties -> 413", st == 413, (st, len(data)))
+
     print("API: root lock and path tricks")
     for m, p in (("MKCOL", "/newshare/"), ("PUT", "/root.txt"), ("DELETE", "/media/"), ("DELETE", "/media")):
         st, _, _ = req(m, p, "admin", body=b"x" if m == "PUT" else None)
