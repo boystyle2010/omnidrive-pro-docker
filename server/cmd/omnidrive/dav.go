@@ -110,7 +110,11 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 	} else if r.Method != "PUT" && r.Body != nil { // PROPPATCH / PROPFIND: XML, read into memory
 		r.Body = http.MaxBytesReader(w, r.Body, maxDavXML)
 	}
-	st := &bodyState{put: r.Method == "PUT"}
+	cond := newPrecond(r, full) // precond.go
+	if cond != nil {
+		w = &condWriter{ResponseWriter: w, c: cond}
+	}
+	st := &bodyState{put: r.Method == "PUT", cond: cond}
 	if st.put {
 		if s.c.MaxUpload > 0 && r.ContentLength > s.c.MaxUpload {
 			errorPage(w, http.StatusRequestEntityTooLarge)
@@ -138,7 +142,7 @@ func (s *server) serveDAV(w http.ResponseWriter, r *http.Request, p string) {
 		}
 		files = c
 	}
-	h := &webdav.Handler{FileSystem: files, LockSystem: &reqLocks{trackLS: s.locks, s: s, lock: r.Method == "LOCK", self: p, src: src, dst: dest,
+	h := &webdav.Handler{FileSystem: files, LockSystem: &reqLocks{trackLS: s.locks, s: s, lock: r.Method == "LOCK", cond: cond, self: p, src: src, dst: dest,
 		deepSrc: deepSrc, deepDst: dest != "", submitted: ifTokens}}
 	r.URL.Path = p
 	// X-OC-Mtime (ownCloud / Nextcloud clients, rclone vendor=owncloud): keep the client's modification time, so a
@@ -163,6 +167,9 @@ func (m *mtimeWriter) WriteHeader(code int) {
 		m.done = true
 		if code >= 200 && code < 300 && os.Chtimes(m.file, m.mtime, m.mtime) == nil {
 			m.Header().Set("X-OC-Mtime", "accepted")
+			if fi, err := os.Stat(m.file); err == nil { // the time is part of the ETag
+				m.Header().Set("ETag", fileETag(fi))
+			}
 		}
 	}
 	m.ResponseWriter.WriteHeader(code)
@@ -216,6 +223,7 @@ func (s *server) serveGet(w http.ResponseWriter, r *http.Request, p, full string
 
 type bodyState struct {
 	put    bool
+	cond   *precond
 	failed atomic.Bool
 }
 
@@ -508,7 +516,11 @@ func (u *upload) Close() error {
 		err = os.Chmod(tmp, 0o664)
 	}
 	if err == nil {
-		err = os.Rename(tmp, u.target)
+		var c *precond
+		if u.st != nil {
+			c = u.st.cond
+		}
+		err = c.place(tmp, u.target)
 	}
 	if err != nil {
 		os.Remove(tmp)

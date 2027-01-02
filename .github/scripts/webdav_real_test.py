@@ -135,6 +135,31 @@ def part_api():
     check("alice MOVE media -> private -> 403", st == 403, st)
     st, _, _ = req("COPY", "/private/secret.txt", "alice", headers={"Destination": dest + "/media/stolen.txt"})
     check("alice COPY private -> media -> 403", st == 403, st)
+    prop = b'<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><mark xmlns="urn:x">alice-was-here</mark></D:prop></D:set></D:propertyupdate>'
+    for who, p, want in (("alice", "/docs/readme.txt", 403), ("alice", "/docs/", 403), ("admin", "/docs/readme.txt", 403), ("admin", "/", 403),
+                         ("alice", "/private/secret.txt", 403), ("alice", "/media/a.txt", 207), ("alice", "/media/", 207)):
+        st, _, _ = req("PROPPATCH", p, who, body=prop)
+        check("%s PROPPATCH %s -> %d" % (who, p, want), st == want, st)
+    st, _, data = req("PROPFIND", "/docs/readme.txt", "alice", headers={"Depth": "0"})
+    check("nothing was noted on the read only file", st == 207 and b"alice-was-here" not in data, st)
+    st, _, _ = req("COPY", "/docs/readme.txt", "alice", headers={"Destination": dest + "/media/from-docs.txt"})
+    check("alice COPY docs (read only) -> media", st == 201 and req("GET", "/media/from-docs.txt", "alice")[2] == req("GET", "/docs/readme.txt", "alice")[2], st)
+    st, _, _ = req("MOVE", "/docs/readme.txt", "alice", headers={"Destination": dest + "/media/moved.txt"})
+    check("alice MOVE docs (read only) -> media -> 403", st == 403 and req("GET", "/docs/readme.txt", "alice")[0] == 200, st)
+    st, _, _ = req("COPY", "/", "admin", headers={"Destination": dest + "/media/all/"})
+    check("COPY of the root -> 403", st == 403, st)
+
+    print("API: conditional writes")
+    tag = req("GET", "/media/a.txt", "alice")[1].getheader("ETag")
+    st, r, _ = req("PUT", "/media/a.txt", "admin", body=b"admin's", headers={"If-Match": tag})
+    check("If-Match, unchanged file: written", st == 201, st)
+    st, _, _ = req("PUT", "/media/a.txt", "alice", body=b"alice's old copy", headers={"If-Match": tag})
+    check("If-Match, changed file -> 412, kept", st == 412 and req("GET", "/media/a.txt", "alice")[2] == b"admin's", st)
+    st, _, _ = req("PUT", "/media/a.txt", "alice", body=b"new", headers={"If-None-Match": "*"})
+    check("If-None-Match: * on a file that exists -> 412", st == 412, st)
+    st, _, _ = req("PUT", "/media/a.txt", "alice", body=b"hello", headers={"If-Match": r.getheader("ETag")})
+    check("If-Match with the ETag of the last PUT: written", st == 201, st)
+
     st, _, _ = req("COPY", "/media/a.txt", "alice", headers={"Destination": dest + "/media/b.txt"})
     check("alice COPY inside media", st in (201, 204), st)
 
