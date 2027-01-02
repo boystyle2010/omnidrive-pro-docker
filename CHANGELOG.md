@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.41
+_Released: 2027-01-02_
+
+### 📦 Component & Version Matrix
+- **Docker Image Release:** Bumped from `v1.1.40` ➡️ **`v1.1.41`**
+- **Supported Architectures:** `linux/amd64` & `linux/arm64` *(Multi-Arch GHCR Manifest)*
+- **Alpine Base Image:** `Alpine 3.25`
+- **Web Server:** OmniDrive web server + API in Go (`go 1.27.5`, built in)
+- **Protocol Stack:** `Samba 4.23.15-r0` • `OpenSSH 10.6_p2-r0` • `vsftpd 3.0.5-r3`
+
+### 🔐 Package Integrity (GHCR Multi-Arch)
+- **Image Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:1.1.41` (`sha256:7fd0119535f512b2795e053f3451cbf6c936a51bb8d20f8435e35fe52960dd69`)
+- **Latest Tag:** `ghcr.io/boystyle2010/omnidrive-pro-docker:latest`
+
+### 🚀 What's Changed
+- **Update:** fix: the limits of WebDAV properties count what is really sent
+- **Update:** fix: one small PROPFIND cannot make an answer of gigabytes, and named pipes cannot hang a download
+- **Update:** fix: WebDAV writes honour If-Match, If-None-Match and If-Unmodified-Since
+- **Update:** fix: properties cannot be set in a read-only share, and files can be copied out of one
+- **Update:** fix: WebDAV locks cannot be guessed, always end, and go away with what they lock
+- **Web UI library:** `js-yaml` `5.6.2` ➡️ **`5.7.0`**
+
+---
+
 ## 1.1.40
 _Released: 2026-12-31_
 
